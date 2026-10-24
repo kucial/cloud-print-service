@@ -48,7 +48,7 @@
 <div class="wrap hero">
   <p class="eyebrow">Self-hosted print gateway</p>
   <h1>One API between your business systems and every printer in the warehouse.</h1>
-  <p class="lead">Your ERP or WMS sends a label, receipt or PDF with its own document id. Cloud Print Service turns it into the printer's language, delivers it once and only once, and tells you which printers are ready right now: Zebra label printers, receipt printers, office printers, on the network or on USB.</p>
+  <p class="lead">Your web-based ERP or WMS sends a label, receipt or PDF with its own document id: no print dialog, no plugin on every PC. Cloud Print Service turns it into the printer's language, delivers it once and only once, and tells you which printers are ready right now: Zebra label printers, receipt printers, office printers, on the network or on USB.</p>
   <div class="cta">
     <a class="btn primary" href="#quick-start">Deploy in 5 minutes</a>
     <a class="btn" href="https://github.com/kucial/cloud-print-service">View on GitHub</a>
@@ -72,6 +72,29 @@
   <div class="wrap">
     <h2>What it is for</h2>
     <p class="sub">Your business systems decide <em>what</em> to print. Cloud Print Service handles <em>where</em> and <em>how</em>, and whether it actually printed.</p>
+    <p class="kicker">Why it exists</p>
+    <div class="stories">
+      <article class="story">
+        <h3>Printing from a web-based business system</h3>
+        <p class="was"><strong>Before</strong> The old desktop (C/S) client printed straight to the printer on the packer's PC, through its Windows driver. Once the ERP or WMS moves into the browser (B/S), a web page can't reach that printer. What's left is the browser's print dialog, with a click per label, margins and scaling that differ from PC to PC, and no way to tell whether anything printed. Or a print plugin (C-Lodop and the like) installed and kept up to date on every PC.</p>
+        <p class="now"><strong>With CPS</strong> The business system's server calls one HTTP API with a printer id. There is no dialog and nothing to install in the browser. Network printers are printed to directly; a printer on a PC's USB port is reached through <code>cps-agent</code>. Each job reports whether it printed, and the same order id never prints twice.</p>
+      </article>
+      <article class="story">
+        <h3>Sharp labels: ZPL vs PDF</h3>
+        <p class="was"><strong>Before</strong> A label made as a PDF and printed through a driver is scaled to fit the page. Barcode bars fall between the printer's dots and come out blurred or uneven, and scanners miss them. Every label travels as a full-page picture, so a batch prints slowly.</p>
+        <p class="now"><strong>With CPS</strong> Send ZPL, and the label printer draws the text and barcodes itself at its own resolution, every bar on a dot edge. When you only have a PDF (a carrier's label, say), CPS renders it at the printer's dpi and fits it to the label, with no driver scaling in between.</p>
+        <div class="table"><table>
+          <thead><tr><th></th><th>ZPL</th><th>PDF</th></tr></thead>
+          <tbody>
+            <tr><td>Barcodes</td><td>drawn by the printer, dot-exact</td><td>a picture, only as sharp as the render</td></tr>
+            <tr><td>Sent for a 4×6 in label</td><td>a few KB of text</td><td>about 250 KB of bitmap</td></tr>
+            <tr><td>Change a field</td><td>edit the template</td><td>regenerate the file</td></tr>
+            <tr><td>Best for</td><td>labels you design (WMS templates)</td><td>labels you receive (carriers, marketplaces)</td></tr>
+          </tbody>
+        </table></div>
+      </article>
+    </div>
+    <p class="kicker">Typical scenarios</p>
     <div class="grid">
       <div class="card">
         <div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.5"/></svg></div>

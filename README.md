@@ -4,6 +4,11 @@ A small service that sits between ERP/WMS and warehouse printers: label printers
 receipt printers (ESC/POS) and office printers (IPP, PCL/PostScript).
 **Business systems own the content; CPS owns fleet visibility and safe dispatch.**
 
+It started from two problems: a business system that moved from a desktop (C/S) client to the browser (B/S)
+can no longer print straight to the printer on a packer's PC, and labels printed from PDF through a driver come out
+scaled, with blurred barcodes. CPS gives the web system's server one HTTP API to print with, and sends labels as ZPL
+that the printer draws itself.
+
 > Design, state machine, API contract and failure policy: **[docs/DESIGN.md](docs/DESIGN.md)**
 > What is built, verified and still missing: **[docs/STATUS.md](docs/STATUS.md)**
 > Project page (use cases, quick deploy, architecture; English / 简体中文): **<https://kucial.github.io/cloud-print-service/>** (source in `site/`)

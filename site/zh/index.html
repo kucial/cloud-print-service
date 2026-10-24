@@ -41,7 +41,7 @@
 <div class="wrap hero">
   <p class="eyebrow">自托管打印网关</p>
   <h1>业务系统与仓库里每一台打印机之间，只需一套 API。</h1>
-  <p class="lead">ERP 或 WMS 只需提交标签、小票或 PDF，并附上自己的单据号。云打印服务负责把它转换成打印机能识别的语言，保证只打印一次，并实时告诉你哪些打印机现在可用。支持 Zebra 标签机、小票机和办公打印机，网络连接或 USB 连接均可。</p>
+  <p class="lead">B/S 架构的 ERP 或 WMS 只需提交标签、小票或 PDF，并附上自己的单据号，不弹打印对话框，也不用在每台电脑上装打印控件。云打印服务负责把它转换成打印机能识别的语言，保证只打印一次，并实时告诉你哪些打印机现在可用。支持 Zebra 标签机、小票机和办公打印机，网络连接或 USB 连接均可。</p>
   <div class="cta">
     <a class="btn primary" href="#quick-start">5 分钟完成部署</a>
     <a class="btn" href="https://github.com/kucial/cloud-print-service">在 GitHub 上查看</a>
@@ -65,6 +65,29 @@
   <div class="wrap">
     <h2>适用场景</h2>
     <p class="sub">打印<em>什么</em>由业务系统决定；打印到<em>哪里</em>、<em>怎么</em>打印、到底有没有打出来，交给云打印服务。</p>
+    <p class="kicker">项目缘起</p>
+    <div class="stories">
+      <article class="story">
+        <h3>业务系统从 C/S 改成 B/S 后，单据怎么打</h3>
+        <p class="was"><strong>以前</strong> 桌面客户端（C/S）通过 Windows 驱动，直接打印到打包电脑上的打印机。业务系统改成浏览器访问（B/S）之后，网页碰不到这台打印机，只剩浏览器的打印对话框：每张都要点一次，页边距和缩放每台电脑都不一样，打没打出来也无从得知。要么就得在每台电脑上安装并维护打印控件（如 C-Lodop）。</p>
+        <p class="now"><strong>现在</strong> 业务系统的服务端带上打印机 ID 调一个 HTTP 接口即可，没有对话框，浏览器里什么都不用装。网络打印机直接打印；插在电脑 USB 口上的打印机，通过 <code>cps-agent</code> 接入。每个任务都会回报是否打印成功，同一个订单号永远不会打两次。</p>
+      </article>
+      <article class="story">
+        <h3>标签打印清晰度：ZPL 与 PDF</h3>
+        <p class="was"><strong>以前</strong> 标签做成 PDF、经驱动打印时，页面会被缩放适配。条码线条落在打印头的点阵之间，打出来发虚、粗细不均，扫码枪扫不出来。每张标签都按整页图片传输，批量打印很慢。</p>
+        <p class="now"><strong>现在</strong> 发送 ZPL，由标签机按自身分辨率直接绘制文字和条码，每根线条都对齐打印点。只有 PDF 时（例如快递公司给的面单），服务按打印机的 dpi 渲染并适配到标签尺寸，中间不经过驱动缩放。</p>
+        <div class="table"><table>
+          <thead><tr><th></th><th>ZPL</th><th>PDF</th></tr></thead>
+          <tbody>
+            <tr><td>条码</td><td>打印机绘制，精确到点</td><td>图片，清晰度取决于渲染</td></tr>
+            <tr><td>一张 4×6 英寸标签的传输量</td><td>几 KB 文本</td><td>约 250 KB 位图</td></tr>
+            <tr><td>修改一个字段</td><td>改模板即可</td><td>重新生成文件</td></tr>
+            <tr><td>适合</td><td>自己设计的标签（WMS 模板）</td><td>外部给的标签（快递、电商平台）</td></tr>
+          </tbody>
+        </table></div>
+      </article>
+    </div>
+    <p class="kicker">典型场景</p>
     <div class="grid">
       <div class="card">
         <div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.5"/></svg></div>

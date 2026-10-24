@@ -6,6 +6,8 @@
 
 - A print gateway on the warehouse LAN. Business systems own the content (they render ZPL, or produce a PDF/PNG); CPS owns fleet visibility and safe dispatch.
 - It does not lay out documents or templates. Send it a finished label or document.
+- Why it exists: browser-based (B/S) business systems cannot reach the printer on a packer's PC the way a desktop (C/S) client did through its driver. With CPS the business system's server calls an HTTP API instead of a print dialog or a per-PC print plugin.
+- For labels, prefer ZPL: the printer draws text and barcodes at its own resolution (dot-exact bars, a few KB per label). Send PDF/PNG only for labels you receive ready-made, such as carrier labels; CPS renders them at the printer's dpi, fitted to the label, and sends a bitmap (about 250 KB for a 4×6 in label at 203 dpi).
 - Components:
   - `cps`: the server. HTTP API, operator panel at `/ui/`, per-printer queues, status polling, document conversion, SQLite store (`cps.db`).
   - `cpsctl`: admin CLI (tokens, agents, printers, diagnostics). Env: `CPSCTL_URL`, `CPSCTL_ADMIN_KEY`.
