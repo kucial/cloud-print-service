@@ -31,6 +31,7 @@
       <a href="#use-cases">Use cases</a>
       <a href="#how">How it works</a>
       <a href="#quick-start">Quick start</a>
+      <a href="#dashboard">Dashboard</a>
       <a href="#printers">Printers</a>
       <a href="#ai-agents">For AI agents</a>
       <a href="https://github.com/kucial/cloud-print-service">GitHub</a>
@@ -64,6 +65,7 @@
     <button type="button" class="copy" data-copy="https://kucial.github.io/cloud-print-service/llms-full.txt" data-done="Copied">Copy link</button>
     <a class="more" href="#ai-agents">More →</a>
   </div>
+  <figure class="shot hero-shot"><a href="img/en/overview.webp" target="_blank" rel="noopener"><img src="img/en/overview.webp" width="2000" height="1250" loading="lazy" decoding="async" alt="The dashboard's overview: fleet counts, a printer out of paper under Needs attention, and recent jobs"></a><figcaption>The built-in dashboard at <code>/ui/</code>: the fleet at a glance, what needs attention, recent jobs. <a href="#dashboard">Take the tour →</a></figcaption></figure>
 </div>
 
 <section id="use-cases">
@@ -201,7 +203,7 @@
     <h3 style="margin-top:36px">The life of a job</h3>
     <div class="flow">
       <div class="step"><b>Submit</b><code>POST /api/v1/jobs</code> with your <code>external_id</code>. Sending the same id again returns the same job.</div>
-      <div class="step"><b>Queue</b>Jobs wait in a per-printer queue that survives restarts. A printer that is not <code>usable</code> holds its jobs and doesn't lose them.</div>
+      <div class="step"><b>Queue</b>Each printer has its own queue, sent in order and kept across restarts. Check <code>usable</code> before sending: by default a job still goes to a printer that is out of paper.</div>
       <div class="step"><b>Send</b>CPS converts the document if needed and writes it to the printer once. Once the bytes have left, it never retries on its own.</div>
       <div class="step"><b>Result</b>
         <span class="end">
@@ -264,6 +266,7 @@ export CPSCTL_URL=http://127.0.0.1:8080 CPSCTL_ADMIN_KEY=&lt;admin-key&gt;   <sp
 
       <li>
         <h3>Check it</h3>
+        <p class="callout" style="margin:0 0 12px"><b>Prefer clicking?</b> Steps 3–6 can all be done in the dashboard instead: <a href="#dashboard-setup">set up with the dashboard</a>.</p>
         <p>Open <code>http://&lt;server&gt;:8080/ui/</code> and log in with the admin key. Printers found by discovery wait under <b>Discovery</b> for you to adopt them. From a shell:</p>
 <pre><code>curl http://&lt;server&gt;:8080/healthz      <span class="c"># 200 OK</span>
 cpsctl printers                        <span class="c"># each printer, usable or why not</span></code></pre>
@@ -322,6 +325,50 @@ CPS_AGENT_SERVER=http://&lt;server&gt;:8080 cps-agent -enroll &lt;token&gt; -id 
         <tr><td>agent PCs</td><td>server</td><td><code>8080</code></td><td>registration and heartbeats</td></tr>
         <tr><td>server</td><td>LAN multicast</td><td><code>5353/udp</code></td><td>optional mDNS discovery</td></tr>
       </table>
+    </div>
+  </div>
+</section>
+
+<section id="dashboard">
+  <div class="wrap">
+    <h2>The dashboard</h2>
+    <p class="sub">Built into the server at <code>/ui/</code>: nothing else to install. It speaks English and 简体中文, in dark or light. Log in with an admin key.</p>
+
+    <h3 id="dashboard-setup">Set up with the dashboard</h3>
+    <p class="sub">Once the server runs (steps 1–2 of the <a href="#quick-start">quick start</a>), everything else can be done here instead of with <code>cpsctl</code>.</p>
+    <ol class="dash-steps">
+      <li>
+        <div class="ds-text"><h4>Log in</h4><p>Open <code>http://&lt;server&gt;:8080/ui/</code> and paste the admin key from <code>config.json</code>. The panel keeps it in this browser until you log out.</p></div>
+        
+      </li>
+      <li>
+        <div class="ds-text"><h4>Check your printers</h4><p>Printers lists every printer with a plain <b>Usable</b> yes/no and why. <b>Details</b> shows what the printer reports about itself; <b>Test</b> prints an alignment label sized to its media.</p></div>
+        <figure class="shot"><a href="img/en/printer-detail.webp" target="_blank" rel="noopener"><img src="img/en/printer-detail.webp" width="2000" height="1250" loading="lazy" decoding="async" alt="A printer's details: status, endpoint, roll size, the raw status reply and its last job"></a></figure>
+      </li>
+      <li>
+        <div class="ds-text"><h4>Adopt printers it found</h4><p>Network printers that announce themselves (mDNS) wait under <b>Discovery</b>, already identified. <b>Adopt</b> makes one printable. To keep it after a restart, also add it to <code>config.json</code>.</p></div>
+        <figure class="shot"><a href="img/en/discovery.webp" target="_blank" rel="noopener"><img src="img/en/discovery.webp" width="2000" height="723" loading="lazy" decoding="async" alt="Discovery: two printers found on the network, each with Adopt and Dismiss"></a></figure>
+      </li>
+      <li>
+        <div class="ds-text"><h4>Give each business system a token</h4><p>Under <b>Tokens</b>, issue one per system (WMS, ERP…). The secret is shown once; rotate or revoke it here at any time.</p></div>
+        <figure class="shot"><a href="img/en/tokens.webp" target="_blank" rel="noopener"><img src="img/en/tokens.webp" width="2000" height="1181" loading="lazy" decoding="async" alt="Tokens: issue form and the list of tokens with role, expiry, status and uses"></a></figure>
+      </li>
+      <li>
+        <div class="ds-text"><h4>Add USB printers</h4><p><b>Agents → Enroll agent</b> makes a one-time token and shows the exact command for a Windows service, Linux or an ASUS router. The agent's printers join the fleet about 30 seconds later.</p></div>
+        <figure class="shot"><a href="img/en/enroll-agent.webp" target="_blank" rel="noopener"><img src="img/en/enroll-agent.webp" width="2000" height="1250" loading="lazy" decoding="async" alt="Enroll agent: the one-time token and ready-to-paste commands for each kind of host"></a></figure>
+      </li>
+      <li>
+        <div class="ds-text"><h4>Check a label before it prints</h4><p><b>Preview</b> renders ZPL with the same engine as the virtual printer. Nothing is sent to a printer.</p></div>
+        <figure class="shot"><a href="img/en/preview.webp" target="_blank" rel="noopener"><img src="img/en/preview.webp" width="2000" height="1250" loading="lazy" decoding="async" alt="Preview: ZPL on the left, the rendered 4x6 shipping label on the right"></a></figure>
+      </li>
+    </ol>
+
+    <h3 style="margin-top:48px">Day to day</h3>
+    <div class="shot-grid">
+      <figure class="shot"><a href="img/en/printers.webp" target="_blank" rel="noopener"><img src="img/en/printers.webp" width="2000" height="767" loading="lazy" decoding="async" alt="Printers: every printer with state, usable, queue and last seen"></a><figcaption><b>Printers</b>: filter by site, kind or status; test-print or open details.</figcaption></figure>
+      <figure class="shot"><a href="img/en/jobs.webp" target="_blank" rel="noopener"><img src="img/en/jobs.webp" width="2000" height="853" loading="lazy" decoding="async" alt="Jobs: state, client, business reference, payload size and timing"></a><figcaption><b>Jobs</b>: the jobs sent with your key, such as test prints: state, attempts, cancel, and resolve <code>sent_unknown</code>.</figcaption></figure>
+      <figure class="shot"><a href="img/en/agents.webp" target="_blank" rel="noopener"><img src="img/en/agents.webp" width="2000" height="723" loading="lazy" decoding="async" alt="Agents: each agent's site, host, version, address, printers and heartbeat"></a><figcaption><b>Agents</b>: each USB agent's host, version, printers and last heartbeat.</figcaption></figure>
+      <figure class="shot"><a href="img/en/ops.webp" target="_blank" rel="noopener"><img src="img/en/ops.webp" width="2000" height="1250" loading="lazy" decoding="async" alt="Ops: health, readiness and metrics"></a><figcaption><b>Ops</b>: health, readiness and Prometheus metrics in one place.</figcaption></figure>
     </div>
   </div>
 </section>

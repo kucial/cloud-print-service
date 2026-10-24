@@ -30,7 +30,7 @@
 
 Other reads: `GET /api/v1/printers` (`?site=&usable=`), `GET /api/v1/printers/{printer_id}`, `GET /api/v1/printers/{printer_id}/jobs`.
 
-By default a job for a printer that is not usable is accepted and waits in its queue. With `reject_when_not_usable: true` in the server config, submission fails with 409 `printer_not_usable` instead.
+By default a job for a printer that is not usable is still accepted and sent: CPS does not hold it until the printer recovers, so a printer that is out of paper usually leaves it `sent_unknown`. Check `usable` before choosing a printer, or set `reject_when_not_usable: true` in the server config so such submissions fail with 409 `printer_not_usable`.
 
 ## 4. Submitting a job
 
