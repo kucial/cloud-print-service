@@ -130,6 +130,9 @@ func (s *usbSink) Write(ctx context.Context, p []byte) (int, error) {
 	timeout := 30 * time.Second
 	if d, ok := ctx.Deadline(); ok {
 		timeout = time.Until(d)
+		if timeout <= 0 {
+			return 0, errUSBTimeout
+		}
 	}
 	// n>0 with an error is reported as is: the caller must not retry a partial label.
 	return port.Write(p, timeout)
@@ -245,6 +248,9 @@ func readReply(read func(p []byte, timeout time.Duration) (int, error), cmd stri
 	var acc []byte
 	for time.Now().Before(deadline) {
 		window := time.Until(deadline)
+		if window <= 0 {
+			break
+		}
 		if len(acc) > 0 && window > quiet {
 			window = quiet
 		}

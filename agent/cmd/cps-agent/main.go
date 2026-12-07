@@ -54,6 +54,7 @@ func main() {
 		id         = flag.String("id", "", "override the agent id (default: hostname)")
 		listenBase = flag.Int("listen-base", 0, "override the first local port (default: config/base_port)")
 		host       = flag.String("host", "", "override the address the server dials (default: config/host)")
+		logLevel   = flag.String("log-level", "", "log level: debug, info, warn, error (default: config/log_level or info)")
 		showVer    = flag.Bool("version", false, "print version and exit")
 		install    = flag.Bool("install", false, "Windows: install as a service (requires admin)")
 		uninstall  = flag.Bool("uninstall", false, "Windows: remove the service")
@@ -79,13 +80,26 @@ func main() {
 	}
 	if *service {
 		// Under the service manager there is no console; log next to the config instead.
-		f, err := openServiceLog(serviceLogPath(*configPath))
+		logPath := serviceLogPath(*configPath)
+		_ = os.MkdirAll(filepath.Dir(logPath), 0o700)
+		f, err := openServiceLog(logPath)
 		if err == nil {
 			defer f.Close()
 			logOut = f
 		}
 	}
-	log := slog.New(slog.NewTextHandler(logOut, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	lvlVar := new(slog.LevelVar)
+	lvlVar.Set(slog.LevelInfo)
+	if *logLevel != "" {
+		if lvl, ok := parseLogLevel(*logLevel); ok {
+			lvlVar.Set(lvl)
+		}
+	} else if v := os.Getenv("CPS_AGENT_LOG_LEVEL"); v != "" {
+		if lvl, ok := parseLogLevel(v); ok {
+			lvlVar.Set(lvl)
+		}
+	}
+	log := slog.New(slog.NewTextHandler(logOut, &slog.HandlerOptions{Level: lvlVar}))
 
 	// Uninstall needs no config and no hardware. Install comes after enrollment so the
 	// two can run as one step.
@@ -110,6 +124,16 @@ func main() {
 	}
 	if *host != "" {
 		cfg.Host = *host
+	}
+	if *logLevel != "" {
+		cfg.LogLevel = *logLevel
+	}
+	if cfg.LogLevel != "" {
+		if lvl, ok := parseLogLevel(cfg.LogLevel); ok {
+			lvlVar.Set(lvl)
+		} else {
+			log.Warn("unknown log_level, keeping current level", "log_level", cfg.LogLevel)
+		}
 	}
 	if *enroll != "" {
 		if err := cfg.enrollWith(context.Background(), *enroll, log); err != nil {

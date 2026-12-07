@@ -29,10 +29,11 @@ type runner interface {
 // The config file stays the one source of truth: it is reloaded before every start,
 // because the agent itself rewrites it when it exchanges its bootstrap credential.
 type supervisor struct {
-	path  string
-	log   *slog.Logger
-	logs  *logRing
-	retry time.Duration
+	path     string
+	log      *slog.Logger
+	logLevel *slog.LevelVar
+	logs     *logRing
+	retry    time.Duration
 
 	newRunner func(cfg Config) (runner, error)
 	// blocked, when set, names a reason not to start the agent at all.
@@ -101,6 +102,12 @@ func (s *supervisor) Run(ctx context.Context) {
 			s.set(phaseNeedsSetup, "")
 			s.sleep(ctx, 0) // until the panel saves a config
 			continue
+		}
+		cfg.defaults()
+		if s.logLevel != nil && cfg.LogLevel != "" {
+			if lvl, ok := parseLogLevel(cfg.LogLevel); ok {
+				s.logLevel.Set(lvl)
+			}
 		}
 		r, err := s.newRunner(cfg)
 		if err != nil {

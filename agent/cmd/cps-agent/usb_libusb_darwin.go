@@ -22,13 +22,15 @@ package main
 static int find_printer(libusb_context *ctx, const char *want, libusb_device_handle **out,
                         int *iface, unsigned char *ep_out, unsigned char *ep_in,
                         char *key, int keylen, char *id1284, int idlen, int index) {
-	libusb_device **list;
+	libusb_device **list = NULL;
 	ssize_t cnt = libusb_get_device_list(ctx, &list);
+	if (cnt < 0) return (int)cnt;
 	int seen = 0, rc = LIBUSB_ERROR_NOT_FOUND;
 	for (ssize_t i = 0; i < cnt && rc == LIBUSB_ERROR_NOT_FOUND; i++) {
 		struct libusb_config_descriptor *cfg;
 		if (libusb_get_active_config_descriptor(list[i], &cfg) != 0) continue;
 		for (int f = 0; f < cfg->bNumInterfaces; f++) {
+			if (cfg->interface[f].num_altsetting <= 0) continue;
 			const struct libusb_interface_descriptor *alt = &cfg->interface[f].altsetting[0];
 			if (alt->bInterfaceClass != 7) continue; // printer class
 			unsigned char o = 0, in = 0;
@@ -136,6 +138,9 @@ func openUSBPort(path string) (usbPort, error) { return openLibusb(path, 0) }
 func (p *libusbPort) transfer(ep C.uchar, b []byte, timeout time.Duration) (int, error) {
 	if len(b) == 0 {
 		return 0, nil
+	}
+	if timeout <= 0 {
+		return 0, errUSBTimeout
 	}
 	ms := C.uint(timeout / time.Millisecond)
 	if ms == 0 {

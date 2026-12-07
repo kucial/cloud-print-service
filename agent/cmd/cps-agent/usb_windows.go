@@ -92,6 +92,9 @@ func (w *winPort) Read(p []byte, timeout time.Duration) (int, error) {
 // io runs one overlapped read or write and gives up after timeout, cancelling the
 // request so the handle can be closed cleanly.
 func (w *winPort) io(read bool, p []byte, timeout time.Duration) (int, error) {
+	if timeout <= 0 {
+		return 0, errUSBTimeout
+	}
 	ev, err := windows.CreateEvent(nil, 1, 0, nil)
 	if err != nil {
 		return 0, err

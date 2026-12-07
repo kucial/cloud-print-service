@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -27,7 +28,8 @@ type Config struct {
 	BasePort   int      `json:"base_port"`
 	Host       string   `json:"host"` // address the server can reach us on
 	PollSecs   int      `json:"poll_seconds"`
-	Printers   []string `json:"printers,omitempty"` // pin to these printer ids (default: all found)
+	LogLevel   string   `json:"log_level,omitempty"` // debug | info | warn | error
+	Printers   []string `json:"printers,omitempty"`  // pin to these printer ids (default: all found)
 	LogPayload bool     `json:"-"`
 }
 
@@ -42,6 +44,9 @@ func (c *Config) defaults() {
 	}
 	if v := os.Getenv("CPS_AGENT_HOST"); v != "" && c.Host == "" {
 		c.Host = v
+	}
+	if v := os.Getenv("CPS_AGENT_LOG_LEVEL"); v != "" && c.LogLevel == "" {
+		c.LogLevel = v
 	}
 	if c.ServerURL == "" {
 		c.ServerURL = "http://localhost:8080"
@@ -60,6 +65,18 @@ func (c *Config) defaults() {
 	if c.Host == "" {
 		c.Host = localAddress()
 	}
+}
+
+func parseLogLevel(s string) (slog.Level, bool) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return slog.LevelInfo, false
+	}
+	var lvl slog.Level
+	if err := lvl.UnmarshalText([]byte(s)); err != nil {
+		return slog.LevelInfo, false
+	}
+	return lvl, true
 }
 
 func loadConfig(path string) (Config, error) {
@@ -173,7 +190,6 @@ func randomID(prefix string) string {
 }
 
 func readAllLimited(resp *http.Response) string {
-	buf := make([]byte, 512)
-	n, _ := resp.Body.Read(buf)
-	return strings.TrimSpace(string(buf[:n]))
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+	return strings.TrimSpace(string(b))
 }

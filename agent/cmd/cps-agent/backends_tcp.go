@@ -65,6 +65,9 @@ func (s *tcpShare) Open(ctx context.Context) (Sink, error) {
 		return nil, fmt.Errorf("driver share not reachable: %w", err)
 	}
 	s.mu.Lock()
+	if s.ctl != nil {
+		_ = s.ctl.Close()
+	}
 	s.ctl = ctl
 	s.mu.Unlock()
 	return &tcpSink{share: s}, nil
@@ -102,9 +105,8 @@ func (s *tcpShare) queryWith(ctx context.Context, cmd string, attempts int, time
 	defer s.mu.Unlock()
 	var lastErr error
 	for attempt := 0; attempt < attempts; attempt++ {
-		if attempt > 0 && s.ctl != nil {
-			_ = s.ctl.Close()
-			s.ctl = nil
+		if err := ctx.Err(); err != nil {
+			return "", err
 		}
 		if s.ctl == nil {
 			d := net.Dialer{Timeout: 2 * time.Second}
@@ -117,6 +119,8 @@ func (s *tcpShare) queryWith(ctx context.Context, cmd string, attempts int, time
 		}
 		_ = s.ctl.SetWriteDeadline(time.Now().Add(3 * time.Second))
 		if _, err := s.ctl.Write([]byte(cmd)); err != nil {
+			_ = s.ctl.Close()
+			s.ctl = nil
 			lastErr = err
 			continue
 		}
@@ -128,6 +132,8 @@ func (s *tcpShare) queryWith(ctx context.Context, cmd string, attempts int, time
 		if err == nil {
 			return reply, nil
 		}
+		_ = s.ctl.Close()
+		s.ctl = nil
 		lastErr = err
 	}
 	return "", lastErr
@@ -137,11 +143,21 @@ type tcpSink struct {
 	share *tcpShare
 	mu    sync.Mutex
 	data  net.Conn
+	owner any
 }
 
 func (s *tcpSink) Write(ctx context.Context, p []byte) (int, error) {
+	return s.WriteJob(ctx, nil, p)
+}
+
+func (s *tcpSink) WriteJob(ctx context.Context, owner any, p []byte) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.data != nil && owner != nil && s.owner != owner {
+		_ = s.data.Close()
+		s.data = nil
+		s.owner = nil
+	}
 	if s.data == nil {
 		d := net.Dialer{Timeout: 2 * time.Second}
 		c, err := d.DialContext(ctx, "tcp", s.share.addr())
@@ -149,6 +165,7 @@ func (s *tcpSink) Write(ctx context.Context, p []byte) (int, error) {
 			return 0, err
 		}
 		s.data = c
+		s.owner = owner
 	}
 	_ = s.data.SetWriteDeadline(time.Now().Add(30 * time.Second))
 	n, err := s.data.Write(p)
@@ -156,6 +173,7 @@ func (s *tcpSink) Write(ctx context.Context, p []byte) (int, error) {
 		// The stream position is unknown now; drop the socket and report n honestly.
 		_ = s.data.Close()
 		s.data = nil
+		s.owner = nil
 	}
 	return n, err
 }
@@ -164,14 +182,15 @@ func (s *tcpSink) Status(ctx context.Context) (agentapi.Status, error) {
 	return statusFor(ctx, s.share.profile, s.share.query)
 }
 
-// EndJob closes the data connection, which ends the job for the printer behind the
-// share; the next job opens a fresh one.
-func (s *tcpSink) EndJob() {
+// EndJob closes the data connection owned by owner, which ends the job for the printer
+// behind the share; the next job opens a fresh one.
+func (s *tcpSink) EndJob(owner any) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.data != nil {
+	if s.data != nil && s.owner == owner {
 		_ = s.data.Close()
 		s.data = nil
+		s.owner = nil
 	}
 }
 
@@ -181,6 +200,7 @@ func (s *tcpSink) Close() error {
 	if s.data != nil {
 		_ = s.data.Close()
 		s.data = nil
+		s.owner = nil
 	}
 	return s.share.Close()
 }
@@ -190,13 +210,17 @@ func (s *tcpSink) Close() error {
 // PJL (ignored by a Zebra), then ~HI — each of the last two would print as text on a
 // receipt printer.
 func (s *tcpShare) Identify(ctx context.Context) error {
-	if raw, err := s.probe(ctx, string(printer.CmdESCPOSPrinterStatus)); err == nil && len(raw) == 1 {
-		if _, ok := printer.ParseESCPOSStatus(raw[0], 0x12, 0x12); ok {
-			s.profile = printer.Profile{Driver: printer.DriverESCPOS, Kind: printer.KindReceipt,
-				Formats: []printer.Format{printer.FormatESCPOS}}
-			s.model = identifyModel(ctx, s.profile, "ESC/POS printer", s.query)
-			return nil
+	defer s.Close()
+	if raw, err := s.probe(ctx, string(printer.CmdESCPOSPrinterStatus)); err == nil {
+		if len(raw) == 1 {
+			if _, ok := printer.ParseESCPOSStatus(raw[0], 0x12, 0x12); ok {
+				s.profile = printer.Profile{Driver: printer.DriverESCPOS, Kind: printer.KindReceipt,
+					Formats: []printer.Format{printer.FormatESCPOS}}
+				s.model = identifyModel(ctx, s.profile, "ESC/POS printer", s.query)
+				return nil
+			}
 		}
+		_ = s.Close()
 	}
 	if raw, err := s.probe(ctx, string(printer.CmdPJLID)); err == nil {
 		if model, ok := printer.ParsePJLID([]byte(raw)); ok {
@@ -210,6 +234,7 @@ func (s *tcpShare) Identify(ctx context.Context) error {
 			s.model = model
 			return nil
 		}
+		_ = s.Close()
 	}
 	raw, err := s.probe(ctx, printer.CmdHostID)
 	if err != nil {

@@ -39,13 +39,24 @@ func runGUI(configPath string) int {
 			outs = append(outs, f)
 		}
 	}
-	log := slog.New(slog.NewTextHandler(teeWriter(outs), &slog.HandlerOptions{Level: slog.LevelInfo}))
+	lvlVar := new(slog.LevelVar)
+	lvlVar.Set(slog.LevelInfo)
+	if cfg, err := loadConfig(configPath); err == nil {
+		cfg.defaults()
+		if lvl, ok := parseLogLevel(cfg.LogLevel); ok {
+			lvlVar.Set(lvl)
+		}
+	} else if lvl, ok := parseLogLevel(os.Getenv("CPS_AGENT_LOG_LEVEL")); ok {
+		lvlVar.Set(lvl)
+	}
+	log := slog.New(slog.NewTextHandler(teeWriter(outs), &slog.HandlerOptions{Level: lvlVar}))
 	log.Info("cps-agent desktop starting", "version", version, "config", configPath)
 
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 
 	sup := newSupervisor(configPath, log, ring)
+	sup.logLevel = lvlVar
 	sup.blocked = serviceBlocks
 	p := newPanel(sup, log)
 	panelURL, err := p.Listen(ctx)

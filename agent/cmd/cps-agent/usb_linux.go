@@ -4,6 +4,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -86,10 +87,12 @@ func (l *lpPort) waitWritten(deadline time.Time) error {
 			return errUSBTimeout
 		}
 		var ready int
+		var revents int16
 		var perr error
 		if err := raw.Control(func(fd uintptr) {
 			fds := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLOUT}}
 			ready, perr = unix.Poll(fds, ms)
+			revents = fds[0].Revents
 		}); err != nil {
 			return err
 		}
@@ -99,6 +102,9 @@ func (l *lpPort) waitWritten(deadline time.Time) error {
 		case perr != nil:
 			return perr
 		case ready > 0:
+			if revents&(unix.POLLERR|unix.POLLHUP|unix.POLLNVAL) != 0 {
+				return fmt.Errorf("usb poll failed (revents=0x%x): %w", revents, unix.EIO)
+			}
 			return nil
 		}
 	}

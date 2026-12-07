@@ -31,6 +31,11 @@ type agent struct {
 	printers map[string]*localPrinter // printer_id -> printer with its listener
 	ctx      context.Context
 	status   agentStatus
+
+	acceptWG sync.WaitGroup
+	connMu   sync.Mutex
+	conns    map[net.Conn]struct{}
+	connsWG  sync.WaitGroup
 }
 
 // Agent phases, as the tray and the local panel show them.
@@ -192,6 +197,7 @@ func (a *agent) serveLocal(ctx context.Context, backends []Backend) error {
 		a.mu.Unlock()
 		a.log.Info("serving printer", "printer_id", id, "backend", b.Name(), "kind", prof.Kind,
 			"listen", fmt.Sprintf("%s:%d", a.cfg.Host, port))
+		a.acceptWG.Add(1)
 		go a.acceptLoop(ctx, p)
 		port++
 	}
@@ -209,7 +215,23 @@ func (a *agent) serveLocal(ctx context.Context, backends []Backend) error {
 // Every guarantee that matters (FIFO, at-most-once after the first byte, backpressure)
 // belongs to the server; duplicating any of it here would create a second place to get
 // it wrong. The agent's job is to move bytes and stop.
+func (a *agent) trackConn(c net.Conn) {
+	a.connMu.Lock()
+	if a.conns == nil {
+		a.conns = make(map[net.Conn]struct{})
+	}
+	a.conns[c] = struct{}{}
+	a.connMu.Unlock()
+}
+
+func (a *agent) untrackConn(c net.Conn) {
+	a.connMu.Lock()
+	delete(a.conns, c)
+	a.connMu.Unlock()
+}
+
 func (a *agent) acceptLoop(ctx context.Context, p *localPrinter) {
+	defer a.acceptWG.Done()
 	for {
 		conn, err := p.ln.Accept()
 		if err != nil {
@@ -219,22 +241,46 @@ func (a *agent) acceptLoop(ctx context.Context, p *localPrinter) {
 			a.log.Warn("accept failed", "printer_id", p.PrinterID, "err", err)
 			continue
 		}
-		go a.serveConn(ctx, p, conn)
+		a.trackConn(conn)
+		a.connsWG.Add(1)
+		go func() {
+			defer a.connsWG.Done()
+			a.serveConn(ctx, p, conn)
+		}()
 	}
 }
 
 func (a *agent) serveConn(ctx context.Context, p *localPrinter, conn net.Conn) {
-	defer conn.Close()
+	defer func() {
+		a.untrackConn(conn)
+		_ = conn.Close()
+	}()
 	var label labelState
-	defer label.release(p)
 	// The server sends each job on a connection of its own; when it closes, the job is
 	// over. Pass that on: an office printer prints a PDF or PostScript job when its
 	// connection ends, not when the next job begins.
-	wroteDocument := false
+	var doc printConnState
+	remote := ""
+	if addr := conn.RemoteAddr(); addr != nil {
+		remote = addr.String()
+	}
+	a.log.Debug("connection accepted", "printer_id", p.PrinterID, "remote", remote)
 	defer func() {
-		if e, ok := p.sink.(interface{ EndJob() }); ok && wroteDocument {
-			e.EndJob()
+		if doc.wrote {
+			if e, ok := p.sink.(interface{ EndJob(any) }); ok {
+				label.hold(p)
+				e.EndJob(conn)
+				a.log.Debug("print stream closed", "printer_id", p.PrinterID, "remote", remote)
+			}
+			if !doc.failed {
+				a.log.Info("print job forwarded",
+					"printer_id", p.PrinterID,
+					"bytes", doc.bytes,
+					"duration", time.Since(doc.startedAt).Round(time.Millisecond),
+					"remote", remote)
+			}
 		}
+		label.release(p)
 	}()
 	buf := make([]byte, 32<<10)
 	for {
@@ -245,10 +291,7 @@ func (a *agent) serveConn(ctx context.Context, p *localPrinter, conn net.Conn) {
 		_ = conn.SetReadDeadline(time.Now().Add(wait))
 		n, err := conn.Read(buf)
 		if n > 0 {
-			if !isServerQuery(p.profile, buf[:n]) {
-				wroteDocument = true
-			}
-			if !a.handle(ctx, p, conn, buf[:n], &label) {
+			if !a.handle(ctx, p, conn, buf[:n], &label, &doc, remote) {
 				return
 			}
 		}
@@ -260,11 +303,18 @@ func (a *agent) serveConn(ctx context.Context, p *localPrinter, conn net.Conn) {
 				continue
 			}
 			if !errors.Is(err, io.EOF) && ctx.Err() == nil {
-				a.log.Debug("connection closed", "printer_id", p.PrinterID, "err", err)
+				a.log.Debug("connection closed", "printer_id", p.PrinterID, "remote", remote, "err", err)
 			}
 			return
 		}
 	}
+}
+
+type printConnState struct {
+	wrote     bool
+	failed    bool
+	bytes     int
+	startedAt time.Time
 }
 
 // handle forwards one chunk and returns false when the connection should be dropped.
@@ -273,7 +323,7 @@ func (a *agent) serveConn(ctx context.Context, p *localPrinter, conn net.Conn) {
 // printer for its status (~HS, DLE EOT, @PJL INFO) on its status socket and expects a
 // reply. A write-only forwarder would leave every job stuck in `sending`, because
 // confirmation could never observe a non-printing state.
-func (a *agent) handle(ctx context.Context, p *localPrinter, conn net.Conn, chunk []byte, label *labelState) bool {
+func (a *agent) handle(ctx context.Context, p *localPrinter, conn net.Conn, chunk []byte, label *labelState, doc *printConnState, remote string) bool {
 	trimmed := strings.TrimLeft(string(chunk), " \r\n\t")
 	switch {
 	case isServerQuery(p.profile, chunk):
@@ -296,30 +346,56 @@ func (a *agent) handle(ctx context.Context, p *localPrinter, conn net.Conn, chun
 				a.log.Debug("printer cannot answer the server's query", "printer_id", p.PrinterID, "err", err)
 				return true
 			}
-			a.log.Warn("host query failed", "printer_id", p.PrinterID, "err", err)
+			a.log.Warn("host query failed", "printer_id", p.PrinterID, "remote", remote, "err", err)
 			return false
 		}
 		_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
 		if _, err := conn.Write([]byte(reply)); err != nil {
 			return false
 		}
+		a.log.Debug("host query answered", "printer_id", p.PrinterID, "bytes", len(reply), "remote", remote)
 		return true
 
 	case p.profile.Driver == printer.DriverZebra && strings.HasPrefix(trimmed, "~JA"):
 		wctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		_, err := p.sink.Write(wctx, []byte(chunk))
 		cancel()
-		return err == nil
+		if err != nil {
+			a.log.Warn("cancel command failed", "printer_id", p.PrinterID, "remote", remote, "err", err)
+			return false
+		}
+		a.log.Info("cancel command forwarded", "printer_id", p.PrinterID, "remote", remote)
+		return true
 
 	default:
 		// Document data: straight through, no buffering, no interpretation.
+		if !doc.wrote {
+			doc.wrote = true
+			doc.startedAt = time.Now()
+		}
 		label.hold(p)
 		wctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		_, err := p.sink.Write(wctx, chunk)
+		var (
+			n   int
+			err error
+		)
+		if js, ok := p.sink.(interface {
+			WriteJob(context.Context, any, []byte) (int, error)
+		}); ok {
+			n, err = js.WriteJob(wctx, conn, chunk)
+		} else {
+			n, err = p.sink.Write(wctx, chunk)
+		}
 		cancel()
+		doc.bytes += n
 		if err != nil {
+			doc.failed = true
 			// Drop the connection so the write error cannot look like success upstream.
-			a.log.Warn("write to printer failed", "printer_id", p.PrinterID, "err", err)
+			a.log.Warn("write to printer failed",
+				"printer_id", p.PrinterID,
+				"bytes", doc.bytes,
+				"remote", remote,
+				"err", err)
 			return false
 		}
 		if label.ended(chunk) {
@@ -483,20 +559,38 @@ func (a *agent) post(ctx context.Context, path string, payload any, out any) err
 	if out != nil {
 		return jsonUnmarshal(resp.Body, out)
 	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 	return nil
 }
 
 func (a *agent) shutdown() {
 	a.mu.Lock()
-	defer a.mu.Unlock()
+	printers := make([]*localPrinter, 0, len(a.printers))
 	for id, p := range a.printers {
+		printers = append(printers, p)
+		delete(a.printers, id)
+	}
+	a.mu.Unlock()
+
+	for _, p := range printers {
 		if p.ln != nil {
 			_ = p.ln.Close()
 		}
+	}
+	a.acceptWG.Wait()
+
+	a.connMu.Lock()
+	for c := range a.conns {
+		_ = c.Close()
+	}
+	a.connMu.Unlock()
+
+	a.connsWG.Wait()
+
+	for _, p := range printers {
 		if p.sink != nil {
 			_ = p.sink.Close()
 		}
-		delete(a.printers, id)
 	}
 }
 
