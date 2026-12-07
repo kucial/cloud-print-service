@@ -59,11 +59,12 @@ func (m *Manager) Sync(ctx context.Context) error {
 			// would keep writing to the previous address.
 			if existing.spec.Host != spec.Host || existing.spec.Port != spec.Port || existing.spec.Driver != spec.Driver ||
 				existing.spec.Path != spec.Path {
-				existing.drv.Close()
 				d, err := m.build(spec)
 				if err == nil {
+					old := existing.drv
 					existing.drv = d.drv
 					existing.spec = spec
+					_ = old.Close()
 				} else {
 					m.log.Error("cannot rebuild driver after the endpoint moved", "printer_id", spec.PrinterID, "err", err)
 				}
@@ -78,11 +79,16 @@ func (m *Manager) Sync(ctx context.Context) error {
 			m.mu.Unlock()
 			return err
 		}
+		pctx, pcancel := context.WithCancel(m.polls)
+		p.pollCancel = pcancel
 		m.printers[spec.PrinterID] = p
-		go m.pollOne(m.polls, p)
+		go m.pollOne(pctx, p)
 	}
 	for id, p := range m.printers {
 		if !seen[id] {
+			if p.pollCancel != nil {
+				p.pollCancel()
+			}
 			p.Close()
 			delete(m.printers, id)
 			m.log.Info("printer removed from fleet", "printer_id", id)
@@ -126,9 +132,10 @@ type Printer struct {
 
 	queueDepth atomic.Int64
 
-	mu      sync.RWMutex
-	status  domain.Status
-	polling atomic.Bool // exactly one poller per printer, ever
+	mu         sync.RWMutex
+	status     domain.Status
+	polling    atomic.Bool // exactly one poller per printer, ever
+	pollCancel context.CancelFunc
 
 	fontsTriedAt   atomic.Int64 // unix nanos of the last font-list attempt
 	formatsLearned atomic.Bool  // the printer's own format list has been recorded
@@ -400,7 +407,7 @@ func (p *Printer) NoteJob(jobID string, state domain.JobState) {
 
 // View renders the cached status plus usability into the API representation.
 func (p *Printer) View() domain.Printer {
-	v := p.spec
+	v := p.Spec()
 	v.Capabilities = p.Capabilities()
 	v.Status = p.Cached()
 	v.QueueDepth = p.QueueDepth()
@@ -456,7 +463,7 @@ func (p *Printer) probe(ctx context.Context) {
 		}
 		// Keep the last good reading visible for troubleshooting.
 		p.mu.Lock()
-		if prev := p.status; prev.ObservedAt.After(st.ObservedAt) && prev.State != domain.StateUnknown {
+		if prev := p.status; !prev.ObservedAt.IsZero() && prev.State != domain.StateUnknown && prev.Raw != "" {
 			st.Raw = prev.Raw
 		}
 		st.LastJob = p.status.LastJob
@@ -546,7 +553,8 @@ func (m *Manager) pollOne(ctx context.Context, p *Printer) {
 	p.probe(ctx)
 	h := fnv.New32a()
 	_, _ = h.Write([]byte(p.ID()))
-	t := time.NewTimer(time.Duration(h.Sum32() % uint32(m.pollInterval)))
+	jitter := time.Duration(uint64(h.Sum32()) % uint64(m.pollInterval))
+	t := time.NewTimer(jitter)
 	defer t.Stop()
 	for {
 		select {

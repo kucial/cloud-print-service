@@ -4,10 +4,8 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/kucial/cloud-print-service/server/internal/domain"
-	"github.com/kucial/cloud-print-service/server/internal/observ"
 	"github.com/kucial/cloud-print-service/server/internal/store"
 )
 
@@ -26,27 +24,22 @@ func (s *Service) FailOnAgentLost(ctx context.Context, printerIDs []string, reas
 	}
 	reason = strings.TrimSpace(reason)
 	failed := 0
-	jobs, err := s.List(ctx, store.Filter{State: string(domain.JobQueued), Limit: 1000})
-	if err != nil {
-		s.log.Error("cannot list queued jobs for agent loss", "err", err)
-		return 0
-	}
-	owned := make(map[string]bool, len(printerIDs))
-	for _, id := range printerIDs {
-		owned[id] = true
-	}
-	for i := range jobs {
-		j := &jobs[i]
-		if !owned[j.PrinterID] {
+	for _, printerID := range printerIDs {
+		jobs, err := s.st.ListJobs(ctx, store.Filter{
+			PrinterID: printerID,
+			State:     string(domain.JobQueued),
+		})
+		if err != nil {
+			s.log.Error("cannot list queued jobs for agent loss", "printer_id", printerID, "err", err)
 			continue
 		}
-		s.fail(ctx, j, fmt.Sprintf("%s: printer %s is unreachable", reason, j.PrinterID))
-		s.met.Inc("cps_jobs_failed_agent_loss_total", "printer_id", j.PrinterID)
-		failed++
-		s.bus.Publish(observ.Event{Topic: "job.state", Data: map[string]any{
-			"job_id": j.ID, "printer_id": j.PrinterID, "state": string(domain.JobFailed),
-			"at": time.Now().UTC(),
-		}})
+		for i := range jobs {
+			j := &jobs[i]
+			if s.failQueued(ctx, j, fmt.Sprintf("%s: printer %s is unreachable", reason, j.PrinterID)) {
+				s.met.Inc("cps_jobs_failed_agent_loss_total", "printer_id", j.PrinterID)
+				failed++
+			}
+		}
 	}
 	if failed > 0 {
 		s.log.Warn("queued jobs failed because the agent is gone", "jobs", failed, "reason", reason)

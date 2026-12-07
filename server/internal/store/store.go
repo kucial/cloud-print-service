@@ -20,6 +20,9 @@ var (
 	ErrNotFound = errors.New("job not found")
 	// ErrConflict is returned when a replayed job carries a different payload.
 	ErrConflict = errors.New("idempotency conflict")
+	// ErrStateMismatch is returned when a conditional state transition finds the job
+	// in a different state than expected.
+	ErrStateMismatch = errors.New("job state changed")
 )
 
 // Filter is the query shape for List.
@@ -41,6 +44,10 @@ type Store interface {
 	GetJob(ctx context.Context, id string) (*domain.Job, error)
 	GetByExternal(ctx context.Context, clientID, externalID string) (*domain.Job, error)
 	UpdateJob(ctx context.Context, j *domain.Job) error
+	// TransitionJob updates j only if its persisted state still equals expectedState.
+	TransitionJob(ctx context.Context, j *domain.Job, expectedState domain.JobState) error
+	// DeleteJob removes an uncommitted job (e.g. when enqueueing fails with ErrQueueFull).
+	DeleteJob(ctx context.Context, id string) error
 	ListJobs(ctx context.Context, f Filter) ([]domain.Job, error)
 	AddAttempt(ctx context.Context, a *domain.Attempt) error
 	Attempts(ctx context.Context, jobID string) ([]domain.Attempt, error)
@@ -142,6 +149,38 @@ func (s *MemoryStore) UpdateJob(ctx context.Context, j *domain.Job) error {
 		return ErrNotFound
 	}
 	s.jobs[j.ID] = cloneJob(j)
+	return nil
+}
+
+func (s *MemoryStore) TransitionJob(ctx context.Context, j *domain.Job, expectedState domain.JobState) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cur, ok := s.jobs[j.ID]
+	if !ok {
+		return ErrNotFound
+	}
+	if cur.State != expectedState {
+		return ErrStateMismatch
+	}
+	s.jobs[j.ID] = cloneJob(j)
+	return nil
+}
+
+func (s *MemoryStore) DeleteJob(ctx context.Context, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cur, ok := s.jobs[id]
+	if !ok {
+		return ErrNotFound
+	}
+	if cur.ExternalID != "" {
+		k := extKey(cur.ClientID, cur.ExternalID)
+		if s.byExt[k] == id {
+			delete(s.byExt, k)
+		}
+	}
+	delete(s.jobs, id)
+	delete(s.attempts, id)
 	return nil
 }
 

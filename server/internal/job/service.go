@@ -95,6 +95,11 @@ type Config struct {
 	RejectWhenNotUsable bool
 }
 
+type workerHandle struct {
+	cancel context.CancelFunc
+	stop   chan struct{}
+}
+
 // Service owns dispatch. One worker goroutine per printer gives FIFO ordering per
 // device and independent failure domains per device.
 type Service struct {
@@ -107,7 +112,8 @@ type Service struct {
 
 	mu      sync.Mutex
 	queues  map[string]chan string
-	running map[string]context.CancelFunc
+	running map[string]*workerHandle
+	wg      sync.WaitGroup
 }
 
 func NewService(cfg Config, st store.Store, mgr *fleet.Manager, b *observ.Bus, log *slog.Logger, met *observ.Registry) *Service {
@@ -132,13 +138,8 @@ func NewService(cfg Config, st store.Store, mgr *fleet.Manager, b *observ.Bus, l
 	if cfg.SettleFor <= 0 {
 		cfg.SettleFor = time.Second
 	}
-	if cfg.MaxPayloadSize <= 0 {
-		cfg.MaxPayloadSize = 1 << 20
-	}
 	if cfg.MaxPayloadSize < 0 {
 		cfg.MaxPayloadSize = 0 // 0 means unlimited
-	} else if cfg.MaxPayloadSize == 0 {
-		cfg.MaxPayloadSize = 32 * 1024 * 1024 // 32MB default
 	}
 	if cfg.MaxCopies <= 0 {
 		cfg.MaxCopies = 1000
@@ -146,7 +147,7 @@ func NewService(cfg Config, st store.Store, mgr *fleet.Manager, b *observ.Bus, l
 	return &Service{
 		cfg: cfg, st: st, mgr: mgr, bus: b, log: log, met: met,
 		queues:  map[string]chan string{},
-		running: map[string]context.CancelFunc{},
+		running: map[string]*workerHandle{},
 	}
 }
 
@@ -313,15 +314,11 @@ func (s *Service) Submit(ctx context.Context, req SubmitRequest) (*domain.Job, b
 		}
 	}
 
+	payloadSHA := hex.EncodeToString(sum)
 	// Idempotency: same (client, external_id) => same job, no second label.
 	if existing, err := s.st.GetByExternal(ctx, req.ClientID, externalID); err == nil {
-		if existing.PayloadSHA != hex.EncodeToString(sum) {
-			return nil, false, fmt.Errorf("%w: external_id %q was already used with a different payload", store.ErrConflict, externalID)
-		}
-		if existing.Copies != copies {
-			// Same document, different number: replaying the old job would silently
-			// print the wrong count.
-			return nil, false, fmt.Errorf("%w: external_id %q was already used with copies=%d", store.ErrConflict, externalID, existing.Copies)
+		if err := checkIdempotency(existing, externalID, payloadSHA, copies); err != nil {
+			return nil, false, err
 		}
 		return existing, true, nil
 	} else if !errors.Is(err, store.ErrNotFound) {
@@ -337,7 +334,7 @@ func (s *Service) Submit(ctx context.Context, req SubmitRequest) (*domain.Job, b
 		StatusMessage:  "Queued for dispatch",
 		Payload:        string(payload),
 		Bytes:          len(payload),
-		PayloadSHA:     hex.EncodeToString(sum),
+		PayloadSHA:     payloadSHA,
 		Format:         format,
 		SourceFormat:   sourceIfConverted(src, format),
 		Copies:         copies,
@@ -349,8 +346,11 @@ func (s *Service) Submit(ctx context.Context, req SubmitRequest) (*domain.Job, b
 		QueuedAt:       time.Now().UTC(),
 	}
 	if err := s.st.CreateJob(ctx, job); err != nil {
-		// Lost a race with a concurrent identical submit: return the winner.
+		// Lost a race with a concurrent submit: check payload/copies before replaying.
 		if existing, gerr := s.st.GetByExternal(ctx, req.ClientID, externalID); gerr == nil {
+			if cerr := checkIdempotency(existing, externalID, payloadSHA, copies); cerr != nil {
+				return nil, false, cerr
+			}
 			return existing, true, nil
 		}
 		return nil, false, err
@@ -359,11 +359,31 @@ func (s *Service) Submit(ctx context.Context, req SubmitRequest) (*domain.Job, b
 	// `sending` before `queued`.
 	s.transition(job, domain.JobQueued, "")
 	if err := s.enqueue(ctx, job); err != nil {
-		s.fail(ctx, job, err.Error())
-		return job, false, err
+		// Release the uncommitted job so the caller can safely retry with the same
+		// external_id after 503 Retry-After without hitting a permanently failed replay.
+		pctx, cancel := persistCtx(ctx)
+		_ = s.st.DeleteJob(pctx, job.ID)
+		cancel()
+		return nil, false, err
 	}
 	s.met.Inc("cps_jobs_submitted_total", "printer_id", job.PrinterID, "client_id", job.ClientID)
 	return job, false, nil
+}
+
+func checkIdempotency(existing *domain.Job, externalID, payloadSHA string, copies int) error {
+	if existing.PayloadSHA != payloadSHA {
+		return fmt.Errorf("%w: external_id %q was already used with a different payload", store.ErrConflict, externalID)
+	}
+	if existing.Copies != copies {
+		// Same document, different number: replaying the old job would silently
+		// print the wrong count.
+		return fmt.Errorf("%w: external_id %q was already used with copies=%d", store.ErrConflict, externalID, existing.Copies)
+	}
+	return nil
+}
+
+func persistCtx(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 }
 
 // resolveFormat names the payload's format (src) and the format it goes to the
@@ -462,19 +482,22 @@ func (s *Service) enqueue(ctx context.Context, j *domain.Job) error {
 		s.mu.Lock()
 		if _, exists := s.running[j.PrinterID]; !exists {
 			wctx, wcancel := context.WithCancel(context.WithoutCancel(ctx))
-			s.running[j.PrinterID] = wcancel
-			go s.worker(wctx, j.PrinterID, q)
+			h := &workerHandle{cancel: wcancel, stop: make(chan struct{})}
+			s.running[j.PrinterID] = h
+			s.wg.Add(1)
+			go s.worker(wctx, j.PrinterID, q, h)
 		}
 		s.mu.Unlock()
 	}
 	return nil
 }
 
-func (s *Service) worker(ctx context.Context, printerID string, q chan string) {
+func (s *Service) worker(ctx context.Context, printerID string, q chan string, h *workerHandle) {
+	defer s.wg.Done()
 	defer func() {
+		h.cancel()
 		s.mu.Lock()
-		if c, ok := s.running[printerID]; ok {
-			c()
+		if cur, ok := s.running[printerID]; ok && cur == h {
 			delete(s.running, printerID)
 		}
 		s.mu.Unlock()
@@ -482,6 +505,8 @@ func (s *Service) worker(ctx context.Context, printerID string, q chan string) {
 	for {
 		select {
 		case <-ctx.Done():
+			return
+		case <-h.stop:
 			return
 		case id := <-q:
 			s.executeSafely(ctx, printerID, id)
@@ -510,27 +535,22 @@ func (s *Service) executeSafely(ctx context.Context, printerID, jobID string) {
 // execute runs one job to a terminal state, retrying only failures that provably
 // produced zero bytes on the driver.
 func (s *Service) execute(ctx context.Context, printerID, jobID string) {
-	loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	loadCtx, cancel := persistCtx(ctx)
+	defer cancel()
 	j, err := s.st.GetJob(loadCtx, jobID)
-	cancel()
 	if err != nil {
 		return
 	}
 	if j.State != domain.JobQueued {
-		return // cancelled before we got to it
-	}
-	// Re-check state right before touching the printer: a job cancelled between load and
-	// now must never print.
-	if j.State != domain.JobQueued {
-		return
+		return // cancelled or failed before we got to it
 	}
 	if time.Since(j.QueuedAt) > s.cfg.QueueTTL {
-		s.fail(loadCtx, j, "queued_too_long: job waited "+time.Since(j.QueuedAt).Truncate(time.Second).String()+" before dispatch")
+		s.failQueued(loadCtx, j, "queued_too_long: job waited "+time.Since(j.QueuedAt).Truncate(time.Second).String()+" before dispatch")
 		return
 	}
 	p, ok := s.mgr.Get(printerID)
 	if !ok {
-		s.fail(loadCtx, j, "printer "+printerID+" is no longer registered")
+		s.failQueued(loadCtx, j, "printer "+printerID+" is no longer registered")
 		return
 	}
 
@@ -539,9 +559,12 @@ func (s *Service) execute(ctx context.Context, printerID, jobID string) {
 	j.StatusMessage = "Transmitting to printer"
 	j.Attempts = 0
 	// Persist before touching the printer: the boot reaper resolves anything left in
-	// `sending`, and the API must be able to show in-flight work.
-	if err := s.st.UpdateJob(loadCtx, j); err != nil {
-		s.log.Error("failed to mark job sending", "job_id", j.ID, "err", err)
+	// `sending`, and TransitionJob ensures a job cancelled concurrently never prints.
+	if err := s.st.TransitionJob(loadCtx, j, domain.JobQueued); err != nil {
+		if !errors.Is(err, store.ErrStateMismatch) && !errors.Is(err, store.ErrNotFound) {
+			s.log.Error("failed to mark job sending; aborting dispatch", "job_id", j.ID, "err", err)
+		}
+		return
 	}
 	s.transition(j, domain.JobSending, "")
 
@@ -572,7 +595,9 @@ func (s *Service) execute(ctx context.Context, printerID, jobID string) {
 		switch {
 		case sendErr == nil:
 			at.Result = "ok"
-			_ = s.st.AddAttempt(ctx, at)
+			pctx, pcancel := persistCtx(ctx)
+			_ = s.st.AddAttempt(pctx, at)
+			pcancel()
 			sendOK = true
 			sent = res
 			lastErr = ""
@@ -582,21 +607,25 @@ func (s *Service) execute(ctx context.Context, printerID, jobID string) {
 			// printed, and the same document will be refused again.
 			at.Result = "rejected"
 			at.Error = sendErr.Error()
-			_ = s.st.AddAttempt(ctx, at)
+			pctx, pcancel := persistCtx(ctx)
+			_ = s.st.AddAttempt(pctx, at)
 			s.met.Inc("cps_dispatch_failures_total", "reason", "rejected", "printer_id", printerID)
-			s.fail(ctx, j, sendErr.Error())
+			s.fail(pctx, j, sendErr.Error())
+			pcancel()
 			return
 
 		case n > 0:
 			// Ambiguous: part of a label reached the driver. Never auto-retry.
 			at.Result = "partial_write"
 			at.Error = sendErr.Error()
-			_ = s.st.AddAttempt(ctx, at)
+			pctx, pcancel := persistCtx(ctx)
+			_ = s.st.AddAttempt(pctx, at)
 			j.PartialWrite = true
 			j.LastError = sendErr.Error()
 			now := time.Now().UTC()
 			j.SentAt = &now
-			s.finish(ctx, j, domain.JobFailed)
+			s.finish(pctx, j, domain.JobFailed)
+			pcancel()
 			s.met.Inc("cps_dispatch_failures_total", "reason", "partial_write", "printer_id", printerID)
 			return
 
@@ -604,7 +633,9 @@ func (s *Service) execute(ctx context.Context, printerID, jobID string) {
 			// Zero bytes on the printer: retrying is safe.
 			at.Result = "write_error"
 			at.Error = sendErr.Error()
-			_ = s.st.AddAttempt(ctx, at)
+			pctx, pcancel := persistCtx(ctx)
+			_ = s.st.AddAttempt(pctx, at)
+			pcancel()
 			lastErr = sendErr.Error()
 			if attempt == s.cfg.MaxAttempts {
 				break
@@ -622,7 +653,9 @@ func (s *Service) execute(ctx context.Context, printerID, jobID string) {
 	}
 
 	if !sendOK {
-		s.fail(ctx, j, lastErr)
+		pctx, pcancel := persistCtx(ctx)
+		s.fail(pctx, j, lastErr)
+		pcancel()
 		return
 	}
 	bytesSent = len(payload)
@@ -651,27 +684,33 @@ func (s *Service) execute(ctx context.Context, printerID, jobID string) {
 				"it stayed reachable for the settle window)"
 			message = "Sent; the printer cannot confirm printing"
 		}
-		s.finishWith(ctx, j, domain.JobPrinted, detail, message)
+		pctx, pcancel := persistCtx(ctx)
+		s.finishWith(pctx, j, domain.JobPrinted, detail, message)
+		pcancel()
 		return
 	}
 	if failure != "" {
 		// The printer itself says the job ended without printing (cancelled at the
 		// panel, aborted on an error): a definite failure, not an unknown.
 		j.LastError = failure
-		s.finish(ctx, j, domain.JobFailed)
+		pctx, pcancel := persistCtx(ctx)
+		s.finish(pctx, j, domain.JobFailed)
+		pcancel()
 		return
 	}
 	j.LastError = "bytes sent but no confirmation observed within " + s.cfg.ConfirmTimeout.String()
 	if tracked {
 		j.LastError = "the printer still had the job after " + s.cfg.TrackTimeout.String()
 	}
-	_ = s.st.AddAttempt(ctx, &domain.Attempt{
+	pctx, pcancel := persistCtx(ctx)
+	_ = s.st.AddAttempt(pctx, &domain.Attempt{
 		JobID: j.ID, AttemptNo: j.Attempts, StartedAt: now, FinishedAt: &now,
 		Result: "unconfirmed", BytesSent: bytesSent,
 	})
 	s.met.Inc("cps_sent_unknown_total", "printer_id", printerID)
 	s.log.Error("job sent but unconfirmed — needs human check", "job_id", j.ID, "printer_id", printerID, "bytes", bytesSent)
-	s.finish(ctx, j, domain.JobSentUnknown)
+	s.finish(pctx, j, domain.JobSentUnknown)
+	pcancel()
 }
 
 // track follows the job on a printer that keeps its own job list. tracked is false
@@ -821,10 +860,8 @@ func (s *Service) finishWith(ctx context.Context, j *domain.Job, state domain.Jo
 		j.StateDetail = "Job cancelled by operator before transmission began"
 		j.StatusMessage = "Cancelled"
 	case domain.JobFailed:
-		if j.StateDetail == "" {
-			j.StateDetail = "Job failed before completion: " + j.LastError
-			j.StatusMessage = "Failed"
-		}
+		j.StateDetail = "Job failed before completion: " + j.LastError
+		j.StatusMessage = "Failed"
 	}
 	if detail != "" {
 		j.StateDetail = detail
@@ -870,6 +907,25 @@ func (s *Service) Get(ctx context.Context, clientID, id string) (*domain.Job, er
 	return j, nil
 }
 
+// failQueued transitions a queued job to failed only if it is still queued.
+// Returns true if the transition succeeded.
+func (s *Service) failQueued(ctx context.Context, j *domain.Job, reason string) bool {
+	j.LastError = reason
+	j.State = domain.JobFailed
+	now := time.Now().UTC()
+	j.FinishedAt = &now
+	j.StateDetail = "Job failed before completion: " + j.LastError
+	j.StatusMessage = "Failed"
+	if err := s.st.TransitionJob(ctx, j, domain.JobQueued); err != nil {
+		if !errors.Is(err, store.ErrStateMismatch) && !errors.Is(err, store.ErrNotFound) {
+			s.log.Error("failed to persist job", "job_id", j.ID, "err", err)
+		}
+		return false
+	}
+	s.transition(j, domain.JobFailed, j.LastError)
+	return true
+}
+
 // Cancel aborts a job that has not yet been written to a driver.
 func (s *Service) Cancel(ctx context.Context, clientID, id string) (*domain.Job, error) {
 	j, err := s.Get(ctx, clientID, id)
@@ -879,9 +935,18 @@ func (s *Service) Cancel(ctx context.Context, clientID, id string) (*domain.Job,
 	switch j.State {
 	case domain.JobQueued:
 		j.State = domain.JobCancelled
+		j.StateDetail = "Job cancelled by operator before transmission began"
+		j.StatusMessage = "Cancelled"
 		now := time.Now().UTC()
 		j.FinishedAt = &now
-		if err := s.st.UpdateJob(ctx, j); err != nil {
+		if err := s.st.TransitionJob(ctx, j, domain.JobQueued); err != nil {
+			if errors.Is(err, store.ErrStateMismatch) {
+				cur, gerr := s.Get(ctx, clientID, id)
+				if gerr != nil {
+					return nil, gerr
+				}
+				return cur, fmt.Errorf("%w: job is %s", ErrNotCancellable, cur.State)
+			}
 			return nil, err
 		}
 		s.transition(j, domain.JobCancelled, "")
@@ -894,7 +959,8 @@ func (s *Service) Cancel(ctx context.Context, clientID, id string) (*domain.Job,
 			cancel()
 		}
 		j.LastError = "cancel requested while sending"
-		_ = s.st.UpdateJob(ctx, j)
+		// Only record the cancel note if the worker has not already settled the job.
+		_ = s.st.TransitionJob(ctx, j, domain.JobSending)
 		return j, nil
 	default:
 		return j, fmt.Errorf("%w: job is %s", ErrNotCancellable, j.State)
@@ -959,15 +1025,29 @@ func (s *Service) Attempts(ctx context.Context, clientID, jobID string) ([]domai
 	return s.st.Attempts(ctx, jobID)
 }
 
-// Stop cancels all workers and flushes queue-depth gauges.
+// StopPrinter signals the worker for a removed printer to exit once any in-flight job
+// finishes, and detaches its queue.
+func (s *Service) StopPrinter(printerID string) {
+	s.mu.Lock()
+	h, ok := s.running[printerID]
+	delete(s.running, printerID)
+	delete(s.queues, printerID)
+	s.mu.Unlock()
+	if ok {
+		close(h.stop)
+	}
+}
+
+// Stop cancels all workers and waits for in-flight workers to persist final state.
 func (s *Service) Stop() {
 	s.mu.Lock()
 	cancels := make([]context.CancelFunc, 0, len(s.running))
-	for _, c := range s.running {
-		cancels = append(cancels, c)
+	for _, h := range s.running {
+		cancels = append(cancels, h.cancel)
 	}
 	s.mu.Unlock()
 	for _, c := range cancels {
 		c()
 	}
+	s.wg.Wait()
 }

@@ -470,6 +470,10 @@ func (patch MetadataPatch) applyTo(p *domain.Printer) {
 	}
 	if patch.PaperSize != nil {
 		p.PaperSize = *patch.PaperSize
+		if patch.MediaWidthMM == nil && patch.MediaHeightMM == nil {
+			p.MediaWidthMM = 0
+			p.MediaHeightMM = 0
+		}
 	}
 	if patch.MediaWidthMM != nil {
 		p.MediaWidthMM = *patch.MediaWidthMM
@@ -479,9 +483,15 @@ func (patch MetadataPatch) applyTo(p *domain.Printer) {
 	}
 	if patch.DPI != nil {
 		p.DPI = *patch.DPI
+		if patch.DPMM == nil {
+			p.DPMM = 0
+		}
 	}
 	if patch.DPMM != nil {
 		p.DPMM = *patch.DPMM
+		if patch.DPI == nil {
+			p.DPI = 0
+		}
 	}
 	if patch.ResolutionSource != nil {
 		p.ResolutionSource = *patch.ResolutionSource

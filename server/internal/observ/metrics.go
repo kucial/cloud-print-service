@@ -3,7 +3,10 @@
 // Deliberately tiny: the MVP needs a handful of counters/gauges, not a client library.
 package observ
 
-import "sync"
+import (
+	"strconv"
+	"sync"
+)
 
 type Registry struct {
 	mu   sync.RWMutex
@@ -93,53 +96,7 @@ func (r *Registry) Render() string {
 }
 
 func formatFloat(f float64) string {
-	if f == float64(int64(f)) {
-		return itoa(int64(f))
-	}
-	// 4 decimals is plenty for gauges we expose.
-	s := []byte{}
-	neg := f < 0
-	if neg {
-		f = -f
-	}
-	mult := int64(f * 10000)
-	whole := mult / 10000
-	frac := mult % 10000
-	s = itoaBytes(whole)
-	s = append(s, '.')
-	ds := itoa(frac)
-	for i := len(ds); i < 4; i++ {
-		s = append(s, '0')
-	}
-	s = append(s, ds...)
-	if neg {
-		return "-" + string(s)
-	}
-	return string(s)
-}
-
-func itoa(i int64) string { return string(itoaBytes(i)) }
-
-func itoaBytes(i int64) []byte {
-	if i == 0 {
-		return []byte{'0'}
-	}
-	neg := i < 0
-	if neg {
-		i = -i
-	}
-	var b [24]byte
-	pos := len(b)
-	for i > 0 {
-		pos--
-		b[pos] = byte('0' + i%10)
-		i /= 10
-	}
-	if neg {
-		pos--
-		b[pos] = '-'
-	}
-	return b[pos:]
+	return strconv.FormatFloat(f, 'g', -1, 64)
 }
 
 func sortStrings(s []string) {

@@ -167,6 +167,40 @@ func (s *SQLiteStore) UpdateJob(ctx context.Context, j *domain.Job) error {
 	return nil
 }
 
+func (s *SQLiteStore) TransitionJob(ctx context.Context, j *domain.Job, expectedState domain.JobState) error {
+	doc, err := json.Marshal(j)
+	if err != nil {
+		return err
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE jobs SET printer_id = ?, state = ?, payload = ?, idem_key = ?, doc = ?
+		WHERE id = ? AND state = ?`, j.PrinterID, string(j.State), []byte(j.Payload), j.IdempotencyKey, string(doc), j.ID, string(expectedState))
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n > 0 {
+		return nil
+	}
+	var one int
+	if err := s.db.QueryRowContext(ctx, `SELECT 1 FROM jobs WHERE id = ?`, j.ID).Scan(&one); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		return err
+	}
+	return ErrStateMismatch
+}
+
+func (s *SQLiteStore) DeleteJob(ctx context.Context, id string) error {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM jobs WHERE id = ?`, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (s *SQLiteStore) ListJobs(ctx context.Context, f Filter) ([]domain.Job, error) {
 	var where []string
 	var args []any
