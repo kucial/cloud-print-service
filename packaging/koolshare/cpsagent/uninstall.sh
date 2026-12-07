@@ -3,7 +3,7 @@ source /koolshare/scripts/base.sh
 
 sh /koolshare/scripts/cpsagent_config.sh stop >/dev/null 2>&1
 
-find /koolshare/init.d/ -name "*cpsagent*" | xargs rm -rf >/dev/null 2>&1
+rm -f /koolshare/init.d/S99cpsagent.sh
 rm -f /koolshare/bin/cps-agent
 rm -f /koolshare/res/icon-cpsagent.png
 rm -f /koolshare/scripts/cpsagent_*.sh

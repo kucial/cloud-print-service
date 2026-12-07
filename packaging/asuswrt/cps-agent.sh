@@ -190,7 +190,11 @@ autostart() {
 		echo "autostart on: $HOOK"
 		;;
 	off)
-		[ -f $HOOK ] && sed -i "\#$SELF#d" $HOOK
+		if [ -f "$HOOK" ]; then
+			grep -vF "$SELF" "$HOOK" > "$HOOK.tmp" || true
+			mv -f "$HOOK.tmp" "$HOOK"
+			chmod 755 "$HOOK"
+		fi
 		echo "autostart off"
 		;;
 	*)
@@ -211,10 +215,13 @@ autostart) autostart $2 ;;
 uninstall)
 	stop
 	autostart off
-	rm -f $ENROLL $LOG
+	rm -f "$ENROLL" "$LOG" "$LOG.tmp"
 	# agent.json holds the agent's credential: don't leave it behind.
-	rm -rf "$DIR"
-	echo "removed $DIR"
+	# Remove only cps-agent's own files and remove $DIR only if empty, so
+	# unrelated scripts or router settings in a shared directory are untouched.
+	rm -f "$BIN" "$CONF" "$CONF.old" "$SETTINGS" "$SELF"
+	rmdir "$DIR" 2>/dev/null || true
+	echo "removed cps-agent from $DIR"
 	;;
 _supervise) supervise ;;
 *)

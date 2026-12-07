@@ -39,7 +39,7 @@ install_now() {
 		log "Stopping the running agent before the upgrade"
 		sh /koolshare/scripts/${module}_config.sh stop >/dev/null 2>&1
 	fi
-	find /koolshare/init.d/ -name "*${module}*" | xargs rm -rf >/dev/null 2>&1
+	rm -f /koolshare/init.d/S99${module}.sh
 
 	log "Installing files"
 	cp -f ${DIR}/bin/cps-agent /koolshare/bin/cps-agent
