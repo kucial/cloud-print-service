@@ -41,9 +41,10 @@ func (a *app) handleOrders(w http.ResponseWriter, r *http.Request) {
 	a.mu.RLock()
 	out := make([]map[string]any, 0, len(a.ords))
 	for _, o := range a.ords {
+		lines := append([]Line(nil), o.Lines...)
 		out = append(out, map[string]any{
 			"id": o.ID, "customer": o.Customer, "sku": o.SKU, "qty": o.Qty,
-			"bin": o.Bin, "created": o.Created, "lines": o.Lines,
+			"bin": o.Bin, "created": o.Created, "lines": lines,
 		})
 	}
 	a.mu.RUnlock()
@@ -258,6 +259,7 @@ func (a *app) handlePreview(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *app) handleConfig(w http.ResponseWriter, r *http.Request) {
+	_ = a.refreshPrinters(r.Context())
 	writeJSON(w, http.StatusOK, map[string]any{
 		"cps":        a.cfg.base,
 		"site":       a.cfg.site,

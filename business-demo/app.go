@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	stderrors "errors"
@@ -31,6 +32,7 @@ type PrinterSummary struct {
 	PrinterID        string  `json:"printer_id"`
 	Name             string  `json:"name"`
 	Site             string  `json:"site"`
+	Model            string  `json:"model"`
 	PaperSize        string  `json:"paper_size"`
 	MediaWidthMM     float64 `json:"media_width_mm"`
 	MediaHeightMM    float64 `json:"media_height_mm"`
@@ -81,6 +83,7 @@ type app struct {
 	log      *slog.Logger
 	cfg      appConfig
 	cli      *client
+	sseHTTP  *http.Client
 	traces   *traceRecorder
 	mu       sync.RWMutex
 	ords     []*Order
@@ -99,8 +102,9 @@ func newApp(log *slog.Logger, cfg appConfig) (*app, error) {
 			maxAttempts: 4,
 			recorder:    rec,
 		},
-		live: map[string]string{},
-		ords: generateOrders(cfg.seed),
+		sseHTTP: &http.Client{},
+		live:    map[string]string{},
+		ords:    generateOrders(cfg.seed),
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -136,19 +140,7 @@ func (a *app) PrinterIDs() []string {
 
 func (a *app) refreshPrinters(ctx context.Context) error {
 	var out struct {
-		Items []struct {
-			PrinterID     string  `json:"printer_id"`
-			Name          string  `json:"name"`
-			Site          string  `json:"site"`
-			PaperSize     string  `json:"paper_size"`
-			MediaWidthMM  float64 `json:"media_width_mm"`
-			MediaHeightMM float64 `json:"media_height_mm"`
-			Remark        string  `json:"remark"`
-			CustomLabel   string  `json:"custom_label"`
-			Usable        bool    `json:"usable"`
-			Enabled       bool    `json:"enabled"`
-			QueueDepth    int     `json:"queue_depth"`
-		} `json:"items"`
+		Items []PrinterSummary `json:"items"`
 	}
 	if err := a.cli.do(ctx, "GET", "/api/v1/printers/status", a.cfg.token, nil, &out); err != nil {
 		return err
@@ -163,19 +155,7 @@ func (a *app) refreshPrinters(ctx context.Context) error {
 		if a.cfg.site != "" && p.Site != a.cfg.site {
 			continue
 		}
-		a.printers = append(a.printers, PrinterSummary{
-			PrinterID:     p.PrinterID,
-			Name:          p.Name,
-			Site:          p.Site,
-			PaperSize:     p.PaperSize,
-			MediaWidthMM:  p.MediaWidthMM,
-			MediaHeightMM: p.MediaHeightMM,
-			Remark:        p.Remark,
-			CustomLabel:   p.CustomLabel,
-			Usable:        p.Usable,
-			Enabled:       p.Enabled,
-			QueueDepth:    p.QueueDepth,
-		})
+		a.printers = append(a.printers, p)
 	}
 	sort.Slice(a.printers, func(i, j int) bool {
 		return a.printers[i].PrinterID < a.printers[j].PrinterID
@@ -241,7 +221,18 @@ func (a *app) SetLinePrinter(orderID string, lineNo int, printerID string) error
 func (a *app) Release(ctx context.Context, orderID string) ([]dispatchResult, error) {
 	a.reconcileTargetPrinters()
 
-	a.mu.RLock()
+	type dispatchTask struct {
+		idx           int
+		lineNo        int
+		externalID    string
+		targetPrinter string
+		copies        int
+		zpl           string
+		paperSize     string
+		pageCopies    []int
+	}
+
+	a.mu.Lock()
 	var ord *Order
 	for _, o := range a.ords {
 		if o.ID == orderID {
@@ -249,18 +240,17 @@ func (a *app) Release(ctx context.Context, orderID string) ([]dispatchResult, er
 			break
 		}
 	}
-	a.mu.RUnlock()
 	if ord == nil {
+		a.mu.Unlock()
 		return nil, fmt.Errorf("unknown order %s", orderID)
 	}
 
+	ordID := ord.ID
 	results := make([]dispatchResult, len(ord.Lines))
-	sem := make(chan struct{}, 4)
-	var wg sync.WaitGroup
-
+	tasks := make([]dispatchTask, 0, len(ord.Lines))
 	for i := range ord.Lines {
 		line := &ord.Lines[i]
-		externalID := fmt.Sprintf("%s-line-%d", ord.ID, line.No)
+		externalID := fmt.Sprintf("%s-line-%d", ordID, line.No)
 		targetPrinter := line.TargetPrinter
 		if targetPrinter == "" {
 			targetPrinter = line.SelectedPrinter
@@ -275,43 +265,60 @@ func (a *app) Release(ctx context.Context, orderID string) ([]dispatchResult, er
 			continue
 		}
 
+		copies := line.Copies
+		if copies <= 0 {
+			copies = 1
+		}
+		tasks = append(tasks, dispatchTask{
+			idx:           i,
+			lineNo:        line.No,
+			externalID:    externalID,
+			targetPrinter: targetPrinter,
+			copies:        copies,
+			zpl:           line.ZPL,
+			paperSize:     line.PaperSize,
+			pageCopies:    append([]int(nil), line.PageCopies...),
+		})
+	}
+	a.mu.Unlock()
+
+	sem := make(chan struct{}, 4)
+	var wg sync.WaitGroup
+
+	for _, task := range tasks {
 		wg.Add(1)
 		sem <- struct{}{}
-		go func(i int, line *Line, externalID, printer string) {
+		go func(t dispatchTask) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			copies := line.Copies
-			if copies <= 0 {
-				copies = 1
-			}
 			dispatchBody := map[string]any{
-				"printer_id":  printer,
-				"external_id": externalID,
-				"biz_ref":     ord.ID,
-				"zpl":         line.ZPL,
-				"copies":      copies,
+				"printer_id":  t.targetPrinter,
+				"external_id": t.externalID,
+				"biz_ref":     ordID,
+				"zpl":         t.zpl,
+				"copies":      t.copies,
 				"meta": map[string]string{
 					"module":     "business-demo",
-					"order":      ord.ID,
-					"paper_size": line.PaperSize,
+					"order":      ordID,
+					"paper_size": t.paperSize,
 				},
 			}
-			if len(line.PageCopies) > 0 {
-				dispatchBody["page_copies"] = line.PageCopies
+			if len(t.pageCopies) > 0 {
+				dispatchBody["page_copies"] = t.pageCopies
 			}
 			res, err := a.cli.dispatch(ctx, dispatchBody)
 			if err != nil {
-				a.log.Warn("dispatch rejected", "order", ord.ID, "line", line.No, "printer", printer, "err", err)
+				a.log.Warn("dispatch rejected", "order", ordID, "line", t.lineNo, "printer", t.targetPrinter, "err", err)
 			}
-			line.Status = res
-			line.JobID = res.JobID
-			results[i] = res
+			results[t.idx] = res
 			a.mu.Lock()
+			ord.Lines[t.idx].Status = res
+			ord.Lines[t.idx].JobID = res.JobID
 			if res.JobID != "" {
-				a.live[res.JobID] = externalID
+				a.live[res.JobID] = t.externalID
 			}
 			a.mu.Unlock()
-		}(i, line, externalID, targetPrinter)
+		}(task)
 	}
 	wg.Wait()
 	return results, nil
@@ -353,7 +360,11 @@ func (a *app) streamEvents(ctx context.Context) error {
 	}
 	req.Header.Set("Authorization", "Bearer "+a.cfg.token)
 	req.Header.Set("Accept", "text/event-stream")
-	resp, err := a.cli.http.Do(req)
+	sseClient := a.sseHTTP
+	if sseClient == nil {
+		sseClient = &http.Client{}
+	}
+	resp, err := sseClient.Do(req)
 	if err != nil {
 		return err
 	}
@@ -362,31 +373,44 @@ func (a *app) streamEvents(ctx context.Context) error {
 		return fmt.Errorf("stream http %d", resp.StatusCode)
 	}
 
-	dec := json.NewDecoder(resp.Body)
-	for {
-		var frame struct {
-			Event string `json:"event"`
-			Data  string `json:"data"`
-		}
-		if err := dec.Decode(&frame); err != nil {
-			if errors_IsEOF(err) {
-				return nil
+	scanner := bufio.NewScanner(resp.Body)
+	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	var eventName string
+	var dataLines []string
+
+	dispatchFrame := func() {
+		if eventName == "job.state" && len(dataLines) > 0 {
+			var ev struct {
+				JobID    string `json:"job_id"`
+				State    string `json:"state"`
+				Attempts int    `json:"attempts"`
 			}
-			return err
+			if err := json.Unmarshal([]byte(strings.Join(dataLines, "\n")), &ev); err == nil {
+				a.applyState(ev.JobID, ev.State, ev.Attempts)
+			}
 		}
-		if frame.Event != "job.state" || frame.Data == "" {
-			continue
-		}
-		var ev struct {
-			JobID    string `json:"job_id"`
-			State    string `json:"state"`
-			Attempts int    `json:"attempts"`
-		}
-		if err := json.Unmarshal([]byte(frame.Data), &ev); err != nil {
-			continue
-		}
-		a.applyState(ev.JobID, ev.State, ev.Attempts)
+		eventName = ""
+		dataLines = dataLines[:0]
 	}
+
+	for scanner.Scan() {
+		line := scanner.Text()
+		if line == "" {
+			dispatchFrame()
+			continue
+		}
+		if strings.HasPrefix(line, ":") {
+			continue
+		}
+		if strings.HasPrefix(line, "event:") {
+			eventName = strings.TrimSpace(strings.TrimPrefix(line, "event:"))
+		} else if strings.HasPrefix(line, "data:") {
+			val := strings.TrimPrefix(line, "data:")
+			val = strings.TrimPrefix(val, " ")
+			dataLines = append(dataLines, val)
+		}
+	}
+	return scanner.Err()
 }
 
 func (a *app) applyState(jobID, state string, attempts int) {
@@ -533,8 +557,6 @@ func mustJSONString(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)
 }
-
-func errors_IsEOF(err error) bool { return err == io.EOF || err == context.Canceled }
 
 // ------------------------------------------------------------- demo data
 

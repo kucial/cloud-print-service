@@ -139,10 +139,13 @@ function useSectionForm<T extends Record<string, unknown>>(fromRecord: T) {
   const key = JSON.stringify(fromRecord);
   const [draft, setDraft] = useState<T>(fromRecord);
   const [base, setBase] = useState(key);
-  const dirty = JSON.stringify(draft) !== base;
+  const draftKey = JSON.stringify(draft);
+  const dirty = draftKey !== key;
   useEffect(() => {
-    if (!dirty) {
+    if (draftKey === base) {
       setDraft(fromRecord);
+      setBase(key);
+    } else if (draftKey === key) {
       setBase(key);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps

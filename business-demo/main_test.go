@@ -4,10 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -200,3 +203,126 @@ func TestDemoDataHasStableBusinessKeys(t *testing.T) {
 }
 
 func itoa(i int) string { return strconv.Itoa(i) }
+
+func TestSleepCtxSleepsAndCancels(t *testing.T) {
+	start := time.Now()
+	if err := sleepCtx(context.Background(), 40*time.Millisecond); err != nil {
+		t.Fatalf("sleepCtx: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed < 30*time.Millisecond {
+		t.Fatalf("sleepCtx returned too early: %v", elapsed)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := sleepCtx(ctx, time.Second); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled, got %v", err)
+	}
+}
+
+func TestStreamEventsParsesSSE(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, ": heartbeat\n\n")
+		_, _ = io.WriteString(w, "event: job.state\n")
+		_, _ = io.WriteString(w, `data: {"job_id":"job_99","state":"printed","attempts":2}`+"\n\n")
+	}))
+	defer srv.Close()
+
+	a := &app{
+		log:     slog.New(slog.NewTextHandler(io.Discard, nil)),
+		cfg:     appConfig{base: srv.URL, token: "t"},
+		sseHTTP: srv.Client(),
+		ords: []*Order{{
+			ID:    "OK-1",
+			Lines: []Line{{No: 1, JobID: "job_99", Status: dispatchResult{State: "queued"}}},
+		}},
+	}
+	if err := a.streamEvents(context.Background()); err != nil {
+		t.Fatalf("streamEvents: %v", err)
+	}
+	if got := a.ords[0].Lines[0].Status.State; got != "printed" {
+		t.Fatalf("state = %q, want printed", got)
+	}
+	if got := a.ords[0].Lines[0].Status.Attempts; got != 2 {
+		t.Fatalf("attempts = %d, want 2", got)
+	}
+}
+
+func TestRefreshPrintersPreservesMetadataAndConfigRefreshes(t *testing.T) {
+	var calls int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/printers/status" {
+			atomic.AddInt32(&calls, 1)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"items": []map[string]any{{
+					"printer_id": "p1", "name": "Pack 1", "site": "wh1",
+					"model": "ZD421", "paper_size": "4x6", "dpi": 203, "dpmm": 8,
+					"usable": true, "enabled": true,
+				}},
+			})
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+
+	a := &app{
+		log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		cfg: appConfig{base: srv.URL, token: "t"},
+		cli: &client{base: srv.URL, token: "t", http: srv.Client(), maxAttempts: 1},
+	}
+
+	req := httptest.NewRequest("GET", "/api/config", nil)
+	rec := httptest.NewRecorder()
+	a.handleConfig(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	if atomic.LoadInt32(&calls) != 1 {
+		t.Fatalf("expected handleConfig to refresh printers, calls=%d", calls)
+	}
+	printers := a.Printers()
+	if len(printers) != 1 || printers[0].Model != "ZD421" || printers[0].DPI != 203 {
+		t.Fatalf("unexpected printers: %+v", printers)
+	}
+}
+
+func TestReleaseAndOrdersNoRace(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/jobs":
+			_ = json.NewEncoder(w).Encode(submitResult{JobID: "job_1", State: "queued"})
+		default:
+			_ = json.NewEncoder(w).Encode(job{JobID: "job_1", State: "printed"})
+		}
+	}))
+	defer srv.Close()
+
+	a := &app{
+		log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		cfg: appConfig{base: srv.URL, token: "t"},
+		cli: &client{base: srv.URL, token: "t", http: srv.Client(), maxAttempts: 1},
+		printers: []PrinterSummary{{
+			PrinterID: "p1", PaperSize: "4x6", Usable: true, Enabled: true,
+		}},
+		live: map[string]string{},
+		ords: generateOrders(1),
+	}
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		_, _ = a.Release(context.Background(), a.ords[0].ID)
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 10; i++ {
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest("GET", "/api/orders", nil)
+			a.handleOrders(rec, req)
+		}
+	}()
+	wg.Wait()
+}

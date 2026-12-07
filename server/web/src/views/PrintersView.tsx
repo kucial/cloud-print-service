@@ -331,9 +331,13 @@ export const PrintersView: React.FC<PrintersViewProps> = ({
           onClose={() => onSelectPrinter(null)}
           onTestPrint={() => handleTestPrint(selectedPrinter.printer_id)}
           onProbe={async () => {
-            await api.probePrinters(selectedPrinter.printer_id);
-            await refreshPrinters();
-            toast(`Probed ${selectedPrinter.printer_id}`, 'success');
+            try {
+              await api.probePrinters();
+              await refreshPrinters();
+              toast(`Probed ${selectedPrinter.printer_id}`, 'success');
+            } catch (e: any) {
+              toast(e.message || 'Probe failed', 'error');
+            }
           }}
           onUpdated={async () => {
             await refreshPrinters();

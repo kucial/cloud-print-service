@@ -114,9 +114,9 @@ export const api = {
       method: 'POST',
       body: { action, dots },
     }),
-  probePrinters: (id?: string) =>
-    request(id ? `/printers/${id}/status` : '/printers/probe', {
-      method: id ? 'GET' : 'POST',
+  probePrinters: () =>
+    request('/printers/probe', {
+      method: 'POST',
     }),
 
   getJobs: (limit = 50, printerId?: string, state?: string, ids?: string[]) => {

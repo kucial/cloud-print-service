@@ -57,8 +57,10 @@ export const ApiInspectorView: React.FC = () => {
     setLoading(true);
     try {
       await api.sendSample(action);
-      await fetchTraces();
+    } catch {
+      // failed sample requests are still recorded as traces
     } finally {
+      await fetchTraces();
       setLoading(false);
     }
   };

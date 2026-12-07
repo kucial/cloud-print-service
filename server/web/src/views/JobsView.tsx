@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { useApp } from '../context/AppContext';
 import { useI18n } from '../i18n/context';
 import { Job, JobAttempt } from '../types';
@@ -26,6 +26,7 @@ export const JobsView: React.FC = () => {
   const [selectedJob, setSelectedJob] = useState<Job | null>(null);
   const [attempts, setAttempts] = useState<JobAttempt[]>([]);
   const [loadingAttempts, setLoadingAttempts] = useState(false);
+  const activeAttemptsJobRef = useRef<string | null>(null);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
   const [resolvingId, setResolvingId] = useState<string | null>(null);
 
@@ -71,15 +72,21 @@ export const JobsView: React.FC = () => {
   };
 
   const handleViewAttempts = async (j: Job) => {
+    activeAttemptsJobRef.current = j.job_id;
     setSelectedJob(j);
+    setAttempts([]);
     setLoadingAttempts(true);
     try {
       const res = await api.getJobAttempts(j.job_id);
+      if (activeAttemptsJobRef.current !== j.job_id) return;
       setAttempts(res.items || []);
     } catch (e: any) {
+      if (activeAttemptsJobRef.current !== j.job_id) return;
       toast(e.message || 'Failed to load attempts history', 'error');
     } finally {
-      setLoadingAttempts(false);
+      if (activeAttemptsJobRef.current === j.job_id) {
+        setLoadingAttempts(false);
+      }
     }
   };
 
@@ -215,7 +222,10 @@ export const JobsView: React.FC = () => {
           job={selectedJob}
           attempts={attempts}
           loading={loadingAttempts}
-          onClose={() => setSelectedJob(null)}
+          onClose={() => {
+            activeAttemptsJobRef.current = null;
+            setSelectedJob(null);
+          }}
           onResolve={handleResolve}
           resolving={resolvingId === selectedJob?.job_id}
         />

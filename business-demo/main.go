@@ -276,10 +276,10 @@ func (c *client) dispatch(ctx context.Context, req map[string]any) (dispatchResu
 			switch {
 			case ae.Status == http.StatusServiceUnavailable && ae.Code == "queue_full":
 				// Backpressure: nothing was printed. Honour Retry-After if present.
-				wait := backoff(attempt)
-				logCtx := sleepCtx(ctx, wait)
-				if logCtx.Err() != nil {
-					return dispatchResult{}, ctx.Err()
+				if attempt < c.maxAttempts {
+					if err := sleepCtx(ctx, backoff(attempt)); err != nil {
+						return dispatchResult{}, err
+					}
 				}
 				continue
 			default:
@@ -293,7 +293,11 @@ func (c *client) dispatch(ctx context.Context, req map[string]any) (dispatchResu
 		if ctx.Err() != nil {
 			return dispatchResult{}, ctx.Err()
 		}
-		_ = sleepCtx(ctx, backoff(attempt))
+		if attempt < c.maxAttempts {
+			if err := sleepCtx(ctx, backoff(attempt)); err != nil {
+				return dispatchResult{}, err
+			}
+		}
 	}
 	return dispatchResult{State: "error", Error: lastErr.Error(),
 		Attempts: c.maxAttempts, LatencyMS: time.Since(start).Milliseconds(),
@@ -342,8 +346,13 @@ func backoff(attempt int) time.Duration {
 	return d/2 + time.Duration(rand.Int63n(int64(d/2)+1))
 }
 
-func sleepCtx(ctx context.Context, d time.Duration) context.Context {
-	c, cancel := context.WithTimeout(ctx, d)
-	go func() { <-c.Done(); cancel() }()
-	return c
+func sleepCtx(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }

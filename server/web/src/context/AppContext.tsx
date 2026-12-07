@@ -170,6 +170,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     let active = true;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const scheduleReconnect = () => {
+      if (!active) return;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        if (active) connectSSE();
+      }, 5000);
+    };
+
     const connectSSE = async () => {
       if (sseAbortRef.current) {
         sseAbortRef.current.abort();
@@ -186,8 +197,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           signal: controller.signal,
         });
 
+        if (res.status === 401) {
+          if (active) logout();
+          return;
+        }
+
         if (!res.ok || !res.body) {
-          setSseConnected(false);
+          if (active) {
+            setSseConnected(false);
+            scheduleReconnect();
+          }
           return;
         }
 
@@ -218,13 +237,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             }
           }
         }
+
+        if (active) {
+          setSseConnected(false);
+          scheduleReconnect();
+        }
       } catch (err: any) {
         if (err.name !== 'AbortError' && active) {
           setSseConnected(false);
-          // Reconnect with backoff
-          setTimeout(() => {
-            if (active) connectSSE();
-          }, 5000);
+          scheduleReconnect();
         }
       }
     };
@@ -233,6 +254,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     return () => {
       active = false;
+      if (reconnectTimer) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
       if (sseAbortRef.current) {
         sseAbortRef.current.abort();
         sseAbortRef.current = null;

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { api } from '../api';
 import { useI18n } from '../i18n/context';
 import { RenderPreviewMeta } from '../types';
@@ -56,6 +56,14 @@ export const PreviewView: React.FC = () => {
   const [meta, setMeta] = useState<RenderPreviewMeta | null>(null);
   const [renderError, setRenderError] = useState<string | null>(null);
 
+  useEffect(() => {
+    return () => {
+      if (previewUrl) {
+        URL.revokeObjectURL(previewUrl);
+      }
+    };
+  }, [previewUrl]);
+
   const handleRender = async () => {
     if (!zpl.trim()) {
       toast(t('enter_zpl_prompt'), 'warning');
@@ -74,10 +82,6 @@ export const PreviewView: React.FC = () => {
         grayscale,
         upright,
       });
-
-      if (previewUrl) {
-        URL.revokeObjectURL(previewUrl);
-      }
 
       const url = URL.createObjectURL(res.blob);
       setPreviewUrl(url);
@@ -240,6 +244,15 @@ export const PreviewView: React.FC = () => {
                       className="preview-image-output"
                     >
                       SVG Preview
+                    </object>
+                  ) : meta?.format === 'pdf' ? (
+                    <object
+                      data={previewUrl}
+                      type="application/pdf"
+                      className="preview-image-output"
+                      style={{ width: '100%', minHeight: '520px' }}
+                    >
+                      PDF Preview
                     </object>
                   ) : (
                     <img
