@@ -44,7 +44,7 @@ func (s *Server) previewZPL(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnprocessableEntity, "invalid_request", "zpl is required")
 		return
 	}
-	if int64(len(body.ZPL)) > s.maxPayload {
+	if s.maxPayload > 0 && int64(len(body.ZPL)) > s.maxPayload {
 		writeErr(w, http.StatusUnprocessableEntity, "payload_too_large", "zpl payload too large")
 		return
 	}

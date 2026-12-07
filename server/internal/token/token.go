@@ -81,6 +81,8 @@ type Store interface {
 	GetByHash(ctx context.Context, hash string) (*Token, error)
 	List(ctx context.Context, clientID string) ([]Token, error)
 	Revoke(ctx context.Context, id string, at time.Time) error
+	// Consume atomically revokes a one-time token, returning ErrRevoked if already spent.
+	Consume(ctx context.Context, id string, at time.Time) error
 	Touch(ctx context.Context, id string, at time.Time) error
 	Delete(ctx context.Context, id string) error
 }
@@ -162,6 +164,20 @@ func (s *MemoryStore) Revoke(ctx context.Context, id string, at time.Time) error
 	if e.t.RevokedAt == nil {
 		e.t.RevokedAt = &at
 	}
+	return nil
+}
+
+func (s *MemoryStore) Consume(ctx context.Context, id string, at time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e, ok := s.tokens[id]
+	if !ok {
+		return ErrNotFound
+	}
+	if e.t.RevokedAt != nil {
+		return ErrRevoked
+	}
+	e.t.RevokedAt = &at
 	return nil
 }
 
@@ -337,6 +353,14 @@ func (s *Service) List(ctx context.Context, clientID string) ([]Token, error) {
 // Revoke permanently disables a token (the secret keeps existing but stops working).
 func (s *Service) Revoke(ctx context.Context, id string) (*Token, error) {
 	if err := s.store.Revoke(ctx, id, s.now()); err != nil {
+		return nil, err
+	}
+	return s.Get(ctx, id)
+}
+
+// Consume atomically spends a one-time token, returning ErrRevoked if already spent.
+func (s *Service) Consume(ctx context.Context, id string) (*Token, error) {
+	if err := s.store.Consume(ctx, id, s.now()); err != nil {
 		return nil, err
 	}
 	return s.Get(ctx, id)

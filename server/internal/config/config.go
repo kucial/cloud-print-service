@@ -192,7 +192,7 @@ func Load(path string) (Config, error) {
 	return cfg, nil
 }
 
-func (c Config) Validate() error {
+func (c *Config) Validate() error {
 	switch c.StoreDriver {
 	case "memory", "sqlite":
 	case "postgres":

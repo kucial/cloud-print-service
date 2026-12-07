@@ -24,7 +24,8 @@ type Client struct {
 	ID      string
 	Role    string // client | admin
 	TokenID string // set when authenticated with an issued token ("" for bootstrap keys)
-	Kind    string // business | agent | bootstrap
+	Kind    string // business | agent | agent-bootstrap | bootstrap
+	AgentID string // set for agent / agent-bootstrap tokens
 }
 
 func (c Client) IsAdmin() bool { return c.Role == "admin" }
@@ -98,7 +99,7 @@ func (a *Auth) authenticate(r *http.Request) (Client, bool) {
 			if kind == "" {
 				kind = token.KindBusiness
 			}
-			return Client{ID: t.ClientID, Role: t.Role, TokenID: t.ID, Kind: kind}, true
+			return Client{ID: t.ClientID, Role: t.Role, TokenID: t.ID, Kind: kind, AgentID: t.AgentID}, true
 		}
 		// Metrics distinguish revoked/expired/unknown; the HTTP response does not,
 		// so probing cannot tell a dead token from a nonexistent one.
@@ -125,12 +126,10 @@ func (a *Auth) Middleware(mux *http.ServeMux) http.Handler {
 	guarded := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		client, ok := a.authenticate(r)
 		if !ok {
-			a.met.Inc("cps_http_requests_total", "route", routeLabel(mux, r), "status", "401")
 			writeErr(w, http.StatusUnauthorized, "unauthorized", "a valid bearer API key is required")
 			return
 		}
 		if a.rl != nil && !a.rl.allow(client.ID) {
-			a.met.Inc("cps_http_requests_total", "route", routeLabel(mux, r), "status", "429")
 			w.Header().Set("Retry-After", "1")
 			writeErr(w, http.StatusTooManyRequests, "rate_limited", "too many requests for client "+client.ID)
 			return
@@ -150,8 +149,21 @@ func (a *Auth) Middleware(mux *http.ServeMux) http.Handler {
 // RequireAdmin wraps admin-only handlers.
 func RequireAdmin(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !ClientFrom(r.Context()).IsAdmin() {
+		c := ClientFrom(r.Context())
+		if !c.IsAdmin() || c.Kind == token.KindAgent || c.Kind == token.KindAgentBootstrap {
 			writeErr(w, http.StatusForbidden, "forbidden", "this endpoint requires an admin API key")
+			return
+		}
+		next(w, r)
+	}
+}
+
+// RequireBusiness rejects edge-agent credentials from business/dispatch/event routes.
+func RequireBusiness(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		c := ClientFrom(r.Context())
+		if c.Kind == token.KindAgent || c.Kind == token.KindAgentBootstrap {
+			writeErr(w, http.StatusForbidden, "forbidden", "agent credentials cannot access business endpoints")
 			return
 		}
 		next(w, r)
@@ -208,6 +220,9 @@ func newRateLimiter(rps float64, burst int) *rateLimiter {
 	if burst <= 0 {
 		burst = int(rps) * 3
 	}
+	if burst < 1 {
+		burst = 1
+	}
 	return &rateLimiter{rps: rps, burst: float64(burst), buckets: map[string]*bucket{}}
 }
 
@@ -238,7 +253,7 @@ func (l *rateLimiter) allow(id string) bool {
 func RequireEnroll(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		c := ClientFrom(r.Context())
-		if c.Kind == token.KindAgentBootstrap || c.Kind == token.KindBootstrap {
+		if c.Kind == token.KindAgentBootstrap {
 			next(w, r)
 			return
 		}

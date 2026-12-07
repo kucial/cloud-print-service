@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -10,6 +11,16 @@ import (
 	"github.com/kucial/cloud-print-service/server/internal/config"
 	"github.com/kucial/cloud-print-service/server/internal/token"
 )
+
+func agentAuthorized(cl Client, targetAgentID string) bool {
+	if targetAgentID == "" {
+		return false
+	}
+	if cl.AgentID != "" {
+		return cl.AgentID == targetAgentID
+	}
+	return cl.ID == "agent:"+targetAgentID
+}
 
 // Agent-facing endpoints.
 //
@@ -28,6 +39,30 @@ func (s *Server) agentRegister(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnprocessableEntity, "invalid_request", err.Error())
 		return
 	}
+	if strings.TrimSpace(p.AgentID) == "" {
+		writeErr(w, http.StatusUnprocessableEntity, "invalid_request", "agent_id is required")
+		return
+	}
+	cl := ClientFrom(r.Context())
+	if !agentAuthorized(cl, p.AgentID) {
+		writeErr(w, http.StatusForbidden, "forbidden", "agent token is not authorized for agent_id "+p.AgentID)
+		return
+	}
+
+	// Atomically spend a one-time bootstrap token before registering or issuing a durable
+	// credential so concurrent replays cannot mint multiple agent tokens.
+	exchangeBootstrap := cl.Kind == token.KindAgentBootstrap && s.tokens != nil && cl.TokenID != ""
+	if exchangeBootstrap {
+		if _, err := s.tokens.Consume(r.Context(), cl.TokenID); err != nil {
+			if errors.Is(err, token.ErrRevoked) {
+				writeErr(w, http.StatusUnauthorized, "unauthorized", "bootstrap token has already been used")
+				return
+			}
+			writeErr(w, http.StatusInternalServerError, "token_failed", "could not spend bootstrap token: "+err.Error())
+			return
+		}
+	}
+
 	agent, err := s.agents.Register(p)
 	if err != nil {
 		writeErr(w, http.StatusUnprocessableEntity, "invalid_request", err.Error())
@@ -45,37 +80,39 @@ func (s *Server) agentRegister(w http.ResponseWriter, r *http.Request) {
 		"note":     "your printers are now dispatchable; the server will connect to agent_addr",
 	}
 
-	// First contact with a bootstrap credential: exchange it for a durable one and
-	// revoke it, so the token from the install script is spent.
-	if cl := ClientFrom(r.Context()); cl.Kind == token.KindAgentBootstrap && s.tokens != nil && cl.TokenID != "" {
-		if _, err := s.tokens.Revoke(r.Context(), cl.TokenID); err != nil {
-			s.log.Warn("could not revoke bootstrap token", "token_id", cl.TokenID, "err", err)
-		} else {
-			ttl := s.agentTTL
-			if ttl <= 0 {
-				ttl = 365 * 24 * time.Hour
-			}
-			t, secret, err := s.tokens.Issue(r.Context(), token.IssueRequest{
-				ClientID: "agent:" + p.AgentID, Role: token.RoleClient, Kind: token.KindAgent,
-				AgentID: p.AgentID, TTL: ttl, Note: "agent credential",
-			})
-			if err != nil {
-				writeErr(w, http.StatusInternalServerError, "token_failed", err.Error())
-				return
-			}
-			out["token"] = secret
-			out["token_id"] = t.ID
-			out["expires"] = t.ExpiresAt
-			s.log.Info("agent credential exchanged", "agent_id", p.AgentID, "token_id", t.ID)
+	if exchangeBootstrap {
+		ttl := s.agentTTL
+		if ttl <= 0 {
+			ttl = 365 * 24 * time.Hour
 		}
+		t, secret, err := s.tokens.Issue(r.Context(), token.IssueRequest{
+			ClientID: "agent:" + p.AgentID, Role: token.RoleClient, Kind: token.KindAgent,
+			AgentID: p.AgentID, TTL: ttl, Note: "agent credential",
+		})
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "token_failed", err.Error())
+			return
+		}
+		out["token"] = secret
+		out["token_id"] = t.ID
+		out["expires"] = t.ExpiresAt
+		s.log.Info("agent credential exchanged", "agent_id", p.AgentID, "token_id", t.ID)
 	}
 	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) agentHeartbeat(w http.ResponseWriter, r *http.Request) {
+	if s.agents == nil {
+		writeErr(w, http.StatusNotImplemented, "not_configured", "agent support is not enabled")
+		return
+	}
 	var p agentapi.HeartbeatRequest
 	if err := decodeJSON(r, &p); err != nil {
 		writeErr(w, http.StatusUnprocessableEntity, "invalid_request", err.Error())
+		return
+	}
+	if !agentAuthorized(ClientFrom(r.Context()), p.AgentID) {
+		writeErr(w, http.StatusForbidden, "forbidden", "agent token is not authorized for agent_id "+p.AgentID)
 		return
 	}
 	if err := s.agents.Heartbeat(p); err != nil {
@@ -86,12 +123,21 @@ func (s *Server) agentHeartbeat(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) agentPrinterStatus(w http.ResponseWriter, r *http.Request) {
+	if s.agents == nil {
+		writeErr(w, http.StatusNotImplemented, "not_configured", "agent support is not enabled")
+		return
+	}
+	targetAgentID := r.PathValue("agent_id")
+	if !agentAuthorized(ClientFrom(r.Context()), targetAgentID) {
+		writeErr(w, http.StatusForbidden, "forbidden", "agent token is not authorized for agent_id "+targetAgentID)
+		return
+	}
 	var st agentapi.Status
 	if err := decodeJSON(r, &st); err != nil {
 		writeErr(w, http.StatusUnprocessableEntity, "invalid_request", err.Error())
 		return
 	}
-	if err := s.agents.Status(r.PathValue("agent_id"), r.PathValue("printer_id"), st); err != nil {
+	if err := s.agents.Status(targetAgentID, r.PathValue("printer_id"), st); err != nil {
 		writeErr(w, http.StatusNotFound, "agent_not_found", err.Error())
 		return
 	}
@@ -99,6 +145,10 @@ func (s *Server) agentPrinterStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) listAgents(w http.ResponseWriter, r *http.Request) {
+	if s.agents == nil {
+		writeErr(w, http.StatusNotImplemented, "not_configured", "agent support is not enabled")
+		return
+	}
 	items := s.agents.List()
 	secs, _ := strconv.Atoi(r.URL.Query().Get("healthy_within_seconds"))
 	ttl := 60 * time.Second
@@ -113,12 +163,31 @@ func (s *Server) listAgents(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) deleteAgent(w http.ResponseWriter, r *http.Request) {
+	if s.agents == nil {
+		writeErr(w, http.StatusNotImplemented, "not_configured", "agent support is not enabled")
+		return
+	}
 	id := r.PathValue("agent_id")
 	gone := s.agents.Deregister(id)
+	// Sync first so no new jobs can be submitted to the removed printers while we fail
+	// the existing queued ones, and stop workers for removed printers.
+	_ = s.mgr.Sync(r.Context())
+	for _, pid := range gone {
+		s.jobs.StopPrinter(pid)
+	}
 	// Anything queued for that agent's printers will never print: fail it loudly instead
 	// of leaving it to look like work in progress.
 	failed := s.jobs.FailOnAgentLost(r.Context(), gone, "agent "+id+" was deregistered")
-	_ = s.mgr.Sync(r.Context())
+	// Revoke all issued credentials for this agent so it cannot immediately re-register.
+	if s.tokens != nil {
+		if toks, err := s.tokens.List(r.Context(), "agent:"+id); err == nil {
+			for _, tok := range toks {
+				if tok.RevokedAt == nil {
+					_, _ = s.tokens.Revoke(r.Context(), tok.ID)
+				}
+			}
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"agent":            id,
 		"printers_removed": gone,
@@ -169,20 +238,23 @@ func (s *Server) enrollAgent(w http.ResponseWriter, r *http.Request) {
 		}
 		req.TTL = d
 	}
+	// cps-agent -enroll calls this with the operator's bootstrap token and registers with
+	// the replacement. Atomically spend the caller's token before issuing the replacement so
+	// concurrent replays cannot mint multiple tokens.
+	if cl := ClientFrom(r.Context()); cl.Kind == token.KindAgentBootstrap && cl.TokenID != "" {
+		if _, err := s.tokens.Consume(r.Context(), cl.TokenID); err != nil {
+			if errors.Is(err, token.ErrRevoked) {
+				writeErr(w, http.StatusUnauthorized, "unauthorized", "enrollment token has already been used")
+				return
+			}
+			writeErr(w, http.StatusInternalServerError, "token_failed", "could not spend the enrollment token: "+err.Error())
+			return
+		}
+	}
 	t, secret, err := s.tokens.Issue(r.Context(), req)
 	if err != nil {
 		writeErr(w, http.StatusUnprocessableEntity, "invalid_request", err.Error())
 		return
-	}
-	// cps-agent -enroll calls this with the operator's bootstrap token and registers with
-	// the replacement. Spend the caller's token here, or it would stay valid until it
-	// expires and could enroll any number of agents.
-	if cl := ClientFrom(r.Context()); cl.Kind == token.KindAgentBootstrap && cl.TokenID != "" {
-		if _, err := s.tokens.Revoke(r.Context(), cl.TokenID); err != nil {
-			s.tokens.Revoke(r.Context(), t.ID)
-			writeErr(w, http.StatusInternalServerError, "token_failed", "could not spend the enrollment token: "+err.Error())
-			return
-		}
 	}
 	s.log.Info("agent credential issued", "agent_id", agentID, "site", body.Site, "token_id", t.ID)
 	writeJSON(w, http.StatusCreated, map[string]any{

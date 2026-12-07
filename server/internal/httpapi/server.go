@@ -69,12 +69,12 @@ func (s *Server) Handler() http.Handler {
 	apiMux := http.NewServeMux()
 
 	// --- fleet visibility -------------------------------------------------
-	apiMux.HandleFunc("GET /api/v1/printers", s.listPrinters)
-	apiMux.HandleFunc("GET /api/v1/printers/status", s.bulkStatus)
-	apiMux.HandleFunc("GET /api/v1/printers/{printer_id}", s.getPrinter)
+	apiMux.HandleFunc("GET /api/v1/printers", RequireBusiness(s.listPrinters))
+	apiMux.HandleFunc("GET /api/v1/printers/status", RequireBusiness(s.bulkStatus))
+	apiMux.HandleFunc("GET /api/v1/printers/{printer_id}", RequireBusiness(s.getPrinter))
 	apiMux.HandleFunc("PATCH /api/v1/printers/{printer_id}", RequireAdmin(s.updatePrinter))
-	apiMux.HandleFunc("GET /api/v1/printers/{printer_id}/status", s.getPrinterStatus)
-	apiMux.HandleFunc("GET /api/v1/printers/{printer_id}/jobs", s.listPrinterJobs)
+	apiMux.HandleFunc("GET /api/v1/printers/{printer_id}/status", RequireBusiness(s.getPrinterStatus))
+	apiMux.HandleFunc("GET /api/v1/printers/{printer_id}/jobs", RequireBusiness(s.listPrinterJobs))
 	apiMux.HandleFunc("POST /api/v1/printers/{printer_id}/test", RequireAdmin(s.testPrint))
 	apiMux.HandleFunc("POST /api/v1/printers/{printer_id}/identify", RequireAdmin(s.identify))
 	apiMux.HandleFunc("GET /api/v1/printers/{printer_id}/diagnostics", RequireAdmin(s.diagnostics))
@@ -82,19 +82,19 @@ func (s *Server) Handler() http.Handler {
 	apiMux.HandleFunc("POST /api/v1/printers/probe", RequireAdmin(s.probeAll))
 
 	// --- dispatch ---------------------------------------------------------
-	apiMux.HandleFunc("POST /api/v1/jobs", s.submitJob)
-	apiMux.HandleFunc("POST /api/v1/jobs/raw", s.submitRawJob)
-	apiMux.HandleFunc("POST /api/v1/jobs/batch", s.submitBatch)
-	apiMux.HandleFunc("GET /api/v1/jobs", s.listJobs)
-	apiMux.HandleFunc("GET /api/v1/jobs/status", s.bulkJobStatus)
-	apiMux.HandleFunc("POST /api/v1/jobs/status", s.bulkJobStatus)
-	apiMux.HandleFunc("GET /api/v1/jobs/{job_id}", s.getJob)
-	apiMux.HandleFunc("POST /api/v1/jobs/{job_id}/cancel", s.cancelJob)
-	apiMux.HandleFunc("POST /api/v1/jobs/{job_id}/resolve", s.resolveJob)
-	apiMux.HandleFunc("GET /api/v1/jobs/{job_id}/attempts", s.getJobAttempts)
+	apiMux.HandleFunc("POST /api/v1/jobs", RequireBusiness(s.submitJob))
+	apiMux.HandleFunc("POST /api/v1/jobs/raw", RequireBusiness(s.submitRawJob))
+	apiMux.HandleFunc("POST /api/v1/jobs/batch", RequireBusiness(s.submitBatch))
+	apiMux.HandleFunc("GET /api/v1/jobs", RequireBusiness(s.listJobs))
+	apiMux.HandleFunc("GET /api/v1/jobs/status", RequireBusiness(s.bulkJobStatus))
+	apiMux.HandleFunc("POST /api/v1/jobs/status", RequireBusiness(s.bulkJobStatus))
+	apiMux.HandleFunc("GET /api/v1/jobs/{job_id}", RequireBusiness(s.getJob))
+	apiMux.HandleFunc("POST /api/v1/jobs/{job_id}/cancel", RequireBusiness(s.cancelJob))
+	apiMux.HandleFunc("POST /api/v1/jobs/{job_id}/resolve", RequireBusiness(s.resolveJob))
+	apiMux.HandleFunc("GET /api/v1/jobs/{job_id}/attempts", RequireBusiness(s.getJobAttempts))
 
 	// --- events -----------------------------------------------------------
-	apiMux.HandleFunc("GET /api/v1/events", s.events)
+	apiMux.HandleFunc("GET /api/v1/events", RequireBusiness(s.events))
 
 	// --- token administration (admin only) --------------------------------
 	apiMux.HandleFunc("POST /api/v1/admin/tokens", RequireAdmin(s.issueToken))
@@ -272,9 +272,10 @@ func (s *Server) listPrinterJobs(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "printer_not_found", "unknown printer "+id)
 		return
 	}
+	limit := clampLimit(intParam(r, "limit", 20), 20, 500)
 	jobs, err := s.jobs.List(r.Context(), store.Filter{
 		ClientID: ClientFrom(r.Context()).ID, PrinterID: id,
-		Limit: intParam(r, "limit", 20),
+		Limit: limit,
 	})
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
@@ -514,6 +515,7 @@ func (s *Server) submitBatch(w http.ResponseWriter, r *http.Request) {
 			IdempotencyKey: r.Header.Get("Idempotency-Key"),
 			ZPL:            it.ZPL,
 			PayloadBase64:  it.PayloadBase64,
+			Format:         it.Format,
 			Copies:         it.Copies,
 			PageCopies:     it.PageCopies,
 			Priority:       it.Priority,
@@ -616,7 +618,7 @@ func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) {
 		PrinterID:  q.Get("printer_id"),
 		State:      q.Get("state"),
 		ExternalID: q.Get("external_id"),
-		Limit:      intParam(r, "limit", 50),
+		Limit:      clampLimit(intParam(r, "limit", 50), 50, 500),
 	}
 	if idsStr := q.Get("ids"); idsStr != "" {
 		f.IDs = splitCSV(idsStr)
@@ -624,8 +626,15 @@ func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) {
 			f.Limit = len(f.IDs)
 		}
 	}
-	f.From, _ = timeParam(q.Get("from"))
-	f.To, _ = timeParam(q.Get("to"))
+	var err error
+	if f.From, err = timeParam(q.Get("from")); err != nil {
+		writeErr(w, http.StatusUnprocessableEntity, "invalid_request", "invalid from timestamp: "+err.Error())
+		return
+	}
+	if f.To, err = timeParam(q.Get("to")); err != nil {
+		writeErr(w, http.StatusUnprocessableEntity, "invalid_request", "invalid to timestamp: "+err.Error())
+		return
+	}
 	items, err := s.jobs.List(r.Context(), f)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
@@ -650,7 +659,10 @@ func (s *Server) bulkJobStatus(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			IDs []string `json:"ids"`
 		}
-		if err := decodeJSON(r, &body); err == nil && len(body.IDs) > 0 {
+		if err := decodeJSON(r, &body); err != nil && !errors.Is(err, io.EOF) {
+			writeErr(w, http.StatusUnprocessableEntity, "invalid_request", err.Error())
+			return
+		} else if err == nil && len(body.IDs) > 0 {
 			ids = body.IDs
 		}
 	}
@@ -736,8 +748,13 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 			if !topics[ev.Topic] {
 				continue
 			}
+			m, _ := ev.Data.(map[string]any)
+			if cl := ClientFrom(r.Context()); !cl.IsAdmin() {
+				if cid, _ := m["client_id"].(string); cid != "" && cid != cl.ID {
+					continue
+				}
+			}
 			if len(printerFilter) > 0 {
-				m, _ := ev.Data.(map[string]any)
 				if pid, _ := m["printer_id"].(string); !printerFilter[pid] {
 					continue
 				}
@@ -932,6 +949,16 @@ func intParam(r *http.Request, name string, def int) int {
 		}
 	}
 	return def
+}
+
+func clampLimit(n, def, max int) int {
+	if n <= 0 {
+		return def
+	}
+	if max > 0 && n > max {
+		return max
+	}
+	return n
 }
 
 func timeParam(s string) (*time.Time, error) {

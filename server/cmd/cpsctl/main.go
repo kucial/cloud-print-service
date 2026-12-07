@@ -133,8 +133,19 @@ func (c *client) do(method, path string, body any) (map[string]any, error) {
 		c.key = os.Getenv("CPSCTL_ADMIN_KEY")
 	}
 	if c.key == "" {
-		return nil, fmt.Errorf("no credential: pass --key or set CPSCTL_ADMIN_KEY")
+		c.key = os.Getenv("CPSCTL_TOKEN")
 	}
+	if c.key == "" {
+		return nil, fmt.Errorf("no credential: pass --key or set CPSCTL_ADMIN_KEY (or CPSCTL_TOKEN)")
+	}
+	return c.doRaw(method, path, body, true)
+}
+
+func (c *client) doPublic(method, path string, body any) (map[string]any, error) {
+	return c.doRaw(method, path, body, false)
+}
+
+func (c *client) doRaw(method, path string, body any, withAuth bool) (map[string]any, error) {
 	var rdr io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -147,7 +158,9 @@ func (c *client) do(method, path string, body any) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+c.key)
+	if withAuth && c.key != "" {
+		req.Header.Set("Authorization", "Bearer "+c.key)
+	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.http.Do(req)
 	if err != nil {
@@ -300,6 +313,8 @@ func agentCmd(args []string) error {
 		body := map[string]any{"site": *site, "ttl": *ttl}
 		if *agentID != "" {
 			body["agent_id"] = *agentID
+		} else if host, err := os.Hostname(); err == nil && host != "" {
+			body["hostname"] = host
 		}
 		out, err := c.do("POST", "/api/v1/admin/agents/enroll", body)
 		if err != nil {
@@ -361,10 +376,20 @@ func discoverCmd(args []string) error {
 	printerID := fs.String("printer-id", "", "id for the adopted printer, e.g. wh1-pack-04")
 	site := fs.String("site", "", "site for the adopted printer")
 	name := fs.String("name", "", "display name")
-	if err := fs.Parse(args[1:]); err != nil {
+	var leadingKey string
+	parseArgs := args[1:]
+	if (sub == "adopt" || sub == "dismiss") && len(parseArgs) > 0 && !strings.HasPrefix(parseArgs[0], "-") {
+		leadingKey = parseArgs[0]
+		parseArgs = parseArgs[1:]
+	}
+	if err := fs.Parse(parseArgs); err != nil {
 		return err
 	}
 	c.resolve()
+	deviceKey := leadingKey
+	if deviceKey == "" && fs.NArg() > 0 {
+		deviceKey = fs.Arg(0)
+	}
 
 	switch sub {
 	case "list":
@@ -392,25 +417,25 @@ func discoverCmd(args []string) error {
 		return nil
 
 	case "adopt":
-		if fs.NArg() < 1 || *printerID == "" {
+		if deviceKey == "" || *printerID == "" {
 			return fmt.Errorf("usage: cpsctl discover adopt <device-key> --printer-id <id>")
 		}
 		body := map[string]any{"printer_id": *printerID, "site": *site, "name": *name}
-		out, err := c.do("POST", "/api/v1/admin/discovery/candidates/"+fs.Arg(0)+"/adopt", body)
+		out, err := c.do("POST", "/api/v1/admin/discovery/candidates/"+deviceKey+"/adopt", body)
 		if err != nil {
 			return err
 		}
-		fmt.Printf("adopted %s as %v — it is now dispatchable\n", fs.Arg(0), out["printer_id"])
+		fmt.Printf("adopted %s as %v — it is now dispatchable\n", deviceKey, out["printer_id"])
 		return nil
 
 	case "dismiss":
-		if fs.NArg() < 1 {
+		if deviceKey == "" {
 			return fmt.Errorf("usage: cpsctl discover dismiss <device-key>")
 		}
-		if _, err := c.do("POST", "/api/v1/admin/discovery/candidates/"+fs.Arg(0)+"/dismiss", map[string]any{}); err != nil {
+		if _, err := c.do("POST", "/api/v1/admin/discovery/candidates/"+deviceKey+"/dismiss", map[string]any{}); err != nil {
 			return err
 		}
-		fmt.Printf("dismissed %s\n", fs.Arg(0))
+		fmt.Printf("dismissed %s\n", deviceKey)
 		return nil
 	}
 	return fmt.Errorf("unknown discover subcommand %q", sub)
@@ -479,7 +504,7 @@ func statusCmd(args []string) error {
 		return err
 	}
 	c.resolve()
-	out, err := c.do("GET", "/readyz", nil)
+	out, err := c.doPublic("GET", "/readyz", nil)
 	if err != nil {
 		fmt.Println("not ready:", err)
 		return err

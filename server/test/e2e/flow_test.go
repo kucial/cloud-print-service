@@ -575,8 +575,13 @@ func TestAgentRegistersAndServesAPrinter(t *testing.T) {
 		t.Fatalf("a used bootstrap token must be revoked, got %d", code)
 	}
 
+	// An agent token must not reach business/fleet endpoints.
+	if code, _ := f.do("GET", "/api/v1/printers/status", durable, nil); code != http.StatusForbidden {
+		t.Fatalf("agent token must not read fleet status, got %d", code)
+	}
+
 	// The printer is visible with agent provenance, without a restart.
-	_, fleetView := f.do("GET", "/api/v1/printers/status", durable, nil)
+	_, fleetView := f.do("GET", "/api/v1/printers/status", opsKey, nil)
 	found := false
 	for _, it := range fleetView["items"].([]any) {
 		m := it.(map[string]any)
@@ -603,7 +608,7 @@ func TestAgentRegistersAndServesAPrinter(t *testing.T) {
 		t.Fatalf("heartbeat: %d", code)
 	}
 	f.mgr.ApplyStatus("pc7-usb-1", domain.Status{State: domain.StateMediaOut, Raw: "^HS0,2,0,0^HS"})
-	_, st := f.do("GET", "/api/v1/printers/pc7-usb-1/status", durable, nil)
+	_, st := f.do("GET", "/api/v1/printers/pc7-usb-1/status", opsKey, nil)
 	status := st["status"].(map[string]any)
 	if status["state"] != string(domain.StateMediaOut) {
 		t.Fatalf("agent-reported status was ignored: %v", status)
@@ -616,10 +621,13 @@ func TestAgentRegistersAndServesAPrinter(t *testing.T) {
 		t.Fatalf("business token reached the agent API: %d", code)
 	}
 
-	// Revoking the agent removes its printers from the fleet.
+	// Revoking the agent removes its printers from the fleet and revokes its tokens.
 	code, out = f.do("DELETE", "/api/v1/agents/pc7", opsKey, nil)
 	if code != http.StatusOK {
 		t.Fatalf("revoke agent: %d %v", code, out)
+	}
+	if code, _ := f.do("POST", "/api/v1/agents/heartbeat", durable, map[string]any{"agent_id": "pc7"}); code != http.StatusUnauthorized {
+		t.Fatalf("revoked agent's durable token must be rejected with 401, got %d", code)
 	}
 	if _, ok := f.mgr.Registry().Get("pc7-usb-1"); ok {
 		t.Fatal("the agent's printers must leave the fleet when it is revoked")

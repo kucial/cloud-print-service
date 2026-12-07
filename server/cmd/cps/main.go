@@ -37,12 +37,22 @@ func main() {
 	cfgPath := flag.String("config", "", "path to config.json (default $CPS_CONFIG or ./config.json)")
 	flag.Parse()
 
-	log := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	logLevel := new(slog.LevelVar)
+	logLevel.Set(slog.LevelInfo)
+	log := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: logLevel}))
 
 	cfg, err := config.Load(*cfgPath)
 	if err != nil {
 		log.Error("config error", "err", err)
 		os.Exit(1)
+	}
+	if cfg.LogLevel != "" {
+		var lvl slog.Level
+		if err := lvl.UnmarshalText([]byte(cfg.LogLevel)); err == nil {
+			logLevel.Set(lvl)
+		} else {
+			log.Warn("unknown log_level, keeping info", "log_level", cfg.LogLevel)
+		}
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

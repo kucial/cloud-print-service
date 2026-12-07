@@ -137,6 +137,30 @@ func (s *SQLiteStore) Revoke(ctx context.Context, id string, at time.Time) error
 	})
 }
 
+func (s *SQLiteStore) Consume(ctx context.Context, id string, at time.Time) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	t, err := scanToken(tx.QueryRowContext(ctx, `SELECT doc FROM tokens WHERE id = ?`, id))
+	if err != nil {
+		return err
+	}
+	if t.RevokedAt != nil {
+		return ErrRevoked
+	}
+	t.RevokedAt = &at
+	doc, err := json.Marshal(t)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE tokens SET doc = ? WHERE id = ?`, string(doc), id); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 func (s *SQLiteStore) Touch(ctx context.Context, id string, at time.Time) error {
 	return s.update(ctx, id, func(t *Token) {
 		t.LastUsedAt = &at
