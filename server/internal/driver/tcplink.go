@@ -89,19 +89,19 @@ func (l *tcpLink) send(ctx context.Context, data []byte) (int, error) {
 func (l *tcpLink) control(ctx context.Context, cmd []byte) error {
 	l.pmu.Lock()
 	defer l.pmu.Unlock()
-	if l.printCon == nil {
-		c, err := l.dial(ctx)
-		if err != nil {
-			return err
-		}
-		l.printCon = c
-	}
-	_ = l.printCon.SetWriteDeadline(deadlineFor(ctx, l.opts.WriteTimeout))
-	if _, err := l.printCon.Write(cmd); err != nil {
-		l.dropPrint()
+	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return nil
+	l.dropPrint()
+	c, err := l.dial(ctx)
+	if err != nil {
+		return err
+	}
+	l.printCon = c
+	_ = l.printCon.SetWriteDeadline(deadlineFor(ctx, l.opts.WriteTimeout))
+	_, err = l.printCon.Write(cmd)
+	l.dropPrint()
+	return err
 }
 
 func (l *tcpLink) dropPrint() {
@@ -191,19 +191,25 @@ func (l *tcpLink) queryOnce(ctx context.Context, cmd []byte, maxBytes int, compl
 		n, err := l.statusCon.Read(buf)
 		if n > 0 {
 			acc = append(acc, buf[:n]...)
-			if len(acc) >= maxBytes || (complete != nil && complete(acc)) {
-				break
-			}
 		}
 		if err != nil {
-			if len(acc) > 0 {
-				break // partial reply is still useful
-			}
 			// A read error (timeout included) means the next probe might read this
 			// command's late reply as the answer to its own - drop the socket so each
 			// query starts aligned.
 			l.dropStatus()
+			if len(acc) > 0 {
+				break // partial reply is still useful
+			}
 			return acc, err
+		}
+		if n > 0 {
+			if complete != nil && complete(acc) {
+				break
+			}
+			if len(acc) >= maxBytes {
+				l.dropStatus()
+				break
+			}
 		}
 	}
 	if len(acc) == 0 {

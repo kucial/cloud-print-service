@@ -111,6 +111,9 @@ func (b *Builder) QR(data string, module int) *Builder {
 // Code128 prints a Code 128 barcode with its text below (GS k 73), height in dots.
 func (b *Builder) Code128(data string, height int) *Builder {
 	payload := append([]byte("{B"), data...) // code set B: printable ASCII
+	if len(payload) > 255 {
+		payload = payload[:255]
+	}
 	b.raw(0x1d, 'h', byte(clampInt(height, 1, 255)))
 	b.raw(0x1d, 'w', 2) // module width
 	b.raw(0x1d, 'H', 2) // text below

@@ -2,7 +2,12 @@ package ipp
 
 import (
 	"bytes"
+	"context"
 	"encoding/hex"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -127,5 +132,38 @@ func TestDecodeRejectsTruncated(t *testing.T) {
 		if _, err := Decode(full[:n]); err == nil {
 			t.Errorf("decoded %d of %d bytes: %s", n, len(full), hex.EncodeToString(full[:n]))
 		}
+	}
+}
+
+func TestClientDoSetsContentLength(t *testing.T) {
+	var gotCL int64
+	var gotTE []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotCL = r.ContentLength
+		gotTE = r.TransferEncoding
+		resp := &Message{Major: 2, Code: StatusOK, RequestID: 1}
+		resp.Add(TagOperation, "attributes-charset", Value{Tag: TagCharset, Str: "utf-8"})
+		w.Header().Set("Content-Type", "application/ipp")
+		_, _ = w.Write(resp.Encode())
+	}))
+	defer srv.Close()
+
+	u, err := url.Parse(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	port, _ := strconv.Atoi(u.Port())
+	cli := NewClient(u.Hostname(), port, "ipp/print", srv.Client())
+
+	req := NewRequest(OpGetPrinterAttributes, 1, cli.PrinterURI)
+	wantLen := int64(len(req.Encode()))
+	if _, _, err := cli.Do(context.Background(), req); err != nil {
+		t.Fatalf("Do: %v", err)
+	}
+	if gotCL != wantLen {
+		t.Fatalf("ContentLength = %d, want %d", gotCL, wantLen)
+	}
+	if len(gotTE) != 0 {
+		t.Fatalf("TransferEncoding = %v, want empty (not chunked)", gotTE)
 	}
 }

@@ -79,11 +79,13 @@ func (c *Client) Do(ctx context.Context, req *Message) (resp *Message, sent int,
 	if req.RequestID == 0 {
 		req.RequestID = c.nextID.Add(1)
 	}
-	body := &countingReader{r: bytes.NewReader(req.Encode())}
+	encoded := req.Encode()
+	body := &countingReader{r: bytes.NewReader(encoded)}
 	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.URL, body)
 	if err != nil {
 		return nil, 0, err
 	}
+	hreq.ContentLength = int64(len(encoded))
 	hreq.Header.Set("Content-Type", "application/ipp")
 	hres, err := c.HTTP.Do(hreq)
 	if err != nil {

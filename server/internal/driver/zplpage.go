@@ -13,35 +13,41 @@ var (
 	reXZ = regexp.MustCompile(`(?i)\^[xX][zZ]`)
 )
 
+// indexZPLTag returns the byte index in s of the first occurrence of ^ab or ~ab
+// (ASCII case-insensitive), or -1 if not found. Because it scans s directly without
+// Unicode case-folding, returned offsets are always valid byte indices into s.
+func indexZPLTag(s string, a, b byte) int {
+	for i := 0; i+2 < len(s); i++ {
+		if (s[i] == '^' || s[i] == '~') &&
+			(s[i+1] == a || s[i+1] == a+('a'-'A')) &&
+			(s[i+2] == b || s[i+2] == b+('a'-'A')) {
+			return i
+		}
+	}
+	return -1
+}
+
 // SplitZPLPages parses a ZPL stream into discrete `^XA...^XZ` format blocks.
 // Text outside `^XA...^XZ` (such as download graphics or printer setup commands)
 // preceding the first format is preserved with the first block.
 func SplitZPLPages(zpl string) []string {
 	var pages []string
-	upper := strings.ToUpper(zpl)
 
 	cursor := 0
 	for {
-		xaIdx := strings.Index(upper[cursor:], "^XA")
+		xaIdx := indexZPLTag(zpl[cursor:], 'X', 'A')
 		if xaIdx == -1 {
-			// Check for ~XA variant
-			xaIdx = strings.Index(upper[cursor:], "~XA")
-			if xaIdx == -1 {
-				break
-			}
+			break
 		}
 		actualStart := cursor + xaIdx
 
-		// Find matching ^XZ
+		// Find matching ^XZ / ~XZ
 		searchAfter := actualStart + 3
-		xzIdx := strings.Index(upper[searchAfter:], "^XZ")
+		xzIdx := indexZPLTag(zpl[searchAfter:], 'X', 'Z')
 		if xzIdx == -1 {
-			xzIdx = strings.Index(upper[searchAfter:], "~XZ")
-			if xzIdx == -1 {
-				// Malformed / unclosed format block, take remainder
-				pages = append(pages, zpl[cursor:])
-				break
-			}
+			// Malformed / unclosed format block, take remainder
+			pages = append(pages, zpl[cursor:])
+			break
 		}
 		actualEnd := searchAfter + xzIdx + 3
 

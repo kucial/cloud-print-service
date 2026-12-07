@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -34,6 +35,7 @@ func NewIPP(p domain.Printer, o Options) *IPP {
 	o = o.withDefaults()
 	hc := &http.Client{Transport: &http.Transport{
 		Proxy:                 nil, // printers are on the local network; never via a proxy
+		DialContext:           (&net.Dialer{Timeout: o.DialTimeout}).DialContext,
 		ResponseHeaderTimeout: 30 * time.Second,
 		IdleConnTimeout:       30 * time.Second,
 		DisableCompression:    true,

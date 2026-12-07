@@ -121,3 +121,21 @@ func TestApplyPageCopiesValidation(t *testing.T) {
 		t.Fatal("expected error on negative copy count")
 	}
 }
+
+func TestSplitZPLPagesWithMultiByteUnicode(t *testing.T) {
+	// 'ı' (U+0131, 2 bytes) -> 'I' (1 byte) and 'ſ' (U+017F, 2 bytes) -> 'S' (1 byte)
+	// shrink under strings.ToUpper, which previously corrupted byte offsets or panicked.
+	zpl := "^XA^CI28^FDİstanbul ſample Kelvin^FS^XZ~xa^FDPage 2 ııı^FS~xz"
+	pages := driver.SplitZPLPages(zpl)
+	if len(pages) != 2 {
+		t.Fatalf("expected 2 pages, got %d: %q", len(pages), pages)
+	}
+	want0 := "^XA^CI28^FDİstanbul ſample Kelvin^FS^XZ"
+	want1 := "~xa^FDPage 2 ııı^FS~xz"
+	if pages[0] != want0 {
+		t.Fatalf("page 0 = %q, want %q", pages[0], want0)
+	}
+	if pages[1] != want1 {
+		t.Fatalf("page 1 = %q, want %q", pages[1], want1)
+	}
+}
