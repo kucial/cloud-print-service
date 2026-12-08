@@ -43,6 +43,9 @@ type Printer struct {
 	// (agents before receipt and office printers only served Zebra label printers).
 	Kind    printer.Kind     `json:"kind,omitempty"`
 	Formats []printer.Format `json:"formats,omitempty"`
+	// DeviceID1284 is the raw IEEE-1284 device ID reported by USB/local hardware,
+	// preserved for production diagnostics and expanding model support.
+	DeviceID1284 string `json:"device_id_1284,omitempty"`
 
 	PaperSize     string  `json:"paper_size,omitempty"`
 	MediaWidthMM  float64 `json:"media_width_mm,omitempty"`

@@ -48,6 +48,8 @@ func main() {
 		err = printersCmd(args)
 	case "status":
 		err = statusCmd(args)
+	case "support":
+		err = supportCmd(args)
 	case "test":
 		err = testCmd(args)
 	case "diag":
@@ -91,6 +93,7 @@ Commands:
   label-top <printer-id> <dots>  shift printing down (+) or up (-), saved on the printer
   left-shift <printer-id> <dots> shift printing left (+) or right (-), saved on the printer
   status                         service health
+  support [--metrics]            print redacted diagnostics JSON for bug reports
   test <printer-id>              print a test label
 
 Common flags:
@@ -510,6 +513,30 @@ func statusCmd(args []string) error {
 		return err
 	}
 	fmt.Printf("service ready, %v printer(s) registered\n", out["printers"])
+	return nil
+}
+
+func supportCmd(args []string) error {
+	fs := flag.NewFlagSet("support", flag.ExitOnError)
+	c := newClient(fs)
+	includeMetrics := fs.Bool("metrics", false, "include Prometheus metrics text in output")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	c.resolve()
+	path := "/api/v1/admin/debug/summary"
+	if *includeMetrics {
+		path += "?include_metrics=1"
+	}
+	out, err := c.do("GET", path, nil)
+	if err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(out, "", "  ")
+	if err != nil {
+		return err
+	}
+	fmt.Println(string(b))
 	return nil
 }
 

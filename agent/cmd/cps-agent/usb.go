@@ -67,6 +67,7 @@ func (u *usbPrinter) Name() string             { return "usb/" + u.key }
 func (u *usbPrinter) Model() string            { return u.model }
 func (u *usbPrinter) Key() string              { return u.key }
 func (u *usbPrinter) Profile() printer.Profile { return u.profile }
+func (u *usbPrinter) DeviceID1284() string     { return u.dev.ID1284 }
 
 func (u *usbPrinter) Open(ctx context.Context) (Sink, error) { return &usbSink{u: u}, nil }
 func (u *usbPrinter) Close() error                           { return nil }

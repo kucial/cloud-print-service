@@ -21,12 +21,13 @@ import (
 // offset were all only discoverable by querying the printer directly.
 
 type diagnosticsReport struct {
-	PrinterID string               `json:"printer_id"`
-	CheckedAt time.Time            `json:"checked_at"`
-	Identity  *printer.HostID      `json:"identity,omitempty"`
-	Status    *domain.Status       `json:"status,omitempty"`
-	Config    *printer.HostConfig  `json:"config,omitempty"`
-	CJKFonts  []printer.StoredFile `json:"cjk_fonts"` // from ^HW: fonts that can print CJK
+	PrinterID    string               `json:"printer_id"`
+	CheckedAt    time.Time            `json:"checked_at"`
+	DeviceID1284 string               `json:"device_id_1284,omitempty"`
+	Identity     *printer.HostID      `json:"identity,omitempty"`
+	Status       *domain.Status       `json:"status,omitempty"`
+	Config       *printer.HostConfig  `json:"config,omitempty"`
+	CJKFonts     []printer.StoredFile `json:"cjk_fonts"` // from ^HW: fonts that can print CJK
 	// Recorded lists facts this run wrote to the printer's record (an undeclared CJK
 	// font or dpi filled in, a declared one confirmed).
 	Recorded  []string             `json:"recorded"`
@@ -65,8 +66,9 @@ func (s *Server) diagnostics(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	rep := diagnosticsReport{
-		PrinterID: p.ID(), CheckedAt: time.Now().UTC(), Errors: map[string]string{},
-		Warnings: []diagnosticsWarning{}, CJKFonts: []printer.StoredFile{}, Recorded: []string{},
+		PrinterID: p.ID(), CheckedAt: time.Now().UTC(), DeviceID1284: p.Spec().DeviceID1284,
+		Errors: map[string]string{}, Warnings: []diagnosticsWarning{},
+		CJKFonts: []printer.StoredFile{}, Recorded: []string{},
 	}
 
 	if info, err := p.Identify(ctx); err != nil {

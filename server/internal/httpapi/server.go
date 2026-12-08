@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -46,6 +47,7 @@ type Server struct {
 	maxBatch   int
 	maxPayload int64
 	startedAt  time.Time
+	version    string
 }
 
 // New builds the API server. auth may be nil in tests to disable authentication.
@@ -104,6 +106,7 @@ func (s *Server) Handler() http.Handler {
 	apiMux.HandleFunc("DELETE /api/v1/admin/tokens/{token_id}/purge", RequireAdmin(s.deleteToken))
 	apiMux.HandleFunc("POST /api/v1/admin/preview", RequireAdmin(s.previewZPL))
 	apiMux.HandleFunc("POST /api/v1/admin/printers/{printer_id}/preview", RequireAdmin(s.previewDocument))
+	apiMux.HandleFunc("GET /api/v1/admin/debug/summary", RequireAdmin(s.debugSummary))
 
 	// --- agent (edge) surface: scope-limited, never dispatches ----------------------
 	apiMux.HandleFunc("POST /api/v1/agents/register", RequireAgent(s.agentRegister))
@@ -159,6 +162,17 @@ func (s *Server) SetAgents(a *fleet.AgentRegistry) { s.agents = a }
 
 // SetWebConfig enables the embedded operator panel (see WebConfig).
 func (s *Server) SetWebConfig(cfg WebConfig) { s.web = cfg }
+
+// SetVersion stamps the server build version reported by /healthz, /readyz, /metrics,
+// and /api/v1/admin/debug/summary.
+func (s *Server) SetVersion(v string) { s.version = v }
+
+func (s *Server) serverVersion() string {
+	if s.version != "" {
+		return s.version
+	}
+	return "dev"
+}
 
 func errorHandler(err error) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -437,6 +451,7 @@ func (s *Server) submitJob(w http.ResponseWriter, r *http.Request) {
 		Priority:       b.Priority,
 		BizRef:         b.BizRef,
 		Meta:           b.Meta,
+		RequestID:      RequestIDFrom(r.Context()),
 	})
 }
 
@@ -484,6 +499,7 @@ func (s *Server) submitRawJob(w http.ResponseWriter, r *http.Request) {
 		Copies:         intParam(r, "copies", 1),
 		Priority:       q.Get("priority"),
 		BizRef:         q.Get("biz_ref"),
+		RequestID:      RequestIDFrom(r.Context()),
 	})
 }
 
@@ -521,6 +537,7 @@ func (s *Server) submitBatch(w http.ResponseWriter, r *http.Request) {
 			Priority:       it.Priority,
 			BizRef:         it.BizRef,
 			Meta:           it.Meta,
+			RequestID:      RequestIDFrom(r.Context()),
 		})
 		switch {
 		case err != nil:
@@ -772,7 +789,11 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 // ------------------------------------------------------------------- ops
 
 func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "uptime_s": int(time.Since(s.startedAt).Seconds())})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":   "ok",
+		"version":  s.serverVersion(),
+		"uptime_s": int(time.Since(s.startedAt).Seconds()),
+	})
 }
 
 func (s *Server) readyz(w http.ResponseWriter, r *http.Request) {
@@ -784,10 +805,20 @@ func (s *Server) readyz(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusServiceUnavailable, "not_ready", "no printers configured")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"status": "ready", "printers": s.mgr.Len()})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":   "ready",
+		"version":  s.serverVersion(),
+		"printers": s.mgr.Len(),
+	})
 }
 
 func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
+	s.met.Set("cps_build_info", 1, "version", s.serverVersion(), "go", runtime.Version())
+	var ms runtime.MemStats
+	runtime.ReadMemStats(&ms)
+	s.met.Set("cps_go_goroutines", float64(runtime.NumGoroutine()))
+	s.met.Set("cps_go_mem_alloc_bytes", float64(ms.Alloc))
+
 	for _, v := range s.mgr.List(fleet.Filter{}) {
 		age := 0.0
 		if !v.Status.ObservedAt.IsZero() {
@@ -796,6 +827,23 @@ func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 		s.met.Set("cps_printer_usable", boolGauge(v.Usable), "printer_id", v.PrinterID)
 		s.met.Set("cps_queue_depth", float64(v.QueueDepth), "printer_id", v.PrinterID)
 		s.met.Set("cps_printer_status_age_seconds", age, "printer_id", v.PrinterID)
+	}
+	if s.agents != nil {
+		agents := s.agents.List()
+		s.met.Set("cps_agents_total", float64(len(agents)))
+		s.met.Set("cps_agents_healthy", float64(s.agents.Healthy(60*time.Second)))
+		for _, ag := range agents {
+			age := 0.0
+			if !ag.LastSeen.IsZero() {
+				age = time.Since(ag.LastSeen).Seconds()
+			}
+			s.met.Set("cps_agent_heartbeat_age_seconds", age, "agent_id", ag.ID)
+		}
+	}
+	if st, err := s.jobs.Store().Stats(r.Context()); err == nil {
+		s.met.Set("cps_store_size_bytes", float64(st.SizeBytes))
+		s.met.Set("cps_store_jobs_total", float64(st.JobsTotal))
+		s.met.Set("cps_store_attempts_total", float64(st.AttemptsTotal))
 	}
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	_, _ = io.WriteString(w, s.met.Render())

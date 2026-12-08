@@ -75,6 +75,8 @@ type Printer struct {
 	// else a client sends is converted to one of them, or refused.
 	Kind    printer.Kind     `json:"kind"`
 	Formats []printer.Format `json:"formats"`
+	// DeviceID1284 is the raw IEEE-1284 device ID reported by an edge agent (when available).
+	DeviceID1284 string `json:"device_id_1284,omitempty"`
 
 	// Installed media/roll specifications
 	PaperSize     string  `json:"paper_size,omitempty"`      // standard size tag, e.g. "4x6", "100x150mm", "4x2", "2x1"

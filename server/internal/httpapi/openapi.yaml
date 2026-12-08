@@ -1215,6 +1215,26 @@ paths:
           description: Unknown printer
         '422':
           description: "`document_unreadable`, `pdf_conversion_unavailable` or `format_not_supported`"
+  /admin/debug/summary:
+    get:
+      tags:
+        - Operations
+      summary: Redacted Production Support Summary
+      description: Returns a read-only operational snapshot (version, Go runtime, store stats, fleet/hardware fingerprints, agents, and recent failed/sent_unknown jobs without payloads or secrets). Admin only.
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: include_metrics
+          in: query
+          description: Set to `1` to include raw Prometheus metrics text.
+          schema:
+            type: string
+            enum: ['0', '1']
+      responses:
+        '200':
+          description: Support summary snapshot
+        '403':
+          description: Admin credential required
   /admin/preview:
     post:
       tags:

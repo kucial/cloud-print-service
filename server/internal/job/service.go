@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"runtime/debug"
 	"slices"
 	"sort"
 	"strings"
@@ -68,6 +69,7 @@ type SubmitRequest struct {
 	Priority   string
 	BizRef     string
 	Meta       map[string]string
+	RequestID  string // optional HTTP X-Request-ID for end-to-end log correlation
 }
 
 type Config struct {
@@ -287,7 +289,22 @@ func (s *Service) Submit(ctx context.Context, req SubmitRequest) (*domain.Job, b
 	// Converted once, here: the stored payload is exactly what the printer gets, and the
 	// idempotency hash above stays on what the client sent.
 	if format != src {
+		convStart := time.Now()
+		inBytes := len(payload)
 		res, err := s.cfg.Convert.Convert(ctx, payload, src, format, p.Spec(), copies)
+		convDur := time.Since(convStart)
+		s.met.Observe("cps_convert_seconds", convDur.Seconds(), "src", string(src), "dst", string(format))
+		if err != nil {
+			s.met.Inc("cps_convert_total", "src", string(src), "dst", string(format), "result", "error")
+			s.log.Warn("document conversion failed",
+				"printer_id", req.PrinterID, "src", string(src), "dst", string(format),
+				"in_bytes", inBytes, "ms", convDur.Milliseconds(), "request_id", req.RequestID, "err", err)
+		} else {
+			s.met.Inc("cps_convert_total", "src", string(src), "dst", string(format), "result", "ok")
+			s.log.Info("document converted",
+				"printer_id", req.PrinterID, "src", string(src), "dst", string(format),
+				"in_bytes", inBytes, "out_bytes", len(res.Data), "ms", convDur.Milliseconds(), "request_id", req.RequestID)
+		}
 		switch {
 		case errors.Is(err, convert.ErrNoPDFTools):
 			return nil, false, fmt.Errorf("%w: %w", ErrInvalidRequest, ErrPDFToolsMissing)
@@ -325,6 +342,19 @@ func (s *Service) Submit(ctx context.Context, req SubmitRequest) (*domain.Job, b
 		return nil, false, err
 	}
 
+	var meta map[string]string
+	if len(req.Meta) > 0 || req.RequestID != "" {
+		meta = make(map[string]string, len(req.Meta)+1)
+		for k, v := range req.Meta {
+			meta[k] = v
+		}
+		if req.RequestID != "" {
+			if _, exists := meta["request_id"]; !exists {
+				meta["request_id"] = req.RequestID
+			}
+		}
+	}
+
 	job := &domain.Job{
 		ClientID:       req.ClientID,
 		ExternalID:     externalID,
@@ -341,7 +371,7 @@ func (s *Service) Submit(ctx context.Context, req SubmitRequest) (*domain.Job, b
 		PageCopies:     req.PageCopies,
 		Priority:       priority,
 		BizRef:         req.BizRef,
-		Meta:           req.Meta,
+		Meta:           meta,
 		IdempotencyKey: req.IdempotencyKey,
 		QueuedAt:       time.Now().UTC(),
 	}
@@ -522,7 +552,7 @@ func (s *Service) worker(ctx context.Context, printerID string, q chan string, h
 func (s *Service) executeSafely(ctx context.Context, printerID, jobID string) {
 	defer func() {
 		if r := recover(); r != nil {
-			s.log.Error("panic executing job", "printer_id", printerID, "job_id", jobID, "panic", r)
+			s.log.Error("panic executing job", "printer_id", printerID, "job_id", jobID, "panic", r, "stack", string(debug.Stack()))
 			s.met.Inc("cps_dispatch_panics_total", "printer_id", printerID)
 			if j, err := s.st.GetJob(context.Background(), jobID); err == nil {
 				s.fail(context.Background(), j, fmt.Sprintf("internal panic: %v", r))
@@ -877,9 +907,15 @@ func (s *Service) finishWith(ctx context.Context, j *domain.Job, state domain.Jo
 
 func (s *Service) transition(j *domain.Job, state domain.JobState, msg string) {
 	s.met.Inc("cps_jobs_total", "state", string(state), "printer_id", j.PrinterID)
-	s.log.Info("job.state", "event", "job.state", "job_id", j.ID, "client_id", j.ClientID,
+	attrs := []any{
+		"event", "job.state", "job_id", j.ID, "client_id", j.ClientID,
 		"printer_id", j.PrinterID, "biz_ref", j.BizRef, "state", string(state),
-		"attempts", j.Attempts, "bytes", j.Bytes, "msg", msg)
+		"attempts", j.Attempts, "bytes", j.Bytes, "msg", msg,
+	}
+	if reqID := j.Meta["request_id"]; reqID != "" {
+		attrs = append(attrs, "request_id", reqID)
+	}
+	s.log.Info("job.state", attrs...)
 	if p, ok := s.mgr.Get(j.PrinterID); ok {
 		p.NoteJob(j.ID, state)
 	}

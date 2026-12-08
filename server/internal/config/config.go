@@ -94,6 +94,7 @@ type Config struct {
 	DataPath    string `json:"data_path"` // sqlite file; default $CPS_DATA_PATH or ./cps.db
 	PostgresDSN string `json:"postgres_dsn"`
 	LogLevel    string `json:"log_level"`
+	LogFile     string `json:"log_file"` // optional path to also write JSON logs (rotates at 10MB)
 
 	StatusPollInterval  Duration `json:"status_poll_interval"`
 	StatusStaleAfter    Duration `json:"status_stale_after"`
@@ -182,6 +183,12 @@ func Load(path string) (Config, error) {
 	}
 	if v := os.Getenv("CPS_DATA_PATH"); v != "" && cfg.DataPath == "" {
 		cfg.DataPath = v
+	}
+	if v := os.Getenv("CPS_LOG_LEVEL"); v != "" {
+		cfg.LogLevel = v
+	}
+	if v := os.Getenv("CPS_LOG_FILE"); v != "" {
+		cfg.LogFile = v
 	}
 	if cfg.DataPath == "" {
 		cfg.DataPath = "cps.db"

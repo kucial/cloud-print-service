@@ -184,11 +184,16 @@ func (a *agent) serveLocal(ctx context.Context, backends []Backend) error {
 			model = m.Model()
 		}
 		prof := profileOf(b)
+		var id1284 string
+		if d, ok := b.(interface{ DeviceID1284() string }); ok {
+			id1284 = d.DeviceID1284()
+		}
 		p := &localPrinter{
 			Printer: agentapi.Printer{
 				PrinterID: id, Name: model, Site: a.cfg.Site,
 				Driver: prof.Driver, Kind: prof.Kind, Formats: prof.Formats,
-				Host: a.cfg.Host, Port: port, Enabled: true, Model: model,
+				DeviceID1284: id1284,
+				Host:         a.cfg.Host, Port: port, Enabled: true, Model: model,
 			},
 			profile: prof, backend: b, sink: sink, ln: ln,
 		}

@@ -67,11 +67,11 @@ func NewAuth(keys map[string]KeySpec, tokens *token.Service, rps float64, burst 
 }
 
 // authenticate resolves a client from the Authorization header.
-func (a *Auth) authenticate(r *http.Request) (Client, bool) {
+func (a *Auth) authenticate(r *http.Request) (Client, string, bool) {
 	h := r.Header.Get("Authorization")
 	const prefix = "Bearer "
 	if len(h) <= len(prefix) || !strings.EqualFold(h[:len(prefix)], prefix) {
-		return Client{}, false
+		return Client{}, "missing_token", false
 	}
 	secret := strings.TrimSpace(h[len(prefix):])
 
@@ -86,7 +86,7 @@ func (a *Auth) authenticate(r *http.Request) (Client, bool) {
 	}
 	if ok {
 		found.Kind = token.KindBootstrap
-		return found, true
+		return found, "", true
 	}
 
 	// 2. Issued tokens.
@@ -99,13 +99,15 @@ func (a *Auth) authenticate(r *http.Request) (Client, bool) {
 			if kind == "" {
 				kind = token.KindBusiness
 			}
-			return Client{ID: t.ClientID, Role: t.Role, TokenID: t.ID, Kind: kind, AgentID: t.AgentID}, true
+			return Client{ID: t.ClientID, Role: t.Role, TokenID: t.ID, Kind: kind, AgentID: t.AgentID}, "", true
 		}
 		// Metrics distinguish revoked/expired/unknown; the HTTP response does not,
 		// so probing cannot tell a dead token from a nonexistent one.
-		a.met.Inc("cps_auth_failures_total", "reason", tokenErrReason(err))
+		reason := tokenErrReason(err)
+		a.met.Inc("cps_auth_failures_total", "reason", reason)
+		return Client{}, reason, false
 	}
-	return Client{}, false
+	return Client{}, "unknown", false
 }
 
 func tokenErrReason(err error) string {
@@ -124,12 +126,25 @@ func tokenErrReason(err error) string {
 // metric label (r.Pattern is empty before the mux runs).
 func (a *Auth) Middleware(mux *http.ServeMux) http.Handler {
 	guarded := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		client, ok := a.authenticate(r)
+		meta := reqMetaFrom(r.Context())
+		if meta != nil {
+			meta.route = routeLabel(mux, r)
+		}
+		client, reason, ok := a.authenticate(r)
 		if !ok {
+			if meta != nil {
+				meta.authReason = reason
+			}
 			writeErr(w, http.StatusUnauthorized, "unauthorized", "a valid bearer API key is required")
 			return
 		}
+		if meta != nil {
+			meta.clientID = client.ID
+		}
 		if a.rl != nil && !a.rl.allow(client.ID) {
+			if meta != nil {
+				meta.authReason = "rate_limited"
+			}
 			w.Header().Set("Retry-After", "1")
 			writeErr(w, http.StatusTooManyRequests, "rate_limited", "too many requests for client "+client.ID)
 			return
@@ -177,12 +192,19 @@ func ClientFrom(ctx context.Context) Client {
 
 type statusRecorder struct {
 	http.ResponseWriter
-	status int
+	status      int
+	wroteHeader bool
 }
 
 func (s *statusRecorder) WriteHeader(code int) {
 	s.status = code
+	s.wroteHeader = true
 	s.ResponseWriter.WriteHeader(code)
+}
+
+func (s *statusRecorder) Write(b []byte) (int, error) {
+	s.wroteHeader = true
+	return s.ResponseWriter.Write(b)
 }
 
 // Flush lets SSE work through the wrapping ResponseWriter.

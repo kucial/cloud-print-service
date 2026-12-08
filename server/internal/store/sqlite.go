@@ -21,7 +21,8 @@ import (
 // back up. The connection is single (SQLite has one writer anyway), which also makes
 // id allocation inside a transaction race-free.
 type SQLiteStore struct {
-	db *sql.DB
+	db   *sql.DB
+	path string
 }
 
 const sqliteSchema = `
@@ -82,7 +83,7 @@ func OpenSQLite(ctx context.Context, path string) (*SQLiteStore, error) {
 		db.Close()
 		return nil, fmt.Errorf("prepare schema in %s: %w", path, err)
 	}
-	return &SQLiteStore{db: db}, nil
+	return &SQLiteStore{db: db, path: path}, nil
 }
 
 // DB is shared with the token store so both live in one file.
@@ -352,6 +353,41 @@ func (s *SQLiteStore) RequeueUnfinished(ctx context.Context) (int, error) {
 }
 
 func (s *SQLiteStore) Ping(ctx context.Context) error { return s.db.PingContext(ctx) }
+
+func (s *SQLiteStore) Stats(ctx context.Context) (Stats, error) {
+	st := Stats{
+		Driver:  "sqlite",
+		Path:    s.path,
+		ByState: map[string]int{},
+	}
+	if s.path != "" {
+		if fi, err := os.Stat(s.path); err == nil {
+			st.SizeBytes = fi.Size()
+		}
+		if fi, err := os.Stat(s.path + "-wal"); err == nil {
+			st.SizeBytes += fi.Size()
+		}
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT state, COUNT(*) FROM jobs GROUP BY state`)
+	if err != nil {
+		return st, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var state string
+		var cnt int
+		if err := rows.Scan(&state, &cnt); err != nil {
+			return st, err
+		}
+		st.ByState[state] = cnt
+		st.JobsTotal += int64(cnt)
+	}
+	if err := rows.Err(); err != nil {
+		return st, err
+	}
+	_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM attempts`).Scan(&st.AttemptsTotal)
+	return st, nil
+}
 
 func (s *SQLiteStore) Close() error { return s.db.Close() }
 

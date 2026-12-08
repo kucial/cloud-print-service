@@ -37,6 +37,16 @@ type Filter struct {
 	Limit      int
 }
 
+// Stats summarizes store size and row counts for /metrics and support diagnostics.
+type Stats struct {
+	Driver        string         `json:"driver"`
+	Path          string         `json:"path,omitempty"`
+	SizeBytes     int64          `json:"size_bytes"`
+	JobsTotal     int64          `json:"jobs_total"`
+	AttemptsTotal int64          `json:"attempts_total"`
+	ByState       map[string]int `json:"by_state"`
+}
+
 // Store is the persistence boundary. SQLite (one file) is the default; Memory is for
 // tests and demos and loses everything on restart.
 type Store interface {
@@ -55,6 +65,7 @@ type Store interface {
 	// unwritten, so it becomes `sent_unknown` rather than being printed again.
 	RequeueUnfinished(ctx context.Context) (int, error)
 	Ping(ctx context.Context) error
+	Stats(ctx context.Context) (Stats, error)
 	Close() error
 
 	// Operator edits to printers (panel/PATCH), so they survive restarts and agents
@@ -306,5 +317,27 @@ func (s *MemoryStore) SavePrinterOverride(ctx context.Context, printerID string,
 }
 
 func (s *MemoryStore) Ping(ctx context.Context) error { return nil }
+
+func (s *MemoryStore) Stats(ctx context.Context) (Stats, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	byState := map[string]int{}
+	var payloadBytes int64
+	for _, j := range s.jobs {
+		byState[string(j.State)]++
+		payloadBytes += int64(len(j.Payload))
+	}
+	var attempts int64
+	for _, list := range s.attempts {
+		attempts += int64(len(list))
+	}
+	return Stats{
+		Driver:        "memory",
+		SizeBytes:     payloadBytes,
+		JobsTotal:     int64(len(s.jobs)),
+		AttemptsTotal: attempts,
+		ByState:       byState,
+	}, nil
+}
 
 func (s *MemoryStore) Close() error { return nil }

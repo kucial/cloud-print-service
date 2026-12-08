@@ -6,10 +6,15 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"runtime"
+	"strings"
 	"syscall"
 	"time"
 
@@ -26,6 +31,10 @@ import (
 	"github.com/kucial/cloud-print-service/server/internal/token"
 )
 
+// version is stamped by the build (-ldflags "-X main.version=...") and exposed in
+// startup logs, /healthz, /readyz, /metrics, and /api/v1/admin/debug/summary.
+var version = "dev"
+
 func rendererName(r render.Renderer) string {
 	if r == nil {
 		return "none"
@@ -35,7 +44,15 @@ func rendererName(r render.Renderer) string {
 
 func main() {
 	cfgPath := flag.String("config", "", "path to config.json (default $CPS_CONFIG or ./config.json)")
+	logLevelFlag := flag.String("log-level", "", "log level: debug, info, warn, error (overrides CPS_LOG_LEVEL and config)")
+	logFileFlag := flag.String("log-file", "", "optional log file path (overrides CPS_LOG_FILE and config)")
+	showVer := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
+
+	if *showVer {
+		fmt.Println("cps", version, runtime.Version(), runtime.GOOS, runtime.GOARCH)
+		return
+	}
 
 	logLevel := new(slog.LevelVar)
 	logLevel.Set(slog.LevelInfo)
@@ -46,9 +63,24 @@ func main() {
 		log.Error("config error", "err", err)
 		os.Exit(1)
 	}
+	if *logLevelFlag != "" {
+		cfg.LogLevel = *logLevelFlag
+	}
+	if *logFileFlag != "" {
+		cfg.LogFile = *logFileFlag
+	}
+	if cfg.LogFile != "" {
+		f, err := openLogFile(cfg.LogFile)
+		if err != nil {
+			log.Warn("cannot open log file, logging to stdout only", "log_file", cfg.LogFile, "err", err)
+		} else {
+			defer f.Close()
+			log = slog.New(slog.NewJSONHandler(io.MultiWriter(os.Stdout, f), &slog.HandlerOptions{Level: logLevel}))
+		}
+	}
 	if cfg.LogLevel != "" {
 		var lvl slog.Level
-		if err := lvl.UnmarshalText([]byte(cfg.LogLevel)); err == nil {
+		if err := lvl.UnmarshalText([]byte(strings.TrimSpace(cfg.LogLevel))); err == nil {
 			logLevel.Set(lvl)
 		} else {
 			log.Warn("unknown log_level, keeping info", "log_level", cfg.LogLevel)
@@ -168,6 +200,7 @@ func main() {
 	}
 
 	apiSrv := httpapi.New(mgr, js, b, auth, tokenSvc, log, met, cfg.MaxBatchSize, cfg.MaxPayloadBytes)
+	apiSrv.SetVersion(version)
 	apiSrv.SetAgents(agents)
 	apiSrv.SetDiscovery(disco)
 	apiSrv.SetWebConfig(httpapi.WebConfig{
@@ -189,6 +222,7 @@ func main() {
 
 	go func() {
 		log.Info("cloud print service listening",
+			"version", version, "go", runtime.Version(),
 			"addr", cfg.Addr, "printers", mgr.Len(), "drivers", driver.Drivers(),
 			"store", cfg.StoreDriver, "data_path", dataPathFor(cfg), "token_default_ttl", cfg.TokenDefaultTTL.D().String(),
 			"ui", cfg.UI.Enabled, "renderer", rendererName(renderer))
@@ -263,4 +297,18 @@ func dataPathFor(cfg config.Config) string {
 		return "(memory: lost on restart)"
 	}
 	return cfg.DataPath
+}
+
+const maxServerLogBytes = 10 << 20
+
+func openLogFile(path string) (*os.File, error) {
+	if dir := filepath.Dir(path); dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0o750); err != nil {
+			return nil, err
+		}
+	}
+	if fi, err := os.Stat(path); err == nil && fi.Size() > maxServerLogBytes {
+		_ = os.Rename(path, path+".1")
+	}
+	return os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o640)
 }
