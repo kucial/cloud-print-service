@@ -81,7 +81,9 @@ if $server; then
 		name="cps-server-${version}-${goos}-${goarch}"
 		mkdir -p "$dist/$name"
 		for b in cps cpsctl; do
-			GOOS=$goos GOARCH=$goarch CGO_ENABLED=0 go build -C "$root" -trimpath -ldflags="-s -w" \
+			ldflags="-s -w"
+			[[ "$b" == cps ]] && ldflags="-s -w -X main.version=${version}"
+			GOOS=$goos GOARCH=$goarch CGO_ENABLED=0 go build -C "$root" -trimpath -ldflags="$ldflags" \
 				-o "$dist/$name/$b${ext}" "./server/cmd/$b"
 		done
 		cp "$root/server/config.example.json" "$dist/$name/"
