@@ -251,6 +251,8 @@
 <pre><code><span class="c">// config.json</span>
 {
   "addr": ":8080",
+  "token_default_ttl": "90d",
+  "agent_enroll_ttl": "1d",
   "api_keys": {
     "PASTE-YOUR-ADMIN-KEY": { "client_id": "ops", "role": "admin" }
   },
@@ -273,7 +275,7 @@ docker run -d --name cps --restart unless-stopped --network host \
 
 <span class="c"># the admin CLI is in the image; the steps below use it through this alias</span>
 alias cpsctl='docker exec -e CPSCTL_URL=http://127.0.0.1:8080 -e CPSCTL_ADMIN_KEY=&lt;admin-key&gt; cps cpsctl'</code></pre>
-        <p class="alt">For production, pin a version instead of <code>latest</code>, e.g. <code>:0.1.3</code>.</p>
+        <p class="alt">For production, pin a version instead of <code>latest</code>, e.g. <code>:0.1.4</code>.</p>
         <details class="alt">
           <summary>Without Docker: download the binary</summary>
 <pre><code>V=$(basename "$(curl -sLo /dev/null -w '%{url_effective}' https://github.com/kucial/cloud-print-service/releases/latest)")

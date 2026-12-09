@@ -123,6 +123,8 @@ Needs: a Linux host on the printers' LAN, and Docker or nothing else (a single b
 ```json
 {
   "addr": ":8080",
+  "token_default_ttl": "90d",
+  "agent_enroll_ttl": "1d",
   "api_keys": { "<openssl rand -hex 24>": { "client_id": "ops", "role": "admin" } },
   "printers": [
     { "printer_id": "wh1-pack-01", "name": "Packing station 1", "site": "wh1",
@@ -136,7 +138,7 @@ Needs: a Linux host on the printers' LAN, and Docker or nothing else (a single b
 chmod 644 config.json      # the container runs as uid 10001
 docker run -d --name cps --restart unless-stopped --network host \
   -v "$PWD/config.json:/etc/cps/config.json:ro" -v cps-data:/var/lib/cps \
-  ghcr.io/kucial/cloud-print-service:latest      # pin a version (e.g. :0.1.3) in production
+  ghcr.io/kucial/cloud-print-service:latest      # pin a version (e.g. :0.1.4) in production
 curl http://localhost:8080/healthz      # 200
 alias cpsctl='docker exec -e CPSCTL_URL=http://127.0.0.1:8080 -e CPSCTL_ADMIN_KEY=<admin-key> cps cpsctl'
 ```
@@ -147,11 +149,13 @@ alias cpsctl='docker exec -e CPSCTL_URL=http://127.0.0.1:8080 -e CPSCTL_ADMIN_KE
 - HTTPS: put a reverse proxy in front; it must not buffer `/api/v1/events` (Caddy `flush_interval -1`, nginx `proxy_buffering off`).
 - Network: clients → server 8080; server → printers 9100/631; server → agents 19100+; agents → server 8080; mDNS 5353/udp.
 
-USB printers: download `cps-agent-<version>-<os>-<arch>` (Windows zip, Linux tar.gz) or the ASUS router packages (`cps-agent-<version>-asuswrt.tar.gz`, or `cpsagent-<version>-koolshare.tar.gz` for the koolshare software center) from the release. On the server `cpsctl agent enroll --id pc7 --site wh1 --ttl 24h`, or the panel's Agents → Enroll agent (one-time token); on the PC `CPS_AGENT_SERVER=http://<server>:8080 cps-agent -enroll <token> -id pc7 -site wh1` (Windows: add `-install` for a service, or use `cps-agent-gui.exe`). ASUS routers: koolshare plugin or the `/jffs` package (see INSTALL.md §5).
+USB printers: download `cps-agent-<version>-<os>-<arch>` (Windows zip, Linux tar.gz) or the ASUS router packages (`cps-agent-<version>-asuswrt.tar.gz`, or `cpsagent-<version>-koolshare.tar.gz` for the koolshare software center) from the release. On the server `cpsctl agent enroll --id pc7 --site wh1 --ttl 24h`, or the panel's Agents → Enroll agent (one-time token); on the PC `CPS_AGENT_SERVER=http://<server>:8080 cps-agent -enroll <token> -id pc7 -site wh1` (Windows: add `-install` for a service, or use `cps-agent-gui.exe`). Enrolled agents auto-refresh their credential before expiry (`POST /api/v1/agents/token/refresh` + atomic save + `/ack`). ASUS routers: koolshare plugin or the `/jffs` package (see INSTALL.md §5).
 
-Checks: `cpsctl status`, `cpsctl printers` (each printer, usable or why not), `cpsctl diag <printer_id>`, `cpsctl test <printer_id>`, `cpsctl support [--metrics]` (redacted diagnostics snapshot via `GET /api/v1/admin/debug/summary`). Logging: `-log-level` / `CPS_LOG_LEVEL` / `log_level` (`debug|info|warn|error`), `-log-file` / `CPS_LOG_FILE` / `log_file`.
+Checks: `cpsctl status`, `cpsctl printers` (each printer, usable or why not), `cpsctl enable|disable <printer_id>`, `cpsctl diag <printer_id>`, `cpsctl test <printer_id>`, `cpsctl support [--metrics]` (redacted diagnostics snapshot via `GET /api/v1/admin/debug/summary`). Logging: `-log-level` / `CPS_LOG_LEVEL` / `log_level` (`debug|info|warn|error`), `-log-file` / `CPS_LOG_FILE` / `log_file`.
 
 ## 9. Testing without hardware
+
+Prebuilt `vprint-<version>-<os>-<arch>` archives (`vprint` + `zplpng`) are attached to GitHub Releases, or run from source:
 
 ```bash
 go run ./vprint/cmd/vprint -count 2 -id wh1-pack -render -render-dir /tmp/labels   # printers on :19100+, gallery on :19200

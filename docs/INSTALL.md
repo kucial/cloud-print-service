@@ -103,6 +103,8 @@ Start from `server/config.example.json`, or from this minimal config:
 ```json
 {
   "addr": ":8080",
+  "token_default_ttl": "90d",
+  "agent_enroll_ttl": "1d",
   "api_keys": {
     "<generate-an-admin-key>": { "client_id": "ops", "role": "admin" },
     "<generate-a-key-for-erp>": { "client_id": "erp", "role": "client" }
@@ -292,8 +294,8 @@ The API is described at `http://<server>:8080/docs/` (OpenAPI at `/openapi.yaml`
 ## 5. Install the agent (USB printers)
 
 Get `cps-agent` from a release: on GitHub, every `v*` release carries
-`cps-agent-<version>-<os>-<arch>` archives for Windows and Linux and the two ASUS router
-packages, with `SHA256SUMS`. On the Gitea mirror, a tag like `agent-v0.2.0` publishes the
+`cps-agent-<version>-<os>-<arch>` archives for Windows and Linux, the two ASUS router
+packages, and `vprint-<version>-<os>-<arch>` (`vprint` + `zplpng`), with `SHA256SUMS`. On the Gitea mirror, a tag like `agent-v0.2.0` publishes the
 agent files the same way. A manual run of either release workflow leaves the files as a
 workflow artifact. All of them are built by `packaging/release.sh`.
 
@@ -311,8 +313,12 @@ cpsctl agent enroll --id pc7 --site wh1 --ttl 24h    # usable once
 ```
 
 The token works once: the agent exchanges it for its own long-lived credential on first
-contact. Without `--ttl` it stays valid for a year until used, so keep it short for a
-one-off install.
+contact (default 365 days). Once enrolled, `cps-agent` checks its remaining lifetime via
+`GET /api/v1/auth/me` and automatically refreshes the credential when under 30 days remain
+(`POST /api/v1/agents/token/refresh`, atomic save to `agent.json`, then
+`POST /api/v1/agents/token/ack` to retire the old token), so active hosts never need manual
+re-enrollment. Without `--ttl`, the one-time enrollment token defaults to `1d` (configurable
+via `agent_enroll_ttl` in `config.json`).
 
 On Windows there are two ways to run it. Pick one per PC: both would compete for the
 same printer.

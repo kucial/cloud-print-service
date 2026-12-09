@@ -22,7 +22,7 @@ Discovery) with a live event stream; it is the fastest way to watch a site recov
 - The printer is probably `not usable`. `cpsctl printers` and look at the state column.
 - `media_out` / `ribbon_out` / `head_error` → restock, or call the site.
 - `offline` → the network path is down, or the printer is off. Check the site first.
-- `disabled` → someone disabled it in config. That is on purpose; find out why.
+- `disabled` → someone disabled it in config, in the panel (**Printers → Disable**), or via `cpsctl disable <printer-id>`. That is on purpose; find out why before running `cpsctl enable <printer-id>`.
 
 ### A label printed twice
 
@@ -71,6 +71,7 @@ two.
 - `cpsctl token list` shows issued credentials. Find the prefix and revoke it:
   `cpsctl token revoke <id>`. It stops working immediately.
 - Rotate instead if the integration must keep working: `cpsctl token rotate <id>`.
+- Any caller can inspect its own token expiry via `GET /api/v1/auth/me`. Enrolled `cps-agent` instances automatically refresh their own credential when under 30 days remain.
 
 ### Upgrading
 
