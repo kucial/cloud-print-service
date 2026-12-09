@@ -1,8 +1,9 @@
 name: release
 
 # GitHub releases. Push a tag like `v0.3.0` and this publishes:
-#   - a GitHub release with cps-server-* (cps + cpsctl for Linux, macOS, Windows), cps-agent-*
-#     (Windows, Linux, ASUS routers), cpsagent-*-koolshare and SHA256SUMS (packaging/release.sh);
+#   - a GitHub release with cps-server-* (cps + cpsctl for Linux, macOS, Windows), vprint-*
+#     (vprint + zplpng for Linux, macOS, Windows), cps-agent-* (Windows, Linux, ASUS routers),
+#     cpsagent-*-koolshare and SHA256SUMS (packaging/release.sh);
 #   - the server image ghcr.io/kucial/cloud-print-service:<version> and :latest
 #     (linux/amd64 and linux/arm64).
 # A manual run builds the same files as a workflow artifact and publishes nothing.
@@ -43,7 +44,7 @@ jobs:
             version="dev-${GITHUB_SHA::7}"
           fi
           echo "VERSION=$version" >> "$GITHUB_ENV"
-          packaging/release.sh "$version" --server
+          packaging/release.sh "$version" --server --vprint
 
       - uses: actions/upload-artifact@v4
         with:
@@ -63,6 +64,7 @@ jobs:
             --title "Cloud Print Service $VERSION" \
             --generate-notes ${prerelease[@]+"${prerelease[@]}"} \
             --notes "Server: \`cps-server-$VERSION-<os>-<arch>\` (cps + cpsctl), or \`docker pull ghcr.io/${GITHUB_REPOSITORY,,}:${VERSION#v}\`.
+          Virtual printer: \`vprint-$VERSION-<os>-<arch>\` (vprint + zplpng).
           USB agent: \`cps-agent-$VERSION-<os>-<arch>\`; ASUS routers: \`cps-agent-$VERSION-asuswrt.tar.gz\`, or \`cpsagent-$VERSION-koolshare.tar.gz\` for the koolshare software center.
           Install guide: docs/INSTALL.md. Verify downloads with SHA256SUMS."
 

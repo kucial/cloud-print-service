@@ -1,17 +1,26 @@
 #!/usr/bin/env bash
 # Builds the release files into dist/, all named <component>-<version>-<platform>:
 #   cps-agent-<v>-{windows,linux}-{amd64,arm64}, cps-agent-<v>-asuswrt, cpsagent-<v>-koolshare,
-#   and with --server cps-server-<v>-<os>-<arch> (cps + cpsctl); then SHA256SUMS over them.
+#   with --server cps-server-<v>-<os>-<arch> (cps + cpsctl),
+#   and with --vprint vprint-<v>-<os>-<arch> (vprint + zplpng); then SHA256SUMS over them.
 # Used by .github/workflows/release.yml (GitHub) and release-agent.yml (Gitea).
 #
-#   packaging/release.sh <version> [--server]
+#   packaging/release.sh <version> [--server] [--vprint]
 #
 # Needs Go, zip, tar and sha256sum. Run from anywhere; output goes to <repo>/dist.
 set -euo pipefail
 
-version=${1:?usage: packaging/release.sh <version> [--server]}
+version=${1:?usage: packaging/release.sh <version> [--server] [--vprint]}
+shift
 server=false
-[[ "${2:-}" == --server ]] && server=true
+vprint=false
+for arg in "$@"; do
+	case "$arg" in
+		--server) server=true ;;
+		--vprint) vprint=true ;;
+		*) echo "unknown option: $arg" >&2; exit 1 ;;
+	esac
+done
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 dist="$root/dist"
@@ -97,6 +106,29 @@ if $server; then
 			"3. PDF conversion for label, receipt and PCL printers needs poppler (pdftoppm) on the PATH." \
 			"" \
 			"Full guide: https://github.com/kucial/cloud-print-service/blob/main/docs/INSTALL.md" \
+			> "$dist/$name/README.txt"
+		archive "$name" "$goos"
+	done
+fi
+
+if $vprint; then
+	for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64; do
+		goos="${target%/*}"; goarch="${target#*/}"
+		ext=""; [[ "$goos" == windows ]] && ext=".exe"
+		name="vprint-${version}-${goos}-${goarch}"
+		mkdir -p "$dist/$name"
+		for b in vprint zplpng; do
+			GOOS=$goos GOARCH=$goarch CGO_ENABLED=0 go build -C "$root" -trimpath -ldflags="-s -w" \
+				-o "$dist/$name/$b${ext}" "./vprint/cmd/$b"
+		done
+		printf '%s\n' \
+			"vprint ${version} (${goos}/${goarch}): virtual network printer (vprint) and ZPL renderer (zplpng)" \
+			"" \
+			"1. Start a virtual ZPL printer (gallery at http://localhost:19200/):" \
+			"     ./vprint -listen :19100 -admin :19200 -render" \
+			"   Use -language escpos|ipp|pdl for receipt or office printers, or -count N for multiple." \
+			"2. Render a ZPL file to PNG without a printer:" \
+			"     ./zplpng label.zpl -o label.png" \
 			> "$dist/$name/README.txt"
 		archive "$name" "$goos"
 	done
