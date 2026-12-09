@@ -69,3 +69,31 @@ func TestRequestIDGeneratedWhenAbsent(t *testing.T) {
 		t.Fatalf("expected generated X-Request-ID with req_ prefix, got %q", id)
 	}
 }
+
+func TestIssueAndRotateUnlimitedTTLToken(t *testing.T) {
+	ts := newTestServer(t, mockSpec("p1", &domain.MockCfg{}))
+
+	res, body := do(t, ts, "POST", "/api/v1/admin/tokens", opsKey, `{"client_id":"erp-forever","role":"client","ttl":"never"}`)
+	if res.StatusCode != http.StatusCreated {
+		t.Fatalf("issue unlimited token: status=%d body=%v", res.StatusCode, body)
+	}
+	if body["expires_at"] != nil {
+		t.Fatalf("expected expires_at=nil for unlimited token, got %v", body["expires_at"])
+	}
+	secret, _ := body["token"].(string)
+	tokID, _ := body["id"].(string)
+
+	// Token works for API calls.
+	if r2, _ := do(t, ts, "GET", "/api/v1/printers", secret, ""); r2.StatusCode != http.StatusOK {
+		t.Fatalf("unlimited token rejected: %d", r2.StatusCode)
+	}
+
+	// Rotating an unlimited token preserves unlimited expiry.
+	res3, body3 := do(t, ts, "POST", "/api/v1/admin/tokens/"+tokID+"/rotate", opsKey, "")
+	if res3.StatusCode != http.StatusCreated {
+		t.Fatalf("rotate unlimited token: status=%d body=%v", res3.StatusCode, body3)
+	}
+	if body3["expires_at"] != nil {
+		t.Fatalf("expected rotated unlimited token expires_at=nil, got %v", body3["expires_at"])
+	}
+}

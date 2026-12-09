@@ -855,6 +855,7 @@ paths:
                   default: client
                 ttl:
                   type: string
+                  description: Duration (e.g. `90d`, `720h`) or `never` / `unlimited` / `0` for no expiry. Empty uses the server default.
                   example: 90d
                 note:
                   type: string

@@ -238,6 +238,8 @@ type IssueRequest struct {
 	ClientID string
 	Role     string
 	TTL      time.Duration
+	// NoExpiry mints a key that never expires (ExpiresAt == nil), bypassing defaultTTL.
+	NoExpiry bool
 	Note     string
 	// Kind is business (default) or agent. Agents are issued by `cpsctl agent enroll`.
 	Kind string
@@ -266,11 +268,15 @@ func (s *Service) Issue(ctx context.Context, req IssueRequest) (*Token, string, 
 	if req.Kind == KindAgent || req.Kind == KindAgentBootstrap {
 		req.Role = RoleClient // an agent is never an admin
 	}
-	if req.TTL < 0 {
-		return nil, "", errors.New("ttl must be positive (use a negative-free duration, or 0 for the default)")
-	}
-	if req.TTL == 0 {
-		req.TTL = s.defaultTTL
+	if !req.NoExpiry {
+		if req.TTL < 0 {
+			return nil, "", errors.New("ttl must be positive (use a negative-free duration, 0 for the default, or NoExpiry for unlimited)")
+		}
+		if req.TTL == 0 {
+			req.TTL = s.defaultTTL
+		}
+	} else {
+		req.TTL = 0
 	}
 	raw, err := s.rand(24)
 	if err != nil {
@@ -372,8 +378,10 @@ func (s *Service) Rotate(ctx context.Context, id string) (*Token, string, error)
 	if err != nil {
 		return nil, "", err
 	}
-	ttl := s.defaultTTL
-	if old.ExpiresAt != nil {
+	var ttl time.Duration
+	noExpiry := old.ExpiresAt == nil
+	if !noExpiry {
+		ttl = s.defaultTTL
 		if d := time.Until(*old.ExpiresAt); d > 0 {
 			ttl = d
 		}
@@ -382,7 +390,7 @@ func (s *Service) Rotate(ctx context.Context, id string) (*Token, string, error)
 		return nil, "", err
 	}
 	return s.Issue(ctx, IssueRequest{ClientID: old.ClientID, Role: old.Role, TTL: ttl,
-		Note: old.Note, Kind: old.Kind, AgentID: old.AgentID})
+		NoExpiry: noExpiry, Note: old.Note, Kind: old.Kind, AgentID: old.AgentID})
 }
 
 // Delete removes a token entirely (used for tokens that were issued and never used).

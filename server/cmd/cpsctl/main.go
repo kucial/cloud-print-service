@@ -77,7 +77,7 @@ func usage() {
 	fmt.Fprint(os.Stderr, `cpsctl — administer Cloud Print Service
 
 Commands:
-  token issue   --client-id <id> [--role client|admin] [--ttl 720h] [--note ...]
+  token issue   --client-id <id> [--role client|admin] [--ttl 720h|never] [--note ...]
   token list    [--client-id <id>]
   token rotate  <token-id>
   token revoke  <token-id>

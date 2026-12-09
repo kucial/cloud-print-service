@@ -3,6 +3,7 @@ package httpapi
 import (
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/kucial/cloud-print-service/server/internal/config"
@@ -23,7 +24,7 @@ func (s *Server) issueToken(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		ClientID string `json:"client_id"`
 		Role     string `json:"role"`
-		TTL      string `json:"ttl"`  // Go duration, e.g. "720h"; empty = default
+		TTL      string `json:"ttl"`  // Go duration, e.g. "720h", "90d", "never" (unlimited); empty = default
 		Note     string `json:"note"` // e.g. "wms pilot, ticket OPS-1234"
 	}
 	if err := decodeJSON(r, &body); err != nil {
@@ -31,14 +32,19 @@ func (s *Server) issueToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req := token.IssueRequest{ClientID: body.ClientID, Role: body.Role, Note: body.Note}
-	if body.TTL != "" {
-		d, err := config.ParseDuration(body.TTL)
-		if err != nil {
-			writeErr(w, http.StatusUnprocessableEntity, "invalid_request",
-				"ttl must look like 720h or 90d")
-			return
+	if ttlStr := strings.TrimSpace(body.TTL); ttlStr != "" {
+		switch strings.ToLower(ttlStr) {
+		case "never", "unlimited", "none", "0":
+			req.NoExpiry = true
+		default:
+			d, err := config.ParseDuration(ttlStr)
+			if err != nil {
+				writeErr(w, http.StatusUnprocessableEntity, "invalid_request",
+					"ttl must look like 720h, 90d, or never")
+				return
+			}
+			req.TTL = d
 		}
-		req.TTL = d
 	}
 	t, secret, err := s.tokens.Issue(r.Context(), req)
 	if err != nil {
