@@ -15,6 +15,7 @@ export const TokensView: React.FC = () => {
   const [clientId, setClientId] = useState('');
   const [role, setRole] = useState<'client' | 'admin'>('client');
   const [ttl, setTtl] = useState('90d');
+  const [unlimited, setUnlimited] = useState(false);
   const [note, setNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -49,7 +50,7 @@ export const TokensView: React.FC = () => {
       const res = await api.issueToken({
         client_id: clientId.trim(),
         role,
-        ttl: ttl.trim() || undefined,
+        ttl: unlimited ? 'never' : ttl.trim() || undefined,
         note: note.trim() || undefined,
       });
       setRevealedToken(res);
@@ -139,10 +140,19 @@ export const TokensView: React.FC = () => {
               <label>{t('ttl_label')}</label>
               <input
                 type="text"
-                placeholder={t('ttl_placeholder')}
-                value={ttl}
+                placeholder={unlimited ? t('ttl_unlimited') : t('ttl_placeholder')}
+                value={unlimited ? 'never' : ttl}
+                disabled={unlimited}
                 onChange={(e) => setTtl(e.target.value)}
               />
+              <label className="flex items-center gap-1.5 text-xs text-muted mt-1 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={unlimited}
+                  onChange={(e) => setUnlimited(e.target.checked)}
+                />
+                <span>{t('ttl_unlimited')}</span>
+              </label>
             </div>
 
             <div className="form-group">

@@ -1241,6 +1241,77 @@ input:focus, select:focus, textarea:focus {
   margin: 0;
 }
 
+/* -------------------------------- Guide View -------------------------------- */
+.guide-env-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 24px;
+  align-items: flex-end;
+}
+.guide-env-field {
+  display: flex;
+  flex-direction: column;
+  min-width: 220px;
+}
+.guide-inline-code {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  background: var(--bg-soft);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 5px 10px;
+  color: var(--text);
+}
+.guide-select {
+  background: var(--bg-soft);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  padding: 5px 10px;
+  font-size: 13px;
+  font-family: var(--mono);
+  min-width: 260px;
+}
+.guide-code-wrap {
+  position: relative;
+}
+.guide-copy-btn {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 2;
+}
+.guide-code {
+  background: var(--bg-soft);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 14px 80px 14px 14px;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text);
+  overflow-x: auto;
+  white-space: pre;
+  margin: 0;
+}
+.guide-tabs {
+  display: flex;
+  gap: 6px;
+}
+.guide-flow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--mono);
+}
+.guide-rules {
+  padding-left: 18px;
+  margin: 0;
+  line-height: 1.6;
+}
+.flex-wrap { flex-wrap: wrap; }
+
 /* -------------------------------- Toasts -------------------------------- */
 .toast-container {
   position: fixed;
@@ -1349,6 +1420,7 @@ input:focus, select:focus, textarea:focus {
 .grid-cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .grid-cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 @media (min-width: 768px) {
+  .md\:grid-cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .md\:grid-cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .md\:grid-cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
