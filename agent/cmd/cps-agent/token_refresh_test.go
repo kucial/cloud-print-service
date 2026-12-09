@@ -1,0 +1,118 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kucial/cloud-print-service/pkg/agentapi"
+)
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func jsonResp(status int, body any) *http.Response {
+	b, _ := json.Marshal(body)
+	return &http.Response{
+		StatusCode: status,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       io.NopCloser(strings.NewReader(string(b))),
+	}
+}
+
+func TestAgentMaybeRefreshToken(t *testing.T) {
+	cfgPath := filepath.Join(t.TempDir(), "agent.json")
+	cfg := Config{
+		ServerURL: "http://cps.local",
+		AgentID:   "pc1",
+		Site:      "wh1",
+		Token:     "tok_old_secret",
+	}
+	if err := cfg.save(cfgPath); err != nil {
+		t.Fatal(err)
+	}
+
+	var refreshedCalled, ackedWithNew bool
+	var ackedOldID string
+	expiresSoon := int64((5 * 24 * time.Hour).Seconds())
+	expiresFar := int64((200 * 24 * time.Hour).Seconds())
+	currentExpires := expiresFar
+
+	cli := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			auth := r.Header.Get("Authorization")
+			switch r.URL.Path {
+			case agentapi.PathAuthMe:
+				return jsonResp(http.StatusOK, agentapi.AuthMeResponse{
+					ClientID:         "agent:pc1",
+					Role:             "client",
+					Kind:             "agent",
+					TokenID:          "tok_1",
+					NeverExpires:     false,
+					ExpiresInSeconds: currentExpires,
+				}), nil
+			case agentapi.PathTokenRefresh:
+				if auth != "Bearer tok_old_secret" {
+					return jsonResp(http.StatusUnauthorized, map[string]string{"error": "bad token"}), nil
+				}
+				refreshedCalled = true
+				exp := time.Now().UTC().Add(365 * 24 * time.Hour)
+				return jsonResp(http.StatusOK, agentapi.TokenRefreshResponse{
+					Token:      "tok_new_secret",
+					TokenID:    "tok_2",
+					OldTokenID: "tok_1",
+					ExpiresAt:  &exp,
+				}), nil
+			case agentapi.PathTokenAck:
+				ackedWithNew = (auth == "Bearer tok_new_secret")
+				var req agentapi.TokenAckRequest
+				_ = json.NewDecoder(r.Body).Decode(&req)
+				ackedOldID = req.OldTokenID
+				return jsonResp(http.StatusOK, map[string]any{"ok": true}), nil
+			default:
+				return jsonResp(http.StatusNotFound, nil), nil
+			}
+		}),
+	}
+
+	a := &agent{
+		cfg:     cfg,
+		cfgPath: cfgPath,
+		log:     slog.New(slog.NewTextHandler(io.Discard, nil)),
+		cli:     cli,
+	}
+
+	// 1. Far from expiry -> no refresh
+	if err := a.maybeRefreshToken(context.Background(), 30*24*time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if refreshedCalled || a.token() != "tok_old_secret" {
+		t.Fatalf("should not refresh when 200d left: refreshed=%v token=%q", refreshedCalled, a.token())
+	}
+
+	// 2. Within 30d -> refreshes, saves atomically to agent.json, and acks with the new token
+	currentExpires = expiresSoon
+	if err := a.maybeRefreshToken(context.Background(), 30*24*time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if !refreshedCalled || a.token() != "tok_new_secret" {
+		t.Fatalf("expected refresh to tok_new_secret: refreshed=%v token=%q", refreshedCalled, a.token())
+	}
+	if !ackedWithNew || ackedOldID != "tok_1" {
+		t.Fatalf("expected ack with new token for tok_1: ackedWithNew=%v oldID=%q", ackedWithNew, ackedOldID)
+	}
+	loaded, err := loadConfig(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Token != "tok_new_secret" {
+		t.Fatalf("on-disk config token = %q, want tok_new_secret", loaded.Token)
+	}
+}

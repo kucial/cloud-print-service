@@ -201,7 +201,7 @@ export const zh: Record<TranslationKey, string> = {
   no_agents: '当前暂无注册的边缘代理节点。可点击上方“注册代理”，或在命令行执行：',
   btn_enroll_agent: '注册代理',
   enroll_title: '注册边缘代理',
-  enroll_intro: '生成一次性注册令牌。代理首次连接时会用它换取自己的长期凭证，用过即失效。',
+  enroll_intro: '生成一次性注册令牌。代理首次连接时会用它换取自己的长期凭证（到期前会自动续期），该注册令牌用过即失效。',
   enroll_agent_id_hint: '代理在设备列表中的名称；其 USB 打印机显示为 <id>-<序列号>。',
   enroll_site_label: '站点',
   enroll_ttl_hint: '令牌等待使用的有效期，建议尽量短。',

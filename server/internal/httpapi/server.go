@@ -31,18 +31,19 @@ type Server struct {
 	streamsDone chan struct{}
 	stopOnce    sync.Once
 
-	mgr      *fleet.Manager
-	jobs     *job.Service
-	bus      *observ.Bus
-	log      *slog.Logger
-	met      *observ.Registry
-	auth     *Auth
-	tokens   *token.Service
-	agents   *fleet.AgentRegistry
-	web      WebConfig
-	renderer render.Renderer
-	disco    *discovery.Service
-	agentTTL time.Duration
+	mgr            *fleet.Manager
+	jobs           *job.Service
+	bus            *observ.Bus
+	log            *slog.Logger
+	met            *observ.Registry
+	auth           *Auth
+	tokens         *token.Service
+	agents         *fleet.AgentRegistry
+	web            WebConfig
+	renderer       render.Renderer
+	disco          *discovery.Service
+	agentTTL       time.Duration
+	agentEnrollTTL time.Duration
 
 	maxBatch   int
 	maxPayload int64
@@ -114,6 +115,8 @@ func (s *Server) Handler() http.Handler {
 	// --- agent (edge) surface: scope-limited, never dispatches ----------------------
 	apiMux.HandleFunc("POST /api/v1/agents/register", RequireAgent(s.agentRegister))
 	apiMux.HandleFunc("POST /api/v1/agents/heartbeat", RequireAgent(s.agentHeartbeat))
+	apiMux.HandleFunc("POST /api/v1/agents/token/refresh", RequireAgent(s.agentTokenRefresh))
+	apiMux.HandleFunc("POST /api/v1/agents/token/ack", RequireAgent(s.agentTokenAck))
 	apiMux.HandleFunc("POST /api/v1/agents/{agent_id}/printers/{printer_id}/status", RequireAgent(s.agentPrinterStatus))
 	apiMux.HandleFunc("GET /api/v1/agents", RequireAdmin(s.listAgents))
 	apiMux.HandleFunc("POST /api/v1/admin/agents/enroll", RequireEnroll(s.enrollAgent))
@@ -158,7 +161,8 @@ func (s *Server) Handler() http.Handler {
 // ---------------------------------------------------------------- printers
 
 // SetAgentTTL sets the lifetime of exchanged agent credentials (default 1 year).
-func (s *Server) SetAgentTTL(d time.Duration) { s.agentTTL = d }
+func (s *Server) SetAgentTTL(d time.Duration)       { s.agentTTL = d }
+func (s *Server) SetAgentEnrollTTL(d time.Duration) { s.agentEnrollTTL = d }
 
 // SetAgents wires the edge-agent surface (registration, heartbeat, status).
 func (s *Server) SetAgents(a *fleet.AgentRegistry) { s.agents = a }

@@ -122,6 +122,87 @@ func (s *Server) agentHeartbeat(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "at": time.Now().UTC()})
 }
 
+// agentTokenRefresh mints a fresh durable agent credential for the authenticated agent.
+// The caller's current token is intentionally left active until the agent persists the new
+// one and calls agentTokenAck, so a dropped response can never brick a remote device.
+func (s *Server) agentTokenRefresh(w http.ResponseWriter, r *http.Request) {
+	if s.agents == nil || s.tokens == nil {
+		writeErr(w, http.StatusNotImplemented, "not_configured", "agent token refresh is not enabled")
+		return
+	}
+	cl := ClientFrom(r.Context())
+	if cl.Kind != token.KindAgent || cl.AgentID == "" {
+		writeErr(w, http.StatusForbidden, "forbidden", "token refresh requires a durable agent credential")
+		return
+	}
+	ttl := s.agentTTL
+	if ttl <= 0 {
+		ttl = 365 * 24 * time.Hour
+	}
+	t, secret, err := s.tokens.Issue(r.Context(), token.IssueRequest{
+		ClientID: "agent:" + cl.AgentID,
+		Role:     token.RoleClient,
+		Kind:     token.KindAgent,
+		AgentID:  cl.AgentID,
+		TTL:      ttl,
+		Note:     "agent credential (auto-refreshed)",
+	})
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "token_failed", "could not issue refreshed agent token: "+err.Error())
+		return
+	}
+	s.log.Info("agent credential refreshed", "agent_id", cl.AgentID, "old_token_id", cl.TokenID, "new_token_id", t.ID)
+	writeJSON(w, http.StatusOK, agentapi.TokenRefreshResponse{
+		Token:      secret,
+		TokenID:    t.ID,
+		OldTokenID: cl.TokenID,
+		ExpiresAt:  t.ExpiresAt,
+	})
+}
+
+// agentTokenAck retires the previous agent token after the agent has safely saved and
+// switched to its new credential.
+func (s *Server) agentTokenAck(w http.ResponseWriter, r *http.Request) {
+	if s.agents == nil || s.tokens == nil {
+		writeErr(w, http.StatusNotImplemented, "not_configured", "agent token refresh is not enabled")
+		return
+	}
+	cl := ClientFrom(r.Context())
+	if cl.Kind != token.KindAgent || cl.AgentID == "" {
+		writeErr(w, http.StatusForbidden, "forbidden", "token ack requires a durable agent credential")
+		return
+	}
+	var req agentapi.TokenAckRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeErr(w, http.StatusUnprocessableEntity, "invalid_request", err.Error())
+		return
+	}
+	oldID := strings.TrimSpace(req.OldTokenID)
+	if oldID == "" {
+		writeErr(w, http.StatusUnprocessableEntity, "invalid_request", "old_token_id is required")
+		return
+	}
+	if oldID == cl.TokenID {
+		writeErr(w, http.StatusConflict, "invalid_request", "cannot retire the currently active token")
+		return
+	}
+	oldTok, err := s.tokens.Get(r.Context(), oldID)
+	if err != nil {
+		writeTokenErr(w, err)
+		return
+	}
+	if oldTok.Kind != token.KindAgent || oldTok.AgentID != cl.AgentID {
+		writeErr(w, http.StatusForbidden, "forbidden", "token does not belong to this agent")
+		return
+	}
+	if _, err := s.tokens.Revoke(r.Context(), oldID); err != nil && !errors.Is(err, token.ErrRevoked) {
+		writeTokenErr(w, err)
+		return
+	}
+	s.log.Info("agent old credential retired", "agent_id", cl.AgentID, "old_token_id", oldID, "active_token_id", cl.TokenID)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "revoked_token_id": oldID})
+}
+
 func (s *Server) agentPrinterStatus(w http.ResponseWriter, r *http.Request) {
 	if s.agents == nil {
 		writeErr(w, http.StatusNotImplemented, "not_configured", "agent support is not enabled")
@@ -237,6 +318,10 @@ func (s *Server) enrollAgent(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		req.TTL = d
+	} else if s.agentEnrollTTL > 0 {
+		req.TTL = s.agentEnrollTTL
+	} else {
+		req.TTL = 24 * time.Hour
 	}
 	// cps-agent -enroll calls this with the operator's bootstrap token and registers with
 	// the replacement. Atomically spend the caller's token before issuing the replacement so

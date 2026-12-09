@@ -99,11 +99,21 @@ func (c *Config) save(path string) error {
 	if err != nil {
 		return err
 	}
-	// The file holds a credential: owner-only on unix, restricted ACL on Windows.
-	if err := os.WriteFile(path, b, 0o600); err != nil {
+	// Write to a sibling temp file and rename so a crash mid-write never corrupts
+	// the saved credential. Owner-only on unix, restricted ACL on Windows.
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
 		return err
 	}
-	return restrictToOwner(path)
+	if err := restrictToOwner(tmp); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
 // enrollWith exchanges a one-time bootstrap token for a long-lived agent credential.

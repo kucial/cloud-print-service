@@ -1029,6 +1029,73 @@ paths:
         '200':
           description: Registration successful
 
+  /agents/token/refresh:
+    post:
+      tags:
+        - Edge Agents
+      summary: Refresh Agent Credential
+      description: Mints a fresh durable credential for the authenticated agent. The previous token stays active until the agent persists the new token and calls `/agents/token/ack`.
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: New agent credential issued
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token, token_id]
+                properties:
+                  token:
+                    type: string
+                  token_id:
+                    type: string
+                  old_token_id:
+                    type: string
+                  expires_at:
+                    type: string
+                    format: date-time
+                    nullable: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /agents/token/ack:
+    post:
+      tags:
+        - Edge Agents
+      summary: Retire Previous Agent Credential
+      description: Called with the newly saved agent credential to revoke the superseded token.
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [old_token_id]
+              properties:
+                old_token_id:
+                  type: string
+      responses:
+        '200':
+          description: Previous token retired
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  revoked_token_id:
+                    type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
   /agents/heartbeat:
     post:
       tags:

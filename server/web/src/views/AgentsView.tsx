@@ -144,7 +144,6 @@ const EnrollModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const { toast } = useToast();
   const [agentId, setAgentId] = useState('');
   const [site, setSite] = useState('');
-  const [ttl, setTtl] = useState('24h');
   const [server, setServer] = useState(window.location.origin);
   const [submitting, setSubmitting] = useState(false);
   const [issued, setIssued] = useState<AgentEnrollResponse | null>(null);
@@ -157,7 +156,6 @@ const EnrollModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
       const res = await api.enrollAgent({
         agent_id: agentId.trim(),
         site: site.trim() || undefined,
-        ttl: ttl.trim() || undefined,
       });
       setIssued(res);
       toast(t('enroll_issued_toast', { id: res.agent_id }), 'success');
@@ -201,16 +199,9 @@ const EnrollModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                 />
                 <p className="text-muted text-xs mt-2">{t('enroll_agent_id_hint')}</p>
               </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-3">
-                <div className="form-group">
-                  <label>{t('enroll_site_label')}</label>
-                  <input type="text" placeholder="wh1" value={site} onChange={(e) => setSite(e.target.value)} />
-                </div>
-                <div className="form-group">
-                  <label>{t('ttl_label')}</label>
-                  <input type="text" placeholder="24h" value={ttl} onChange={(e) => setTtl(e.target.value)} />
-                  <p className="text-muted text-xs mt-2">{t('enroll_ttl_hint')}</p>
-                </div>
+              <div className="form-group mt-3">
+                <label>{t('enroll_site_label')}</label>
+                <input type="text" placeholder="wh1" value={site} onChange={(e) => setSite(e.target.value)} />
               </div>
             </div>
             <div className="modal-footer">

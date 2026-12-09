@@ -199,7 +199,7 @@ export const en = {
   no_agents: 'No edge agents enrolled yet. Use "Enroll agent" above, or from a shell:',
   btn_enroll_agent: 'Enroll agent',
   enroll_title: 'Enroll an edge agent',
-  enroll_intro: 'Creates a one-time token. The agent swaps it for its own credential on first contact, so the token stops working once used.',
+  enroll_intro: 'Creates a one-time token. The agent swaps it for its own durable credential on first contact (which auto-refreshes before expiry), so this token stops working once used.',
   enroll_agent_id_hint: 'Names the agent in the fleet; its USB printers appear as <id>-<serial>.',
   enroll_site_label: 'Site',
   enroll_ttl_hint: 'How long the token waits to be used. Keep it short.',

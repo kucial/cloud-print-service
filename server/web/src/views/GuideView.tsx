@@ -78,7 +78,10 @@ export const GuideView: React.FC<GuideViewProps> = ({ setTab }) => {
 cpsctl token issue --client-id wms --ttl 365d
 
 export CPS="${baseUrl}"
-export TOKEN="<paste-client-token>"`;
+export TOKEN="<paste-client-token>"
+
+# Verify token & check remaining expiry
+curl -sS "$CPS/api/v1/auth/me" -H "Authorization: Bearer $TOKEN"`;
 
   const statusSnippet = `curl -sS "$CPS/api/v1/printers/status" \\
   -H "Authorization: Bearer $TOKEN"`;

@@ -133,6 +133,9 @@ type Config struct {
 
 	// TokenDefaultTTL applies to tokens issued for business systems when none is given.
 	TokenDefaultTTL Duration `json:"token_default_ttl"`
+	// AgentEnrollTTL is the default validity window for one-time agent enrollment tokens
+	// when no explicit ttl is passed to POST /api/v1/admin/agents/enroll.
+	AgentEnrollTTL Duration `json:"agent_enroll_ttl"`
 }
 
 func defaults() Config {
@@ -157,6 +160,7 @@ func defaults() Config {
 		RateLimitRPS:        30,
 		RateLimitBurst:      100,
 		TokenDefaultTTL:     Duration(90 * 24 * time.Hour),
+		AgentEnrollTTL:      Duration(24 * time.Hour),
 		UI:                  UIConfig{Enabled: true, Path: "/ui/", Title: "Cloud Print Service"},
 		Render:              RenderConfig{Backend: "auto"},
 		Discovery:           DiscoveryConfig{Interval: Duration(time.Minute), CandidateTTL: Duration(10 * time.Minute), BrowseTimeout: Duration(2 * time.Second), IdentifyTimeout: Duration(2 * time.Second)},

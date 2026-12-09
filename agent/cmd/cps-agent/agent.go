@@ -445,10 +445,17 @@ func (l *labelState) ended(chunk []byte) bool {
 	return strings.EqualFold(l.tail, "^XZ")
 }
 
+const (
+	tokenCheckInterval = 12 * time.Hour
+	tokenRenewBefore   = 30 * 24 * time.Hour
+)
+
 // registerAndHeartbeat tells the server what we serve, then keeps it informed.
 func (a *agent) registerAndHeartbeat(ctx context.Context) {
 	if err := a.register(ctx); err != nil {
 		a.log.Error("registration failed (will retry)", "err", err)
+	} else if err := a.maybeRefreshToken(ctx, tokenRenewBefore); err != nil {
+		a.log.Warn("token refresh check failed", "err", err)
 	}
 	interval := time.Duration(a.cfg.PollSecs) * time.Second
 	if interval <= 0 {
@@ -456,6 +463,7 @@ func (a *agent) registerAndHeartbeat(ctx context.Context) {
 	}
 	t := time.NewTicker(interval)
 	defer t.Stop()
+	lastTokenCheck := time.Now()
 	for {
 		select {
 		case <-ctx.Done():
@@ -465,6 +473,12 @@ func (a *agent) registerAndHeartbeat(ctx context.Context) {
 				a.log.Warn("re-registration failed", "err", err)
 			}
 			a.heartbeat(ctx)
+			if time.Since(lastTokenCheck) >= tokenCheckInterval {
+				lastTokenCheck = time.Now()
+				if err := a.maybeRefreshToken(ctx, tokenRenewBefore); err != nil {
+					a.log.Warn("token refresh check failed", "err", err)
+				}
+			}
 		}
 	}
 }
@@ -489,14 +503,13 @@ func (a *agent) register(ctx context.Context) error {
 		a.setStatus(phaseError, err)
 		return err
 	}
-	if out.Token != "" && out.Token != a.cfg.Token {
+	if out.Token != "" && out.Token != a.token() {
 		// Bootstrap credential exchanged for the durable one: persist it now.
-		a.cfg.Token = out.Token
+		if err := a.persistToken(out.Token); err != nil {
+			a.log.Error("received a new credential but cannot persist it", "err", err)
+			return err
+		}
 		if a.cfgPath != "" {
-			if err := a.cfg.save(a.cfgPath); err != nil {
-				a.log.Error("received a new credential but cannot persist it", "err", err)
-				return err
-			}
 			a.log.Info("agent credential exchanged and saved", "config", a.cfgPath)
 		}
 	}
@@ -542,17 +555,105 @@ func (a *agent) heartbeat(ctx context.Context) {
 	a.mu.Unlock()
 }
 
+func (a *agent) token() string {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.cfg.Token
+}
+
+func (a *agent) persistToken(tok string) error {
+	a.mu.RLock()
+	cfgCopy := a.cfg
+	a.mu.RUnlock()
+	cfgCopy.Token = tok
+	if a.cfgPath != "" {
+		if err := cfgCopy.save(a.cfgPath); err != nil {
+			return err
+		}
+	}
+	a.mu.Lock()
+	a.cfg.Token = tok
+	a.mu.Unlock()
+	return nil
+}
+
+// maybeRefreshToken checks the current token's remaining lifetime via GET /api/v1/auth/me
+// and, when within renewBefore of expiry, exchanges it safely:
+//  1. POST /api/v1/agents/token/refresh (old token stays valid until acked)
+//  2. Atomic save to agent.json
+//  3. Switch active token in memory
+//  4. POST /api/v1/agents/token/ack with the new token to retire the old one
+func (a *agent) maybeRefreshToken(ctx context.Context, renewBefore time.Duration) error {
+	var me agentapi.AuthMeResponse
+	if err := a.get(ctx, agentapi.PathAuthMe, &me); err != nil {
+		return err
+	}
+	if me.NeverExpires || me.Kind != "agent" {
+		return nil
+	}
+	remaining := time.Duration(me.ExpiresInSeconds) * time.Second
+	if remaining > renewBefore {
+		return nil
+	}
+
+	var refreshed agentapi.TokenRefreshResponse
+	if err := a.post(ctx, agentapi.PathTokenRefresh, nil, &refreshed); err != nil {
+		return err
+	}
+	if refreshed.Token == "" {
+		return errors.New("server returned empty refreshed token")
+	}
+	if err := a.persistToken(refreshed.Token); err != nil {
+		return fmt.Errorf("save refreshed token: %w", err)
+	}
+	a.log.Info("agent credential auto-refreshed", "token_id", refreshed.TokenID, "expires_at", refreshed.ExpiresAt)
+
+	if refreshed.OldTokenID != "" {
+		if err := a.post(ctx, agentapi.PathTokenAck, agentapi.TokenAckRequest{OldTokenID: refreshed.OldTokenID}, nil); err != nil {
+			a.log.Warn("could not retire previous agent token (new token is active)", "old_token_id", refreshed.OldTokenID, "err", err)
+		}
+	}
+	return nil
+}
+
+func (a *agent) get(ctx context.Context, path string, out any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.cfg.ServerURL+path, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+a.token())
+	resp, err := a.cli.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		return fmt.Errorf("%s -> %d: %s", path, resp.StatusCode, readAllLimited(resp))
+	}
+	if out != nil {
+		return jsonUnmarshal(resp.Body, out)
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	return nil
+}
+
 func (a *agent) post(ctx context.Context, path string, payload any, out any) error {
-	body, err := jsonMarshal(payload)
+	var bodyReader io.Reader
+	if payload != nil {
+		body, err := jsonMarshal(payload)
+		if err != nil {
+			return err
+		}
+		bodyReader = strings.NewReader(string(body))
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.cfg.ServerURL+path, bodyReader)
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.cfg.ServerURL+path, strings.NewReader(string(body)))
-	if err != nil {
-		return err
+	req.Header.Set("Authorization", "Bearer "+a.token())
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
 	}
-	req.Header.Set("Authorization", "Bearer "+a.cfg.Token)
-	req.Header.Set("Content-Type", "application/json")
 	resp, err := a.cli.Do(req)
 	if err != nil {
 		return err

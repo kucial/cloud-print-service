@@ -202,6 +202,7 @@ func main() {
 	apiSrv := httpapi.New(mgr, js, b, auth, tokenSvc, log, met, cfg.MaxBatchSize, cfg.MaxPayloadBytes)
 	apiSrv.SetVersion(version)
 	apiSrv.SetAgents(agents)
+	apiSrv.SetAgentEnrollTTL(cfg.AgentEnrollTTL.D())
 	apiSrv.SetDiscovery(disco)
 	apiSrv.SetWebConfig(httpapi.WebConfig{
 		Enabled: cfg.UI.Enabled, Path: cfg.UI.Path, Title: cfg.UI.Title,

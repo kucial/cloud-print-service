@@ -15,8 +15,11 @@ import (
 
 // Routes, relative to the server's base URL.
 const (
-	PathRegister  = "/api/v1/agents/register"
-	PathHeartbeat = "/api/v1/agents/heartbeat"
+	PathRegister     = "/api/v1/agents/register"
+	PathHeartbeat    = "/api/v1/agents/heartbeat"
+	PathTokenRefresh = "/api/v1/agents/token/refresh"
+	PathTokenAck     = "/api/v1/agents/token/ack"
+	PathAuthMe       = "/api/v1/auth/me"
 )
 
 // PrinterStatusPath is the route for pushing one printer's status out of band.
@@ -109,4 +112,30 @@ type RegisterResponse struct {
 type HeartbeatRequest struct {
 	AgentID string            `json:"agent_id"`
 	Status  map[string]Status `json:"status"`
+}
+
+// AuthMeResponse is the subset of GET /api/v1/auth/me the agent uses to decide when to refresh.
+type AuthMeResponse struct {
+	ClientID         string     `json:"client_id"`
+	Role             string     `json:"role"`
+	Kind             string     `json:"kind"`
+	TokenID          string     `json:"token_id,omitempty"`
+	NeverExpires     bool       `json:"never_expires"`
+	ExpiresAt        *time.Time `json:"expires_at,omitempty"`
+	ExpiresInSeconds int64      `json:"expires_in_seconds,omitempty"`
+}
+
+// TokenRefreshResponse is returned by POST /api/v1/agents/token/refresh.
+// The caller's previous token remains valid until the agent persists the new one and calls
+// POST /api/v1/agents/token/ack, so a dropped response never bricks an enrolled device.
+type TokenRefreshResponse struct {
+	Token      string     `json:"token"`
+	TokenID    string     `json:"token_id"`
+	OldTokenID string     `json:"old_token_id,omitempty"`
+	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
+}
+
+// TokenAckRequest is sent with the newly saved agent token to retire the superseded token.
+type TokenAckRequest struct {
+	OldTokenID string `json:"old_token_id"`
 }
