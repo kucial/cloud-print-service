@@ -133,3 +133,56 @@ func TestOnlyOnePollerPerPrinter(t *testing.T) {
 		t.Fatalf("healthy printer reported %q (offline means pollers collided)", st.State)
 	}
 }
+
+func TestTogglePrinterEnabled(t *testing.T) {
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	m, err := NewManager([]domain.Printer{
+		{PrinterID: "p1", Driver: "mock", Host: "h", Enabled: true,
+			Mock: &domain.MockCfg{State: "idle"}},
+	}, log, observ.NewBus(), ManagerOpts{PollInterval: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+
+	ctx := context.Background()
+	m.ProbeAll(ctx)
+	p, _ := m.Get("p1")
+	if v := p.View(); !v.Usable || v.Status.State != domain.StateIdle {
+		t.Fatalf("initial view = usable:%v state:%q, want true/idle", v.Usable, v.Status.State)
+	}
+
+	// Disable immediately reports disabled + not usable, even if an agent pushes idle status.
+	off := false
+	if _, err := m.Registry().UpdateMetadata("p1", MetadataPatch{Enabled: &off}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if v := p.View(); v.Enabled || v.Usable || v.Status.State != domain.StateDisabled {
+		t.Fatalf("after disable: enabled=%v usable=%v state=%q", v.Enabled, v.Usable, v.Status.State)
+	}
+	m.ApplyStatus("p1", domain.Status{State: domain.StateIdle, ObservedAt: time.Now().UTC().Add(time.Second)})
+	if v := p.View(); v.Usable || v.Status.State != domain.StateDisabled {
+		t.Fatalf("after ApplyStatus while disabled: usable=%v state=%q", v.Usable, v.Status.State)
+	}
+
+	// Re-enable immediately probes and recovers without waiting for PollInterval.
+	on := true
+	if _, err := m.Registry().UpdateMetadata("p1", MetadataPatch{Enabled: &on}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if v := p.View(); v.Enabled && v.Usable && v.Status.State == domain.StateIdle {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	v := p.View()
+	t.Fatalf("after re-enable: enabled=%v usable=%v state=%q, want true/true/idle", v.Enabled, v.Usable, v.Status.State)
+}

@@ -52,6 +52,10 @@ func main() {
 		err = supportCmd(args)
 	case "test":
 		err = testCmd(args)
+	case "enable":
+		err = setEnabledCmd(true, args)
+	case "disable":
+		err = setEnabledCmd(false, args)
 	case "diag":
 		err = diagCmd(args)
 	case "calibrate":
@@ -88,6 +92,8 @@ Commands:
   discover adopt  <device-key> --printer-id wh1-pack-04 --site wh1
   discover dismiss <device-key>
   printers                       list the fleet with status
+  enable    <printer-id>         enable a printer to accept jobs
+  disable   <printer-id>         disable a printer (rejects new jobs with 409)
   diag      <printer-id>         ask the printer how it is set up; flag mismatches
   calibrate <printer-id>         re-measure the label gap (~JC; feeds a few labels)
   label-top <printer-id> <dots>  shift printing down (+) or up (-), saved on the printer
@@ -555,6 +561,33 @@ func testCmd(args []string) error {
 		return err
 	}
 	fmt.Printf("test label queued: job %v on %v (%v)\n", out["job_id"], out["printer_id"], out["state"])
+	return nil
+}
+
+func setEnabledCmd(enabled bool, args []string) error {
+	verb := "disable"
+	if enabled {
+		verb = "enable"
+	}
+	fs := flag.NewFlagSet(verb, flag.ExitOnError)
+	c := newClient(fs)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	c.resolve()
+	if fs.NArg() < 1 {
+		return fmt.Errorf("usage: cpsctl %s <printer-id>", verb)
+	}
+	id := fs.Arg(0)
+	out, err := c.do("PATCH", "/api/v1/printers/"+url.PathEscape(id), map[string]any{"enabled": enabled})
+	if err != nil {
+		return err
+	}
+	state := ""
+	if st, ok := out["status"].(map[string]any); ok {
+		state = fmt.Sprint(st["state"])
+	}
+	fmt.Printf("%s: enabled=%v state=%s\n", id, out["enabled"], state)
 	return nil
 }
 
