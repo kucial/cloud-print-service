@@ -14,8 +14,10 @@ export const en = {
   brand_title: 'Cloud Print Service',
   status_live: 'Live',
   status_polling: 'Polling',
-  status_live_tip: 'Connected via real-time SSE stream',
-  status_polling_tip: 'Operating in polling mode',
+  status_paused: 'Paused',
+  status_live_tip: 'Real-time SSE connected (30s background sync) — click to pause',
+  status_polling_tip: 'SSE disconnected; polling every 5s while reconnecting — click to pause',
+  status_paused_tip: 'Live updates paused — click to resume',
   auto_refresh: 'Auto-refresh',
   refresh_now: 'Refresh all data now',
   theme_dark: 'Switch to light mode',
@@ -462,6 +464,13 @@ export const en = {
   guide_err_409_disabled: 'Printer was disabled by an operator.',
   guide_err_409_unusable: 'Printer is not usable (when reject_when_not_usable is enabled); pick another printer.',
   guide_err_422_fmt: 'Printer cannot accept or convert this document format.',
+
+  // Printer enable / disable
+  btn_disable: 'Disable',
+  btn_enable: 'Enable',
+  disabled_only: 'Disabled Only',
+  printer_disabled_toast: 'Printer {id} disabled',
+  printer_enabled_toast: 'Printer {id} enabled',
 };
 
 export type TranslationKey = keyof typeof en;

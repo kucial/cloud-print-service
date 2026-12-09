@@ -16,8 +16,10 @@ export const zh: Record<TranslationKey, string> = {
   brand_title: '云打印服务',
   status_live: '实时',
   status_polling: '轮询中',
-  status_live_tip: '已通过 SSE 实时事件流建立连接',
-  status_polling_tip: '当前处于常规轮询模式',
+  status_paused: '已暂停',
+  status_live_tip: '已通过 SSE 实时推送（每 30 秒同步边缘节点与发现）— 点击暂停',
+  status_polling_tip: 'SSE 断开，已回退为每 5 秒轮询并自动重连 — 点击暂停',
+  status_paused_tip: '实时更新已暂停 — 点击恢复',
   auto_refresh: '自动刷新',
   refresh_now: '立即刷新所有数据',
   theme_dark: '切换至浅色模式',
@@ -464,4 +466,11 @@ export const zh: Record<TranslationKey, string> = {
   guide_err_409_disabled: '打印机已被运维人员禁用。',
   guide_err_409_unusable: '打印机当前不可用（开启 reject_when_not_usable 时触发），请切换其他打印机。',
   guide_err_422_fmt: '目标打印机不支持该文档格式且无法转换。',
+
+  // 打印机启用 / 停用
+  btn_disable: '停用',
+  btn_enable: '启用',
+  disabled_only: '仅看已停用',
+  printer_disabled_toast: '打印机 {id} 已停用',
+  printer_enabled_toast: '打印机 {id} 已启用',
 };

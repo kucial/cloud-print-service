@@ -20,6 +20,8 @@ import {
   FileEdit,
   Info,
   Stethoscope,
+  Power,
+  PowerOff,
 } from 'lucide-react';
 
 interface PrintersViewProps {
@@ -38,8 +40,9 @@ export const PrintersView: React.FC<PrintersViewProps> = ({
   const [search, setSearch] = useState('');
   const [siteFilter, setSiteFilter] = useState('');
   const [paperSizeFilter, setPaperSizeFilter] = useState('');
-  const [usableFilter, setUsableFilter] = useState<'all' | 'usable' | 'unusable'>('all');
+  const [usableFilter, setUsableFilter] = useState<'all' | 'usable' | 'unusable' | 'disabled'>('all');
   const [probing, setProbing] = useState(false);
+  const [togglingId, setTogglingId] = useState<string | null>(null);
 
   const selectedPrinter = printers.find((p) => p.printer_id === selectedPrinterId);
   const sites = Array.from(new Set(printers.map((p) => p.site).filter(Boolean)));
@@ -62,7 +65,8 @@ export const PrintersView: React.FC<PrintersViewProps> = ({
     const matchesUsable =
       usableFilter === 'all' ||
       (usableFilter === 'usable' && p.usable) ||
-      (usableFilter === 'unusable' && !p.usable);
+      (usableFilter === 'unusable' && !p.usable) ||
+      (usableFilter === 'disabled' && !p.enabled);
 
     return matchesSearch && matchesSite && matchesPaperSize && matchesUsable;
   });
@@ -86,6 +90,23 @@ export const PrintersView: React.FC<PrintersViewProps> = ({
       toast(t('test_label_queued', { id: res.job_id }), 'success');
     } catch (e: any) {
       toast(e.message || 'Failed to dispatch test print', 'error');
+    }
+  };
+
+  const handleToggleEnabled = async (p: Printer) => {
+    const next = !p.enabled;
+    setTogglingId(p.printer_id);
+    try {
+      await api.updatePrinter(p.printer_id, { enabled: next });
+      await refreshPrinters();
+      toast(
+        t(next ? 'printer_enabled_toast' : 'printer_disabled_toast', { id: p.printer_id }),
+        next ? 'success' : 'info',
+      );
+    } catch (e: any) {
+      toast(e.message || 'Failed to update printer', 'error');
+    } finally {
+      setTogglingId(null);
     }
   };
 
@@ -149,6 +170,7 @@ export const PrintersView: React.FC<PrintersViewProps> = ({
           <option value="all">{t('all_status')}</option>
           <option value="usable">{t('usable_only')}</option>
           <option value="unusable">{t('unusable_only')}</option>
+          <option value="disabled">{t('disabled_only')}</option>
         </select>
       </div>
 
@@ -236,9 +258,19 @@ export const PrintersView: React.FC<PrintersViewProps> = ({
                         <button
                           className="btn btn-xs btn-primary"
                           onClick={() => handleTestPrint(p.printer_id)}
+                          disabled={!p.enabled}
                           title={t('btn_test')}
                         >
                           <Play size={11} /> {t('btn_test')}
+                        </button>
+                        <button
+                          className={`btn btn-xs ${p.enabled ? 'btn-secondary btn-danger-hover' : 'btn-secondary'}`}
+                          onClick={() => handleToggleEnabled(p)}
+                          disabled={togglingId === p.printer_id}
+                          title={p.enabled ? t('btn_disable') : t('btn_enable')}
+                        >
+                          {p.enabled ? <PowerOff size={11} /> : <Power size={11} />}
+                          {p.enabled ? t('btn_disable') : t('btn_enable')}
                         </button>
                         <button
                           className="btn btn-xs btn-secondary"
@@ -306,15 +338,29 @@ export const PrintersView: React.FC<PrintersViewProps> = ({
                       <span className="badge-pill badge-info">Q: {p.queue_depth}</span>
                     )}
                   </div>
-                  <button
-                    className="btn btn-xs btn-primary"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleTestPrint(p.printer_id);
-                    }}
-                  >
-                    <Play size={11} /> {t('btn_test')}
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      className="btn btn-xs btn-secondary"
+                      disabled={togglingId === p.printer_id}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleToggleEnabled(p);
+                      }}
+                    >
+                      {p.enabled ? <PowerOff size={11} /> : <Power size={11} />}
+                      {p.enabled ? t('btn_disable') : t('btn_enable')}
+                    </button>
+                    <button
+                      className="btn btn-xs btn-primary"
+                      disabled={!p.enabled}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleTestPrint(p.printer_id);
+                      }}
+                    >
+                      <Play size={11} /> {t('btn_test')}
+                    </button>
+                  </div>
                 </div>
               </div>
             );
@@ -330,6 +376,8 @@ export const PrintersView: React.FC<PrintersViewProps> = ({
           printer={selectedPrinter}
           onClose={() => onSelectPrinter(null)}
           onTestPrint={() => handleTestPrint(selectedPrinter.printer_id)}
+          onToggleEnabled={() => handleToggleEnabled(selectedPrinter)}
+          togglingEnabled={togglingId === selectedPrinter.printer_id}
           onProbe={async () => {
             try {
               await api.probePrinters();
@@ -352,6 +400,8 @@ interface PrinterDetailModalProps {
   printer: Printer;
   onClose: () => void;
   onTestPrint: () => void;
+  onToggleEnabled: () => void;
+  togglingEnabled: boolean;
   onProbe: () => void;
   onUpdated: () => void;
 }
@@ -360,6 +410,8 @@ const PrinterDetailModal: React.FC<PrinterDetailModalProps> = ({
   printer: p,
   onClose,
   onTestPrint,
+  onToggleEnabled,
+  togglingEnabled,
   onProbe,
   onUpdated,
 }) => {
@@ -418,9 +470,19 @@ const PrinterDetailModal: React.FC<PrinterDetailModalProps> = ({
           </div>
           <div className="flex items-center gap-2">
             {tab === 'info' && (
-              <button className="btn btn-primary btn-sm" onClick={onProbe}>
-                <RotateCw size={13} /> {t('btn_probe_now')}
-              </button>
+              <>
+                <button
+                  className={`btn btn-sm ${p.enabled ? 'btn-secondary btn-danger-hover' : 'btn-secondary'}`}
+                  onClick={onToggleEnabled}
+                  disabled={togglingEnabled}
+                >
+                  {p.enabled ? <PowerOff size={13} /> : <Power size={13} />}
+                  {p.enabled ? t('btn_disable') : t('btn_enable')}
+                </button>
+                <button className="btn btn-primary btn-sm" onClick={onProbe}>
+                  <RotateCw size={13} /> {t('btn_probe_now')}
+                </button>
+              </>
             )}
             {tab === 'diag' && (
               <>

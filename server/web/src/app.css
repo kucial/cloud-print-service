@@ -222,10 +222,18 @@ code, .font-mono {
   border: 1px solid var(--line);
   background: var(--panel-2);
   border-radius: 999px;
-  padding: 3px 10px;
+  padding: 4px 11px;
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+.pill-btn {
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.pill-btn:hover {
+  background: var(--panel);
+  border-color: var(--text-secondary);
 }
 .pill-live {
   color: var(--ok);
@@ -233,6 +241,14 @@ code, .font-mono {
 }
 .pill-poll {
   color: var(--text-secondary);
+}
+.pill-paused {
+  color: var(--muted);
+  opacity: 0.75;
+}
+.pill-paused .pulse-dot {
+  animation: none;
+  opacity: 0.5;
 }
 
 .pulse-dot {
@@ -1183,15 +1199,19 @@ input:focus, select:focus, textarea:focus {
   position: relative;
   display: flex;
   align-items: center;
+  width: 100%;
 }
 
 .input-icon {
   position: absolute;
   left: 12px;
   color: var(--muted);
+  pointer-events: none;
 }
 
 .input-with-icon input {
+  width: 100%;
+  flex: 1;
   padding-left: 36px !important;
 }
 

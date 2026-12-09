@@ -40,7 +40,14 @@ const AppContext = createContext<AppContextType | null>(null);
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [token, setTokenState] = useState<string>(getStoredToken());
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
-  const [autoRefresh, setAutoRefresh] = useState<boolean>(true);
+  const [autoRefresh, setAutoRefreshState] = useState<boolean>(() => {
+    const saved = localStorage.getItem('cps.autoRefresh');
+    return saved === null ? true : saved === 'true';
+  });
+  const setAutoRefresh = useCallback((val: boolean) => {
+    setAutoRefreshState(val);
+    localStorage.setItem('cps.autoRefresh', String(val));
+  }, []);
   const [sseConnected, setSseConnected] = useState<boolean>(false);
 
   const [printers, setPrinters] = useState<Printer[]>([]);
@@ -152,25 +159,75 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, [token]);
 
-  // Controlled polling: runs every 5 seconds only if autoRefresh is true
+  // Polling: 5s fallback while SSE is disconnected; light 30s background sync while Live
+  // to cover items SSE does not push (agent heartbeats, discovery candidates, metadata edits).
   useEffect(() => {
     if (!token || !autoRefresh) return;
+    if (!sseConnected) {
+      const interval = setInterval(() => {
+        refreshPrinters();
+        refreshJobs();
+        refreshAgents();
+      }, 5000);
+      return () => clearInterval(interval);
+    }
     const interval = setInterval(() => {
       refreshPrinters();
-      refreshJobs();
-    }, 5000);
+      refreshAgents();
+      refreshCandidates();
+    }, 30000);
     return () => clearInterval(interval);
-  }, [token, autoRefresh, refreshPrinters, refreshJobs]);
+  }, [token, autoRefresh, sseConnected, refreshPrinters, refreshJobs, refreshAgents, refreshCandidates]);
 
-  // SSE Stream
+  // SSE Stream: active only while authenticated and autoRefresh is enabled
   useEffect(() => {
-    if (!token) {
+    if (!token || !autoRefresh) {
+      if (sseAbortRef.current) {
+        sseAbortRef.current.abort();
+        sseAbortRef.current = null;
+      }
       setSseConnected(false);
       return;
     }
 
     let active = true;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let watchdogTimer: ReturnType<typeof setTimeout> | null = null;
+    let pendingPrinters = false;
+    let pendingJobs = false;
+    let flushTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const scheduleFlush = (printersFlag: boolean, jobsFlag: boolean) => {
+      pendingPrinters = pendingPrinters || printersFlag;
+      pendingJobs = pendingJobs || jobsFlag;
+      if (flushTimer) return;
+      flushTimer = setTimeout(() => {
+        flushTimer = null;
+        if (!active) return;
+        const doPrinters = pendingPrinters;
+        const doJobs = pendingJobs;
+        pendingPrinters = false;
+        pendingJobs = false;
+        if (doPrinters) refreshPrinters();
+        if (doJobs) refreshJobs();
+      }, 150);
+    };
+
+    const clearWatchdog = () => {
+      if (watchdogTimer) {
+        clearTimeout(watchdogTimer);
+        watchdogTimer = null;
+      }
+    };
+
+    const armWatchdog = (controller: AbortController) => {
+      clearWatchdog();
+      // Server sends ": keepalive" every 15s; if silent for 35s, assume proxy/network dropped it.
+      watchdogTimer = setTimeout(() => {
+        watchdogTimer = null;
+        controller.abort();
+      }, 35000);
+    };
 
     const scheduleReconnect = () => {
       if (!active) return;
@@ -210,7 +267,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           return;
         }
 
-        if (active) setSseConnected(true);
+        if (active) {
+          setSseConnected(true);
+          // Catch up any events missed while disconnected.
+          scheduleFlush(true, true);
+        }
+        armWatchdog(controller);
 
         const reader = res.body.getReader();
         const decoder = new TextDecoder();
@@ -219,7 +281,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         while (active) {
           const { value, done } = await reader.read();
           if (done) break;
-          buffer += decoder.decode(value, { stream: true });
+          armWatchdog(controller);
+          buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
 
           let splitIdx: number;
           while ((splitIdx = buffer.indexOf('\n\n')) >= 0) {
@@ -230,22 +293,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             const evType = evMatch ? evMatch[1].trim() : '';
 
             if (evType === 'printer.status') {
-              refreshPrinters();
+              scheduleFlush(true, false);
             } else if (evType === 'job.state') {
-              refreshJobs();
-              refreshPrinters();
+              scheduleFlush(true, true);
             }
           }
         }
 
+        clearWatchdog();
         if (active) {
           setSseConnected(false);
           scheduleReconnect();
         }
       } catch (err: any) {
-        if (err.name !== 'AbortError' && active) {
+        clearWatchdog();
+        if (active) {
           setSseConnected(false);
-          scheduleReconnect();
+          // Reconnect on both network errors and watchdog aborts while effect is still active.
+          if (sseAbortRef.current === controller) {
+            scheduleReconnect();
+          }
         }
       }
     };
@@ -254,6 +321,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     return () => {
       active = false;
+      clearWatchdog();
+      if (flushTimer) {
+        clearTimeout(flushTimer);
+        flushTimer = null;
+      }
       if (reconnectTimer) {
         clearTimeout(reconnectTimer);
         reconnectTimer = null;
@@ -264,7 +336,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       setSseConnected(false);
     };
-  }, [token, refreshPrinters, refreshJobs]);
+  }, [token, autoRefresh, refreshPrinters, refreshJobs]);
 
   const queuedTotal = printers.reduce((acc, p) => acc + (p.queue_depth || 0), 0);
   const usable = printers.filter((p) => p.usable).length;

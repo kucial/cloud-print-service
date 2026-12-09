@@ -727,7 +727,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		topics[t] = true
 	}
 	if len(topics) == 0 {
-		topics["fleet.status"] = true
+		topics["printer.status"] = true
 		topics["job.state"] = true
 	}
 	printerFilter := map[string]bool{}

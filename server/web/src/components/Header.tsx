@@ -87,23 +87,31 @@ export const Header: React.FC<HeaderProps> = ({ currentTab, setTab }) => {
       <div className="spacer" />
 
       <div className="topbar-actions">
-        {/* SSE & Status Pill */}
-        <span
-          className={`pill ${sseConnected ? 'pill-live' : 'pill-poll'}`}
-          title={sseConnected ? t('status_live_tip') : t('status_polling_tip')}
+        {/* Live / Polling / Paused Toggle Pill */}
+        <button
+          type="button"
+          className={`pill pill-btn ${!autoRefresh ? 'pill-paused' : sseConnected ? 'pill-live' : 'pill-poll'}`}
+          onClick={() => {
+            const next = !autoRefresh;
+            setAutoRefresh(next);
+            if (next) refreshAll();
+          }}
+          title={
+            !autoRefresh
+              ? t('status_paused_tip')
+              : sseConnected
+                ? t('status_live_tip')
+                : t('status_polling_tip')
+          }
         >
           <span className="pulse-dot" />
-          {sseConnected ? t('status_live') : t('status_polling')}
-        </span>
-
-        {/* Auto Refresh Toggle */}
-        <button
-          className={`btn btn-sm ${autoRefresh ? 'btn-active' : ''}`}
-          onClick={() => setAutoRefresh(!autoRefresh)}
-          title={autoRefresh ? `${t('auto_refresh')} (5s)` : `${t('auto_refresh')} (Paused)`}
-        >
-          <RefreshCw size={14} className={loading || autoRefresh ? 'spin-hover' : ''} />
-          <span>{autoRefresh ? '5s' : t('none')}</span>
+          <span>
+            {!autoRefresh
+              ? t('status_paused')
+              : sseConnected
+                ? t('status_live')
+                : t('status_polling')}
+          </span>
         </button>
 
         {/* Manual Refresh Button */}
