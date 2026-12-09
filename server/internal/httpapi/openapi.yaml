@@ -831,6 +831,54 @@ paths:
                 type: string
 
   # ---------------------------------------------------------------- API Tokens
+  /auth/me:
+    get:
+      tags:
+        - API Tokens
+      summary: Current Token Info & Expiry
+      description: Returns the caller's identity, role, and token expiry metadata. Accessible with any valid Bearer token (client, admin, agent, or bootstrap key).
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Current token metadata
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [client_id, role, kind, never_expires]
+                properties:
+                  client_id:
+                    type: string
+                  role:
+                    type: string
+                    enum: [client, admin]
+                  kind:
+                    type: string
+                    enum: [business, bootstrap, agent, agent-bootstrap]
+                  token_id:
+                    type: string
+                  prefix:
+                    type: string
+                  note:
+                    type: string
+                  agent_id:
+                    type: string
+                  created_at:
+                    type: string
+                    format: date-time
+                  never_expires:
+                    type: boolean
+                  expires_at:
+                    type: string
+                    format: date-time
+                    nullable: true
+                  expires_in_seconds:
+                    type: integer
+                    format: int64
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
   /admin/tokens:
     post:
       tags:

@@ -98,6 +98,9 @@ func (s *Server) Handler() http.Handler {
 	// --- events -----------------------------------------------------------
 	apiMux.HandleFunc("GET /api/v1/events", RequireBusiness(s.events))
 
+	// --- auth self-check (any authenticated token) ------------------------
+	apiMux.HandleFunc("GET /api/v1/auth/me", s.authMe)
+
 	// --- token administration (admin only) --------------------------------
 	apiMux.HandleFunc("POST /api/v1/admin/tokens", RequireAdmin(s.issueToken))
 	apiMux.HandleFunc("GET /api/v1/admin/tokens", RequireAdmin(s.listTokens))

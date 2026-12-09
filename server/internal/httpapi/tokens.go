@@ -16,6 +16,43 @@ import (
 // once over a secure channel, and later rotates or revokes it. The secret is never
 // readable again — only a prefix is stored.
 
+func (s *Server) authMe(w http.ResponseWriter, r *http.Request) {
+	cl := ClientFrom(r.Context())
+	out := map[string]any{
+		"client_id":     cl.ID,
+		"role":          cl.Role,
+		"kind":          cl.Kind,
+		"never_expires": true,
+		"expires_at":    nil,
+	}
+	if cl.AgentID != "" {
+		out["agent_id"] = cl.AgentID
+	}
+	if cl.TokenID != "" && s.tokens != nil {
+		t, err := s.tokens.Get(r.Context(), cl.TokenID)
+		if err != nil {
+			writeTokenErr(w, err)
+			return
+		}
+		out["token_id"] = t.ID
+		out["prefix"] = token.Display(t)
+		out["created_at"] = t.CreatedAt
+		if t.Note != "" {
+			out["note"] = t.Note
+		}
+		if t.ExpiresAt != nil {
+			out["never_expires"] = false
+			out["expires_at"] = t.ExpiresAt
+			rem := int64(time.Until(*t.ExpiresAt).Seconds())
+			if rem < 0 {
+				rem = 0
+			}
+			out["expires_in_seconds"] = rem
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
 func (s *Server) issueToken(w http.ResponseWriter, r *http.Request) {
 	if s.tokens == nil {
 		writeErr(w, http.StatusNotImplemented, "not_configured", "token store is not enabled")
