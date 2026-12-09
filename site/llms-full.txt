@@ -19,6 +19,7 @@
 - Every request: `Authorization: Bearer <token>`.
 - Two roles: `client` (business systems: print, read status, own jobs) and `admin` (everything, including tokens, agents, discovery, previews).
 - Admin bootstrap keys live in the server config (`api_keys`). Business systems should get issued tokens: `cpsctl token issue --client-id wms --ttl 365d` (secret shown once; stored hashed; `cpsctl token rotate|revoke <token-id>`).
+- Self-check identity & token expiry: `GET /api/v1/auth/me` (any valid token) returns `client_id`, `role`, `kind`, `never_expires`, `expires_at`, and `expires_in_seconds`.
 - Jobs are scoped to the calling client. Another client's `job_id` returns 404.
 
 ## 3. Choosing a printer
@@ -135,7 +136,7 @@ Needs: a Linux host on the printers' LAN, and Docker or nothing else (a single b
 chmod 644 config.json      # the container runs as uid 10001
 docker run -d --name cps --restart unless-stopped --network host \
   -v "$PWD/config.json:/etc/cps/config.json:ro" -v cps-data:/var/lib/cps \
-  ghcr.io/kucial/cloud-print-service:latest      # pin a version (e.g. :0.1.2) in production
+  ghcr.io/kucial/cloud-print-service:latest      # pin a version (e.g. :0.1.3) in production
 curl http://localhost:8080/healthz      # 200
 alias cpsctl='docker exec -e CPSCTL_URL=http://127.0.0.1:8080 -e CPSCTL_ADMIN_KEY=<admin-key> cps cpsctl'
 ```
