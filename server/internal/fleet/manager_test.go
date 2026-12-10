@@ -152,7 +152,8 @@ func TestTogglePrinterEnabled(t *testing.T) {
 		t.Fatalf("initial view = usable:%v state:%q, want true/idle", v.Usable, v.Status.State)
 	}
 
-	// Disable immediately reports disabled + not usable, even if an agent pushes idle status.
+	// Disabling sets enabled=false and usable=false while preserving the physical printer's
+	// real status (idle), so operators can distinguish hardware readiness from server disable.
 	off := false
 	if _, err := m.Registry().UpdateMetadata("p1", MetadataPatch{Enabled: &off}); err != nil {
 		t.Fatal(err)
@@ -160,15 +161,16 @@ func TestTogglePrinterEnabled(t *testing.T) {
 	if err := m.Sync(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if v := p.View(); v.Enabled || v.Usable || v.Status.State != domain.StateDisabled {
-		t.Fatalf("after disable: enabled=%v usable=%v state=%q", v.Enabled, v.Usable, v.Status.State)
+	if v := p.View(); v.Enabled || v.Usable || v.Status.State != domain.StateIdle {
+		t.Fatalf("after disable: enabled=%v usable=%v state=%q, want false/false/idle", v.Enabled, v.Usable, v.Status.State)
 	}
-	m.ApplyStatus("p1", domain.Status{State: domain.StateIdle, ObservedAt: time.Now().UTC().Add(time.Second)})
-	if v := p.View(); v.Usable || v.Status.State != domain.StateDisabled {
-		t.Fatalf("after ApplyStatus while disabled: usable=%v state=%q", v.Usable, v.Status.State)
+	m.ApplyStatus("p1", domain.Status{State: domain.StateMediaOut, ObservedAt: time.Now().UTC().Add(time.Second)})
+	if v := p.View(); v.Usable || v.Status.State != domain.StateMediaOut {
+		t.Fatalf("after ApplyStatus while disabled: usable=%v state=%q, want false/media_out", v.Usable, v.Status.State)
 	}
 
-	// Re-enable immediately probes and recovers without waiting for PollInterval.
+	// Re-enabling immediately reflects the live hardware state without waiting for PollInterval.
+	m.ApplyStatus("p1", domain.Status{State: domain.StateIdle, ObservedAt: time.Now().UTC().Add(2 * time.Second)})
 	on := true
 	if _, err := m.Registry().UpdateMetadata("p1", MetadataPatch{Enabled: &on}); err != nil {
 		t.Fatal(err)
@@ -176,13 +178,7 @@ func TestTogglePrinterEnabled(t *testing.T) {
 	if err := m.Sync(ctx); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if v := p.View(); v.Enabled && v.Usable && v.Status.State == domain.StateIdle {
-			return
-		}
-		time.Sleep(20 * time.Millisecond)
+	if v := p.View(); !v.Enabled || !v.Usable || v.Status.State != domain.StateIdle {
+		t.Fatalf("after re-enable: enabled=%v usable=%v state=%q, want true/true/idle", v.Enabled, v.Usable, v.Status.State)
 	}
-	v := p.View()
-	t.Fatalf("after re-enable: enabled=%v usable=%v state=%q, want true/true/idle", v.Enabled, v.Usable, v.Status.State)
 }

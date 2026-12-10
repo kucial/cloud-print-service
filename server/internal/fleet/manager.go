@@ -49,10 +49,7 @@ func (m *Manager) Sync(ctx context.Context) error {
 	wanted := m.reg.List(Filter{})
 	seen := make(map[string]bool, len(wanted))
 
-	var (
-		disabledPub []*Printer
-		reenabled   []*Printer
-	)
+	var toggled []*Printer
 	m.mu.Lock()
 	for _, spec := range wanted {
 		seen[spec.PrinterID] = true
@@ -76,12 +73,8 @@ func (m *Manager) Sync(ctx context.Context) error {
 			} else {
 				existing.spec = spec
 			}
-			if wasEnabled && !spec.Enabled {
-				existing.status.State = domain.StateDisabled
-				disabledPub = append(disabledPub, existing)
-			} else if !wasEnabled && spec.Enabled {
-				existing.status.State = domain.StateUnknown
-				reenabled = append(reenabled, existing)
+			if wasEnabled != spec.Enabled {
+				toggled = append(toggled, existing)
 			}
 			existing.mu.Unlock()
 			continue
@@ -107,11 +100,8 @@ func (m *Manager) Sync(ctx context.Context) error {
 		}
 	}
 	m.mu.Unlock()
-	for _, p := range disabledPub {
+	for _, p := range toggled {
 		p.publishStatus(p.Cached())
-	}
-	for _, p := range reenabled {
-		go p.probe(m.polls)
 	}
 	return nil
 }
@@ -132,9 +122,6 @@ func (m *Manager) ApplyStatus(printerID string, st domain.Status) {
 		st.ObservedAt = time.Now().UTC()
 	}
 	p.mu.Lock()
-	if !p.spec.Enabled {
-		st.State = domain.StateDisabled
-	}
 	if st.ObservedAt.After(p.status.ObservedAt) {
 		st.LastJob = p.status.LastJob
 		p.status = st
@@ -225,9 +212,6 @@ func (m *Manager) build(spec domain.Printer) (*Printer, error) {
 	}
 	p := &Printer{spec: spec, drv: drv, mgr: m}
 	p.status = domain.Status{State: domain.StateUnknown, Detail: "not polled yet"}
-	if !spec.Enabled {
-		p.status.State = domain.StateDisabled
-	}
 	return p, nil
 }
 
@@ -434,7 +418,6 @@ func (p *Printer) View() domain.Printer {
 	v.QueueDepth = p.QueueDepth()
 	if !v.Enabled {
 		v.Usable = false
-		v.Status.State = domain.StateDisabled
 	} else {
 		st := v.Status
 		// Usable requires positive evidence: enabled, observed at least once, fresh,
@@ -494,9 +477,6 @@ func (p *Printer) probe(ctx context.Context) {
 		p.mgr.log.Warn("printer status probe failed", "printer_id", p.ID(), "err", err)
 		p.publishStatus(st)
 		return
-	}
-	if !p.Enabled() {
-		st.State = domain.StateDisabled
 	}
 	p.mu.Lock()
 	changed := p.status.State != st.State
