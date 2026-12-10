@@ -265,9 +265,9 @@ func (a *app) handleConfig(w http.ResponseWriter, r *http.Request) {
 		"site":       a.cfg.site,
 		"printer":    a.cfg.printerID,
 		"printers":   a.Printers(),
-		"preview":    a.cfg.adminToken != "",
+		"preview":    true,
 		"simulate":   a.cfg.simulate,
-		"token_kind": "client (dispatch) / admin (preview only)",
+		"token_kind": "client (dispatch + preview)",
 	})
 }
 

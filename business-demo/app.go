@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
-	stderrors "errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -482,8 +481,9 @@ func (a *app) setLine(ordID string, idx int, res dispatchResult) {
 }
 
 func (a *app) preview(ctx context.Context, zpl string, widthMM, heightMM float64) ([]byte, error) {
-	if a.cfg.adminToken == "" {
-		return nil, errNoAdminToken
+	tok := a.cfg.token
+	if tok == "" {
+		tok = a.cfg.adminToken
 	}
 	if widthMM <= 0 {
 		widthMM = 101.6
@@ -494,19 +494,19 @@ func (a *app) preview(ctx context.Context, zpl string, widthMM, heightMM float64
 	start := time.Now()
 	bodyJSON := fmt.Sprintf(`{"zpl":%s,"width_mm":%f,"height_mm":%f,"dpmm":8}`,
 		mustJSONString(zpl), widthMM, heightMM)
-	path := "/api/v1/admin/preview"
+	path := "/api/v1/preview"
 	req, err := http.NewRequestWithContext(ctx, "POST", a.cfg.base+path,
 		strings.NewReader(bodyJSON))
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+a.cfg.adminToken)
+	req.Header.Set("Authorization", "Bearer "+tok)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := a.cli.http.Do(req)
 	latency := time.Since(start).Milliseconds()
 
 	reqHeaders := map[string]string{
-		"Authorization": "Bearer " + maskToken(a.cfg.adminToken),
+		"Authorization": "Bearer " + maskToken(tok),
 		"Content-Type":  "application/json",
 	}
 
@@ -517,7 +517,7 @@ func (a *app) preview(ctx context.Context, zpl string, widthMM, heightMM float64
 				RequestHeaders: reqHeaders, RequestBody: formatJSON([]byte(bodyJSON)),
 				Status: 0, StatusText: "Transport Error", ResponseBody: err.Error(),
 				LatencyMS: latency, Category: "preview",
-				Title: "POST /api/v1/admin/preview",
+				Title: "POST /api/v1/preview",
 			})
 		}
 		return nil, err
@@ -541,7 +541,7 @@ func (a *app) preview(ctx context.Context, zpl string, widthMM, heightMM float64
 			Status: resp.StatusCode, StatusText: fmt.Sprintf("%d %s", resp.StatusCode, http.StatusText(resp.StatusCode)),
 			ResponseHeaders: resHeaders, ResponseBody: resBody,
 			LatencyMS: latency, Category: "preview",
-			Title: "POST /api/v1/admin/preview",
+			Title: "POST /api/v1/preview",
 		})
 	}
 
@@ -550,8 +550,6 @@ func (a *app) preview(ctx context.Context, zpl string, widthMM, heightMM float64
 	}
 	return body, nil
 }
-
-var errNoAdminToken = stderrors.New("preview needs an admin token (-admin-token); dispatch does not")
 
 func mustJSONString(s string) string {
 	b, _ := json.Marshal(s)

@@ -25,7 +25,7 @@ export const en = {
   quick_triggers: 'Interactive API Triggers:',
   trigger_fleet: 'GET /printers/status',
   trigger_job: 'POST /jobs (4x6)',
-  trigger_preview: 'POST /admin/preview',
+  trigger_preview: 'POST /api/v1/preview',
   copy_curl: 'Copy cURL',
   copy_req: 'Copy Request',
   copy_res: 'Copy Response',

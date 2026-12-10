@@ -44,7 +44,7 @@ func main() {
 		addr       = flag.String("addr", ":8090", "demo console listen address")
 		url        = flag.String("url", env("CPS_URL", "http://localhost:8080"), "Cloud Print Service base URL")
 		token      = flag.String("token", env("CPS_TOKEN", ""), "client token (cps_live_…) — required")
-		adminToken = flag.String("admin-token", env("CPS_ADMIN_TOKEN", ""), "optional admin token, enables the label preview")
+		adminToken = flag.String("admin-token", env("CPS_ADMIN_TOKEN", ""), "deprecated: no longer needed (POST /api/v1/preview uses -token)")
 		site       = flag.String("site", env("CPS_SITE", ""), "prefer printers from this site (optional)")
 		printerID  = flag.String("printer", env("CPS_PRINTER", ""), "pin all jobs to this printer (optional)")
 		simulate   = flag.Int("simulate", 0, "background jobs per minute (demo of queueing/backpressure)")

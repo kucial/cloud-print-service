@@ -15,9 +15,6 @@ cpsctl token issue --client-id wms --ttl 90d          # → cps_live_…
 go run ./business-demo -token cps_live_…             # → http://localhost:8090
 # or:
 cd business-demo && go run . -token cps_live_…
-
-# optional: enable the label preview (needs an admin token)
-go run ./business-demo -token cps_live_… -admin-token cps_live_admin…
 ```
 
 Flags: `-url` (service), `-site` / `-printer` (target selection), `-simulate N` (N jobs
@@ -34,7 +31,7 @@ per minute of background traffic, to watch queueing and backpressure), `-addr`.
 | 3 | **Transport errors are retried** — safe *only* because of rule 1. The service replays the original job rather than printing a second label. | `main.go: dispatch()` |
 | 4 | **A job in `sent_unknown` is never retried automatically.** It means bytes may be on the printer. | UI + `reconcile()` never re-submits a terminal job |
 | 5 | **State comes from the API**, never from the `202 Accepted`. Live via SSE, polling as fallback. | `app.go: watchJobs()` / `reconcile()` |
-| 6 | **Least privilege.** Dispatch uses a client token. The admin token is optional and only ever calls `/admin/preview`. | `main.go`, `app.go: preview()` |
+| 6 | **Least privilege.** Dispatch and label preview (`POST /api/v1/preview`) both use a client token — no admin token needed. | `main.go`, `app.go: preview()` |
 
 Two more that are easy to get wrong:
 

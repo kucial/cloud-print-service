@@ -27,7 +27,7 @@ export const zh: Record<TranslationKey, string> = {
   quick_triggers: '即时调试触发器：',
   trigger_fleet: '拉取群状态 (GET /printers/status)',
   trigger_job: '下发 4x6 任务 (POST /jobs)',
-  trigger_preview: '光栅化预览 (POST /admin/preview)',
+  trigger_preview: '光栅化预览 (POST /api/v1/preview)',
   copy_curl: '复制为 cURL',
   copy_req: '复制请求体',
   copy_res: '复制响应体',
