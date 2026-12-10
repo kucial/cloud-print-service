@@ -4,11 +4,72 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
+
+var (
+	modCfgMgr32                       = windows.NewLazySystemDLL("cfgmgr32.dll")
+	procCMGetDeviceInterfaceListSizeW = modCfgMgr32.NewProc("CM_Get_Device_Interface_List_SizeW")
+	procCMGetDeviceInterfaceListW     = modCfgMgr32.NewProc("CM_Get_Device_Interface_ListW")
+)
+
+// listDeviceInterfaces calls CM_Get_Device_Interface_ListW with a NULL pDeviceID.
+// golang.org/x/sys/windows.CM_Get_Device_Interface_List("") passes a non-NULL pointer
+// to L"", which Windows 10+ accepts but Windows 7 rejects with CR_INVALID_DATA (0x13).
+func listDeviceInterfaces(classGUID *windows.GUID, flags uint32) ([]string, error) {
+	const (
+		crSuccess     = 0x00000000
+		crBufferSmall = 0x0000001A
+	)
+	var buf []uint16
+	for {
+		var buflen uint32
+		r, _, _ := procCMGetDeviceInterfaceListSizeW.Call(
+			uintptr(unsafe.Pointer(&buflen)),
+			uintptr(unsafe.Pointer(classGUID)),
+			0, // NULL pDeviceID — required on Windows 7
+			uintptr(flags),
+		)
+		if r != crSuccess {
+			return nil, fmt.Errorf("CM_Get_Device_Interface_List_SizeW: CfgMgr error 0x%08x", r)
+		}
+		if buflen <= 1 {
+			return nil, nil
+		}
+		buf = make([]uint16, buflen)
+		r, _, _ = procCMGetDeviceInterfaceListW.Call(
+			uintptr(unsafe.Pointer(classGUID)),
+			0, // NULL pDeviceID
+			uintptr(unsafe.Pointer(&buf[0])),
+			uintptr(buflen),
+			uintptr(flags),
+		)
+		if r == crSuccess {
+			break
+		}
+		if r != crBufferSmall {
+			return nil, fmt.Errorf("CM_Get_Device_Interface_ListW: CfgMgr error 0x%08x", r)
+		}
+	}
+	var out []string
+	for i := 0; i < len(buf); {
+		j := i
+		for j < len(buf) && buf[j] != 0 {
+			j++
+		}
+		if j == i {
+			break
+		}
+		out = append(out, windows.UTF16ToString(buf[i:j]))
+		i = j + 1
+	}
+	return out, nil
+}
 
 // GUID_DEVINTERFACE_USBPRINT: every printer bound to usbprint.sys — which is every USB
 // printer with a normal vendor driver installed — exposes this device interface.
@@ -21,7 +82,7 @@ var guidUSBPrint = windows.GUID{
 const ioctlUSBPrintGet1284ID = 0x220034
 
 func listUSBPrinters() ([]usbDevice, error) {
-	paths, err := windows.CM_Get_Device_Interface_List("", &guidUSBPrint, windows.CM_GET_DEVICE_INTERFACE_LIST_PRESENT)
+	paths, err := listDeviceInterfaces(&guidUSBPrint, windows.CM_GET_DEVICE_INTERFACE_LIST_PRESENT)
 	if err != nil {
 		return nil, err
 	}
