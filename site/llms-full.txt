@@ -138,7 +138,7 @@ Needs: a Linux host on the printers' LAN, and Docker or nothing else (a single b
 chmod 644 config.json      # the container runs as uid 10001
 docker run -d --name cps --restart unless-stopped --network host \
   -v "$PWD/config.json:/etc/cps/config.json:ro" -v cps-data:/var/lib/cps \
-  ghcr.io/kucial/cloud-print-service:latest      # pin a version (e.g. :0.1.4) in production
+  ghcr.io/kucial/cloud-print-service:latest      # pin a version (e.g. :0.1.5) in production
 curl http://localhost:8080/healthz      # 200
 alias cpsctl='docker exec -e CPSCTL_URL=http://127.0.0.1:8080 -e CPSCTL_ADMIN_KEY=<admin-key> cps cpsctl'
 ```
