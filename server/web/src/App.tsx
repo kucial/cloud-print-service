@@ -1,6 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { useApp } from './context/AppContext';
+import { useI18n } from './i18n/context';
+import { api } from './api';
 import { Header, NavTab } from './components/Header';
+import { ExternalLink } from 'lucide-react';
 import { Login } from './components/Login';
 import { OverviewView } from './views/OverviewView';
 import { PrintersView } from './views/PrintersView';
@@ -33,6 +36,17 @@ export const AppContent: React.FC = () => {
 
   const [currentTab, setCurrentTab] = useState<NavTab>(getInitialTab);
   const [selectedPrinterId, setSelectedPrinterId] = useState<string | null>(null);
+  const [serverVersion, setServerVersion] = useState<string>('');
+  const { t } = useI18n();
+
+  useEffect(() => {
+    api
+      .getHealthz()
+      .then((res: any) => {
+        if (res?.version) setServerVersion(String(res.version));
+      })
+      .catch(() => {});
+  }, []);
 
   // Sync hash with tab
   useEffect(() => {
@@ -96,6 +110,34 @@ export const AppContent: React.FC = () => {
         {currentTab === 'ops' && <OpsView />}
         {currentTab === 'guide' && <GuideView setTab={handleTabChange} />}
       </main>
+
+      <footer className="app-footer">
+        <span className="app-footer-brand">
+          {t('brand_title')}
+          {serverVersion && <span className="font-mono"> · {serverVersion}</span>}
+        </span>
+        <div className="app-footer-links">
+          <a
+            href="https://github.com/kucial/cloud-print-service"
+            target="_blank"
+            rel="noreferrer"
+            className="link-subtle"
+          >
+            {t('about_github')} <ExternalLink size={11} />
+          </a>
+          <a
+            href="https://kucial.github.io/cloud-print-service/"
+            target="_blank"
+            rel="noreferrer"
+            className="link-subtle"
+          >
+            {t('about_project_page')} <ExternalLink size={11} />
+          </a>
+          <a href="/docs/" target="_blank" rel="noreferrer" className="link-subtle">
+            {t('about_api_docs')} <ExternalLink size={11} />
+          </a>
+        </div>
+      </footer>
     </div>
   );
 };

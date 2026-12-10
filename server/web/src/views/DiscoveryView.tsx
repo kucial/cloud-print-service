@@ -5,6 +5,7 @@ import { api } from '../api';
 import { Candidate } from '../types';
 import { kindKey } from '../printerKind';
 import { useToast } from '../components/Toast';
+import { RelativeTime } from '../components/RelativeTime';
 import { PlusCircle, EyeOff, RotateCw, CheckCircle2, X } from 'lucide-react';
 
 export const DiscoveryView: React.FC = () => {
@@ -102,8 +103,8 @@ export const DiscoveryView: React.FC = () => {
                         <span className="badge-pill text-muted">{t('verified_no')}</span>
                       )}
                     </td>
-                    <td className="text-muted text-sm">{formatAgo(c.first_seen)}</td>
-                    <td className="text-muted text-sm">{formatAgo(c.last_seen)}</td>
+                    <td className="text-muted text-sm"><RelativeTime iso={c.first_seen} /></td>
+                    <td className="text-muted text-sm"><RelativeTime iso={c.last_seen} /></td>
                     <td>
                       <div className="table-btn-group">
                         <button
@@ -336,14 +337,3 @@ const AdoptModal: React.FC<AdoptModalProps> = ({ candidate: c, onClose, onSucces
     </div>
   );
 };
-
-function formatAgo(isoString?: string): string {
-  if (!isoString) return 'never';
-  const sec = Math.max(0, Math.round((Date.now() - new Date(isoString).getTime()) / 1000));
-  if (sec < 60) return `${sec}s ago`;
-  const min = Math.round(sec / 60);
-  if (min < 60) return `${min}m ago`;
-  const hr = Math.round(min / 60);
-  if (hr < 24) return `${hr}h ago`;
-  return `${Math.round(hr / 24)}d ago`;
-}

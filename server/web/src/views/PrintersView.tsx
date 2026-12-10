@@ -4,6 +4,7 @@ import { useI18n } from '../i18n/context';
 import { Printer } from '../types';
 import { api } from '../api';
 import { useToast } from '../components/Toast';
+import { RelativeTime } from '../components/RelativeTime';
 import { DiagnosticsPanel, useDiagnostics } from '../components/DiagnosticsPanel';
 import { PrinterSettings } from '../components/PrinterSettings';
 import { FontsSection } from '../components/FontsSection';
@@ -20,8 +21,6 @@ import {
   FileEdit,
   Info,
   Stethoscope,
-  Power,
-  PowerOff,
 } from 'lucide-react';
 
 interface PrintersViewProps {
@@ -184,7 +183,8 @@ export const PrintersView: React.FC<PrintersViewProps> = ({
               <th>{t('th_site')}</th>
               <th>{t('paper_size')}</th>
               <th>{t('th_model_driver')}</th>
-              <th>{t('state')}</th>
+              <th>{t('th_device_state')}</th>
+              <th>{t('th_server_enabled')}</th>
               <th>{t('usable')}</th>
               <th>{t('th_queue')}</th>
               <th>{t('th_observed')}</th>
@@ -240,6 +240,19 @@ export const PrintersView: React.FC<PrintersViewProps> = ({
                         {tPrinterState(st.state)}
                       </span>
                     </td>
+                    <td onClick={(e) => e.stopPropagation()}>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={p.enabled}
+                        className={`toggle-switch ${p.enabled ? 'on' : ''}`}
+                        onClick={() => handleToggleEnabled(p)}
+                        disabled={togglingId === p.printer_id}
+                        title={p.enabled ? t('btn_disable') : t('btn_enable')}
+                      >
+                        <span className="toggle-thumb" />
+                      </button>
+                    </td>
                     <td>
                       {p.usable ? (
                         <span className="badge-pill badge-ok">
@@ -252,7 +265,7 @@ export const PrintersView: React.FC<PrintersViewProps> = ({
                       )}
                     </td>
                     <td className="font-mono">{p.queue_depth || 0}</td>
-                    <td className="text-muted text-sm">{formatAgo(st.observed_at)}</td>
+                    <td className="text-muted text-sm"><RelativeTime iso={st.observed_at} /></td>
                     <td onClick={(e) => e.stopPropagation()}>
                       <div className="table-btn-group">
                         <button
@@ -262,15 +275,6 @@ export const PrintersView: React.FC<PrintersViewProps> = ({
                           title={t('btn_test')}
                         >
                           <Play size={11} /> {t('btn_test')}
-                        </button>
-                        <button
-                          className={`btn btn-xs ${p.enabled ? 'btn-secondary btn-danger-hover' : 'btn-secondary'}`}
-                          onClick={() => handleToggleEnabled(p)}
-                          disabled={togglingId === p.printer_id}
-                          title={p.enabled ? t('btn_disable') : t('btn_enable')}
-                        >
-                          {p.enabled ? <PowerOff size={11} /> : <Power size={11} />}
-                          {p.enabled ? t('btn_disable') : t('btn_enable')}
                         </button>
                         <button
                           className="btn btn-xs btn-secondary"
@@ -285,7 +289,7 @@ export const PrintersView: React.FC<PrintersViewProps> = ({
               })
             ) : (
               <tr>
-                <td colSpan={9} className="text-center text-muted py-5">
+                <td colSpan={11} className="text-center text-muted py-5">
                   {t('no_matching_printers')}
                 </td>
               </tr>
@@ -338,25 +342,24 @@ export const PrintersView: React.FC<PrintersViewProps> = ({
                       <span className="badge-pill badge-info">Q: {p.queue_depth}</span>
                     )}
                   </div>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      className="btn btn-xs btn-secondary"
-                      disabled={togglingId === p.printer_id}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleToggleEnabled(p);
-                      }}
-                    >
-                      {p.enabled ? <PowerOff size={11} /> : <Power size={11} />}
-                      {p.enabled ? t('btn_disable') : t('btn_enable')}
-                    </button>
+                  <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+                    <label className="toggle-label-wrap">
+                      <span>{t('th_server_enabled')}</span>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={p.enabled}
+                        className={`toggle-switch ${p.enabled ? 'on' : ''}`}
+                        disabled={togglingId === p.printer_id}
+                        onClick={() => handleToggleEnabled(p)}
+                      >
+                        <span className="toggle-thumb" />
+                      </button>
+                    </label>
                     <button
                       className="btn btn-xs btn-primary"
                       disabled={!p.enabled}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleTestPrint(p.printer_id);
-                      }}
+                      onClick={() => handleTestPrint(p.printer_id)}
                     >
                       <Play size={11} /> {t('btn_test')}
                     </button>
@@ -439,9 +442,12 @@ const PrinterDetailModal: React.FC<PrinterDetailModalProps> = ({
             <h2>{p.name || p.printer_id}</h2>
           </div>
           <div className="flex items-center gap-2">
-            <span className={`badge-pill ${p.usable ? 'badge-ok' : 'badge-danger'}`}>
+            <span className={`state-badge state-${st.state}`}>
               {tPrinterState(st.state)}
             </span>
+            {!p.enabled && (
+              <span className="badge-pill badge-warn">{t('server_disabled_badge')}</span>
+            )}
             <button className="modal-close-btn" onClick={onClose}>
               <X size={16} />
             </button>
@@ -471,14 +477,19 @@ const PrinterDetailModal: React.FC<PrinterDetailModalProps> = ({
           <div className="flex items-center gap-2">
             {tab === 'info' && (
               <>
-                <button
-                  className={`btn btn-sm ${p.enabled ? 'btn-secondary btn-danger-hover' : 'btn-secondary'}`}
-                  onClick={onToggleEnabled}
-                  disabled={togglingEnabled}
-                >
-                  {p.enabled ? <PowerOff size={13} /> : <Power size={13} />}
-                  {p.enabled ? t('btn_disable') : t('btn_enable')}
-                </button>
+                <label className="toggle-label-wrap">
+                  <span>{t('th_server_enabled')}</span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={p.enabled}
+                    className={`toggle-switch ${p.enabled ? 'on' : ''}`}
+                    onClick={onToggleEnabled}
+                    disabled={togglingEnabled}
+                  >
+                    <span className="toggle-thumb" />
+                  </button>
+                </label>
                 <button className="btn btn-primary btn-sm" onClick={onProbe}>
                   <RotateCw size={13} /> {t('btn_probe_now')}
                 </button>
@@ -676,14 +687,3 @@ const PrinterDetailModal: React.FC<PrinterDetailModalProps> = ({
     </div>
   );
 };
-
-function formatAgo(isoString?: string): string {
-  if (!isoString) return 'never';
-  const sec = Math.max(0, Math.round((Date.now() - new Date(isoString).getTime()) / 1000));
-  if (sec < 60) return `${sec}s ago`;
-  const min = Math.round(sec / 60);
-  if (min < 60) return `${min}m ago`;
-  const hr = Math.round(min / 60);
-  if (hr < 24) return `${hr}h ago`;
-  return `${Math.round(hr / 24)}d ago`;
-}

@@ -468,9 +468,18 @@ export const zh: Record<TranslationKey, string> = {
   guide_err_422_fmt: '目标打印机不支持该文档格式且无法转换。',
 
   // 打印机启用 / 停用
+  th_device_state: '设备状态',
+  th_server_enabled: '服务端启用',
+  server_disabled_badge: '服务端已停用',
   btn_disable: '停用',
   btn_enable: '启用',
   disabled_only: '仅看已停用',
   printer_disabled_toast: '打印机 {id} 已停用',
   printer_enabled_toast: '打印机 {id} 已启用',
+
+  // 关于 / 页脚
+  about_version: '版本',
+  about_github: 'GitHub',
+  about_project_page: '项目主页',
+  about_api_docs: 'API 文档',
 };

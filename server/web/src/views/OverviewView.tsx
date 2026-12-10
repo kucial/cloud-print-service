@@ -3,6 +3,7 @@ import { useApp } from '../context/AppContext';
 import { useI18n } from '../i18n/context';
 import { Printer } from '../types';
 import { NavTab } from '../components/Header';
+import { RelativeTime } from '../components/RelativeTime';
 import {
   Printer as PrinterIcon,
   CheckCircle2,
@@ -175,7 +176,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ setTab, onSelectPrin
                     <td className="text-muted">{j.client_id}</td>
                     <td className="font-mono text-sm">{j.biz_ref || j.external_id || '—'}</td>
                     <td className="text-muted">{j.payload_bytes} B</td>
-                    <td className="text-muted">{formatAgo(j.queued_at)}</td>
+                    <td className="text-muted"><RelativeTime iso={j.queued_at} /></td>
                   </tr>
                 ))
               ) : (
@@ -223,25 +224,17 @@ export const PrinterTile: React.FC<{ printer: Printer; onClick: () => void }> = 
         <span className={`badge-pill ${p.usable ? 'badge-ok' : 'badge-danger'}`}>
           {p.usable ? t('usable') : t('not_usable')}
         </span>
+        {!p.enabled && (
+          <span className="badge-pill badge-warn">{t('server_disabled_badge')}</span>
+        )}
         {p.queue_depth > 0 && (
           <span className="badge-pill badge-info">{t('queue_prefix', { count: p.queue_depth })}</span>
         )}
         <span className="badge-pill text-muted">
-          {t('seen_ago', { time: formatAgo(st.observed_at) })}
+          <RelativeTime iso={st.observed_at} format={(time) => t('seen_ago', { time })} />
         </span>
         {st.stale && <span className="badge-pill badge-danger">{t('stale')}</span>}
       </div>
     </div>
   );
 };
-
-function formatAgo(isoString?: string): string {
-  if (!isoString) return 'never';
-  const sec = Math.max(0, Math.round((Date.now() - new Date(isoString).getTime()) / 1000));
-  if (sec < 60) return `${sec}s ago`;
-  const min = Math.round(sec / 60);
-  if (min < 60) return `${min}m ago`;
-  const hr = Math.round(min / 60);
-  if (hr < 24) return `${hr}h ago`;
-  return `${Math.round(hr / 24)}d ago`;
-}

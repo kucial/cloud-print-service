@@ -3,6 +3,7 @@ import { useApp } from '../context/AppContext';
 import { useI18n } from '../i18n/context';
 import { api } from '../api';
 import { useToast } from '../components/Toast';
+import { RelativeTime } from '../components/RelativeTime';
 import { AgentEnrollResponse } from '../types';
 import { Trash2, RotateCw, CheckCircle2, AlertTriangle, Plus, KeyRound, X, Copy, Check, ShieldAlert } from 'lucide-react';
 
@@ -103,7 +104,7 @@ export const AgentsView: React.FC = () => {
                         </span>
                       )}
                     </td>
-                    <td className="text-muted text-sm">{formatAgo(a.last_seen)}</td>
+                    <td className="text-muted text-sm"><RelativeTime iso={a.last_seen} /></td>
                     <td>
                       <button
                         className="btn btn-xs btn-danger"
@@ -289,14 +290,3 @@ const CommandBlock: React.FC<{ label: string; text: string }> = ({ label, text }
     <CopyBox text={text} />
   </div>
 );
-
-function formatAgo(isoString?: string): string {
-  if (!isoString) return 'never';
-  const sec = Math.max(0, Math.round((Date.now() - new Date(isoString).getTime()) / 1000));
-  if (sec < 60) return `${sec}s ago`;
-  const min = Math.round(sec / 60);
-  if (min < 60) return `${min}m ago`;
-  const hr = Math.round(min / 60);
-  if (hr < 24) return `${hr}h ago`;
-  return `${Math.round(hr / 24)}d ago`;
-}

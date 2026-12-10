@@ -92,6 +92,14 @@ export const Login: React.FC = () => {
             <a href="/metrics" target="_blank" rel="noreferrer" className="link-subtle">
               {t('login_metrics')} <ExternalLink size={12} />
             </a>
+            <a
+              href="https://github.com/kucial/cloud-print-service"
+              target="_blank"
+              rel="noreferrer"
+              className="link-subtle"
+            >
+              {t('about_github')} <ExternalLink size={12} />
+            </a>
           </div>
         </div>
       </div>

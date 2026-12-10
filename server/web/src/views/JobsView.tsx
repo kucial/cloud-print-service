@@ -4,6 +4,7 @@ import { useI18n } from '../i18n/context';
 import { Job, JobAttempt } from '../types';
 import { api } from '../api';
 import { useToast } from '../components/Toast';
+import { RelativeTime } from '../components/RelativeTime';
 import {
   Search,
   Ban,
@@ -179,7 +180,7 @@ export const JobsView: React.FC = () => {
                     <td className="text-muted text-sm">{j.client_id}</td>
                     <td className="font-mono text-sm">{j.biz_ref || j.external_id || '—'}</td>
                     <td className="text-muted text-sm">{j.payload_bytes} B</td>
-                    <td className="text-muted text-sm">{formatAgo(j.queued_at)}</td>
+                    <td className="text-muted text-sm"><RelativeTime iso={j.queued_at} /></td>
                     <td className="text-muted text-sm font-mono">{formatDuration(j)}</td>
                     <td>
                       <div className="table-btn-group">
@@ -403,15 +404,4 @@ function formatDuration(j: Job): string {
   const diff = end - start;
   if (diff < 1000) return `${diff}ms`;
   return `${(diff / 1000).toFixed(1)}s`;
-}
-
-function formatAgo(isoString?: string): string {
-  if (!isoString) return 'never';
-  const sec = Math.max(0, Math.round((Date.now() - new Date(isoString).getTime()) / 1000));
-  if (sec < 60) return `${sec}s ago`;
-  const min = Math.round(sec / 60);
-  if (min < 60) return `${min}m ago`;
-  const hr = Math.round(min / 60);
-  if (hr < 24) return `${hr}h ago`;
-  return `${Math.round(hr / 24)}d ago`;
 }

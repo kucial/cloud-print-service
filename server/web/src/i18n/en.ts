@@ -466,11 +466,20 @@ export const en = {
   guide_err_422_fmt: 'Printer cannot accept or convert this document format.',
 
   // Printer enable / disable
+  th_device_state: 'Printer Status',
+  th_server_enabled: 'Accept Jobs',
+  server_disabled_badge: 'Disabled on server',
   btn_disable: 'Disable',
   btn_enable: 'Enable',
   disabled_only: 'Disabled Only',
   printer_disabled_toast: 'Printer {id} disabled',
   printer_enabled_toast: 'Printer {id} enabled',
+
+  // About / footer
+  about_version: 'Version',
+  about_github: 'GitHub',
+  about_project_page: 'Project Page',
+  about_api_docs: 'API Docs',
 };
 
 export type TranslationKey = keyof typeof en;

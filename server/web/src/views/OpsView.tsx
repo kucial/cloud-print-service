@@ -9,7 +9,7 @@ export const OpsView: React.FC = () => {
   const { toast } = useToast();
   const [metricsText, setMetricsText] = useState<string>('');
   const [metricFilter, setMetricFilter] = useState<string>('cps_');
-  const [healthStatus, setHealthStatus] = useState<{ healthz: boolean; readyz: boolean; printers?: number } | null>(null);
+  const [healthStatus, setHealthStatus] = useState<{ healthz: boolean; readyz: boolean; printers?: number; version?: string } | null>(null);
   const [loading, setLoading] = useState(false);
 
   const fetchOpsData = async () => {
@@ -28,6 +28,7 @@ export const OpsView: React.FC = () => {
         healthz: healthz.status === 'fulfilled' && (healthz.value as any)?.status === 'ok',
         readyz: readyz.status === 'fulfilled' && (readyz.value as any)?.status === 'ready',
         printers: readyz.status === 'fulfilled' ? (readyz.value as any)?.printers : undefined,
+        version: healthz.status === 'fulfilled' ? (healthz.value as any)?.version : undefined,
       });
     } catch {
       toast('Failed to refresh ops status', 'error');
@@ -93,9 +94,14 @@ export const OpsView: React.FC = () => {
               )}
             </div>
 
-            <div className="flex items-center justify-between py-1">
+            <div className="flex items-center justify-between py-1 border-b border-line">
               <span className="text-muted">{t('health_registered_drivers')}</span>
               <span className="font-mono">{healthStatus?.printers ?? '—'}</span>
+            </div>
+
+            <div className="flex items-center justify-between py-1">
+              <span className="text-muted">{t('about_version')}</span>
+              <span className="font-mono">{healthStatus?.version || '—'}</span>
             </div>
           </div>
         </div>
