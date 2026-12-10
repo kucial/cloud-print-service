@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"runtime/debug"
 	"slices"
 	"sort"
@@ -317,6 +318,23 @@ func (s *Service) Submit(ctx context.Context, req SubmitRequest) (*domain.Job, b
 		if s.cfg.MaxPayloadSize > 0 && int64(len(payload)) > s.cfg.MaxPayloadSize {
 			return nil, false, fmt.Errorf("%w: %w (%s as %s is %d bytes, max allowed is %d bytes)",
 				ErrInvalidRequest, ErrPayloadTooLarge, src, format, len(payload), s.cfg.MaxPayloadSize)
+		}
+	}
+
+	// Apply CPS-side software print offset for ZPL labels without touching printer NVRAM.
+	if format == printer.FormatZPL {
+		spec := p.Spec()
+		if spec.OffsetXMM != 0 || spec.OffsetYMM != 0 {
+			dpmm := spec.DPMM
+			if dpmm <= 0 && spec.DPI > 0 {
+				dpmm = float64(spec.DPI) / 25.4
+			}
+			if dpmm <= 0 {
+				dpmm = 8
+			}
+			dx := int(math.Round(spec.OffsetXMM * dpmm))
+			dy := int(math.Round(spec.OffsetYMM * dpmm))
+			payload = []byte(driver.ApplyOffsetZPL(string(payload), dx, dy))
 		}
 	}
 

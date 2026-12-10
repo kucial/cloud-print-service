@@ -91,6 +91,11 @@ type Printer struct {
 	Orientation       string  `json:"orientation,omitempty"`       // "normal" (0°), "inverted" (180°), "portrait", "landscape"
 	MediaOrientation  string  `json:"media_orientation,omitempty"` // alias for media feed alignment
 	PrintDirection    string  `json:"print_direction,omitempty"`   // "top_first", "bottom_first", "normal", "reverse"
+	// Software-only print offset in millimeters (applied by CPS to ZPL ^FO/^FT coordinates
+	// without writing ^LT/^LS/^JUS to the printer's NVRAM, so other apps sharing the printer
+	// keep their original alignment). +X shifts right, +Y shifts down.
+	OffsetXMM float64 `json:"offset_x_mm,omitempty"`
+	OffsetYMM float64 `json:"offset_y_mm,omitempty"`
 
 	// CJK (Chinese / Japanese / Korean) font specifications
 	CJKSupported       bool     `json:"cjk_supported,omitempty"` // whether printer has CJK font installed

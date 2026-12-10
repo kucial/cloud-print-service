@@ -158,6 +158,8 @@ type MetadataPatch struct {
 	Orientation        *string   `json:"orientation,omitempty"`
 	MediaOrientation   *string   `json:"media_orientation,omitempty"`
 	PrintDirection     *string   `json:"print_direction,omitempty"`
+	OffsetXMM          *float64  `json:"offset_x_mm,omitempty"`
+	OffsetYMM          *float64  `json:"offset_y_mm,omitempty"`
 	CJKSupported       *bool     `json:"cjk_supported,omitempty"`
 	CJKFont            *string   `json:"cjk_font,omitempty"`
 	Fonts              *[]string `json:"fonts,omitempty"`
@@ -507,6 +509,12 @@ func (patch MetadataPatch) applyTo(p *domain.Printer) {
 	}
 	if patch.PrintDirection != nil {
 		p.PrintDirection = *patch.PrintDirection
+	}
+	if patch.OffsetXMM != nil {
+		p.OffsetXMM = *patch.OffsetXMM
+	}
+	if patch.OffsetYMM != nil {
+		p.OffsetYMM = *patch.OffsetYMM
 	}
 	if patch.CJKSupported != nil {
 		p.CJKSupported = *patch.CJKSupported
