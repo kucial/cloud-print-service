@@ -3,6 +3,8 @@ import { useApp } from '../context/AppContext';
 import { useI18n } from '../i18n/context';
 import { api } from '../api';
 import { useToast } from '../components/Toast';
+import { copyText } from '../components/CopyButton';
+import { ModalBackdrop } from '../components/ModalBackdrop';
 import { RelativeTime } from '../components/RelativeTime';
 import { AgentEnrollResponse } from '../types';
 import { Trash2, RotateCw, CheckCircle2, AlertTriangle, Plus, KeyRound, X, Copy, Check, ShieldAlert } from 'lucide-react';
@@ -172,7 +174,7 @@ const EnrollModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const siteArg = site.trim() ? ` -site ${site.trim()}` : '';
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <ModalBackdrop onClose={onClose}>
       <div className="modal-card modal-lg" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <div className="modal-title-wrap">
@@ -261,17 +263,18 @@ const EnrollModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
           </>
         )}
       </div>
-    </div>
+    </ModalBackdrop>
   );
 };
 
 const CopyBox: React.FC<{ text: string }> = ({ text }) => {
   const { t } = useI18n();
   const [copied, setCopied] = useState(false);
-  const handleCopy = () => {
-    navigator.clipboard.writeText(text);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 3000);
+  const handleCopy = async () => {
+    if (await copyText(text)) {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 3000);
+    }
   };
   return (
     <div className="secret-box">

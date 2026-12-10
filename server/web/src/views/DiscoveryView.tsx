@@ -5,6 +5,7 @@ import { api } from '../api';
 import { Candidate } from '../types';
 import { kindKey } from '../printerKind';
 import { useToast } from '../components/Toast';
+import { ModalBackdrop } from '../components/ModalBackdrop';
 import { RelativeTime } from '../components/RelativeTime';
 import { PlusCircle, EyeOff, RotateCw, CheckCircle2, X } from 'lucide-react';
 
@@ -213,7 +214,7 @@ const AdoptModal: React.FC<AdoptModalProps> = ({ candidate: c, onClose, onSucces
   };
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <ModalBackdrop onClose={onClose}>
       <div className="modal-card" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <div className="modal-title-wrap">
@@ -334,6 +335,6 @@ const AdoptModal: React.FC<AdoptModalProps> = ({ candidate: c, onClose, onSucces
           </div>
         </form>
       </div>
-    </div>
+    </ModalBackdrop>
   );
 };

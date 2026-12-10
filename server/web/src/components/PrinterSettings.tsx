@@ -279,6 +279,8 @@ const MediaSection: React.FC<{ p: Printer; onUpdated: () => void }> = ({ p, onUp
     dpmm: p.dpmm as number | undefined,
     orientation: p.orientation || '',
     print_direction: p.print_direction || '',
+    offset_x_mm: p.offset_x_mm ? String(p.offset_x_mm) : '',
+    offset_y_mm: p.offset_y_mm ? String(p.offset_y_mm) : '',
   });
   const { saving, save } = useSave(onUpdated);
   const d = f.draft;
@@ -314,6 +316,8 @@ const MediaSection: React.FC<{ p: Printer; onUpdated: () => void }> = ({ p, onUp
             orientation: d.orientation,
             media_orientation: d.orientation,
             print_direction: d.print_direction,
+            offset_x_mm: Number.isFinite(parseFloat(d.offset_x_mm)) ? parseFloat(d.offset_x_mm) : 0,
+            offset_y_mm: Number.isFinite(parseFloat(d.offset_y_mm)) ? parseFloat(d.offset_y_mm) : 0,
           }),
         )
       }
@@ -389,6 +393,29 @@ const MediaSection: React.FC<{ p: Printer; onUpdated: () => void }> = ({ p, onUp
           </select>
         </div>
       </div>
+      <div className="grid grid-cols-2 gap-2">
+        <div className="form-group mb-0">
+          <label>{t('cps_offset_x')}</label>
+          <input
+            type="number"
+            step="0.5"
+            placeholder="0"
+            value={d.offset_x_mm}
+            onChange={(e) => f.set('offset_x_mm', e.target.value)}
+          />
+        </div>
+        <div className="form-group mb-0">
+          <label>{t('cps_offset_y')}</label>
+          <input
+            type="number"
+            step="0.5"
+            placeholder="0"
+            value={d.offset_y_mm}
+            onChange={(e) => f.set('offset_y_mm', e.target.value)}
+          />
+        </div>
+      </div>
+      <p className="text-muted text-xs mt-1">{t('cps_offset_hint')}</p>
     </Section>
   );
 };

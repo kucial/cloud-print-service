@@ -3,6 +3,8 @@ import { api } from '../api';
 import { useI18n } from '../i18n/context';
 import { TokenItem, IssuedTokenResponse } from '../types';
 import { useToast } from '../components/Toast';
+import { copyText } from '../components/CopyButton';
+import { ModalBackdrop } from '../components/ModalBackdrop';
 import { Key, Plus, RotateCw, Trash2, Copy, Check, X, ShieldAlert } from 'lucide-react';
 
 export const TokensView: React.FC = () => {
@@ -281,14 +283,15 @@ const SecretModal: React.FC<{ tokenInfo: IssuedTokenResponse; onClose: () => voi
   const { t } = useI18n();
   const [copied, setCopied] = useState(false);
 
-  const handleCopy = () => {
-    navigator.clipboard.writeText(tokenInfo.token);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 3000);
+  const handleCopy = async () => {
+    if (await copyText(tokenInfo.token)) {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 3000);
+    }
   };
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <ModalBackdrop onClose={onClose}>
       <div className="modal-card modal-lg" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <div className="modal-title-wrap">
@@ -343,6 +346,6 @@ const SecretModal: React.FC<{ tokenInfo: IssuedTokenResponse; onClose: () => voi
           </button>
         </div>
       </div>
-    </div>
+    </ModalBackdrop>
   );
 };

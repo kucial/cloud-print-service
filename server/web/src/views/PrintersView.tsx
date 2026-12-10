@@ -6,6 +6,8 @@ import { api } from '../api';
 import { useToast } from '../components/Toast';
 import { RelativeTime } from '../components/RelativeTime';
 import { DiagnosticsPanel, useDiagnostics } from '../components/DiagnosticsPanel';
+import { CopyButton } from '../components/CopyButton';
+import { ModalBackdrop } from '../components/ModalBackdrop';
 import { PrinterSettings } from '../components/PrinterSettings';
 import { FontsSection } from '../components/FontsSection';
 import { hasCapability, printerKind, sizeTag } from '../printerKind';
@@ -42,6 +44,12 @@ export const PrintersView: React.FC<PrintersViewProps> = ({
   const [usableFilter, setUsableFilter] = useState<'all' | 'usable' | 'unusable' | 'disabled'>('all');
   const [probing, setProbing] = useState(false);
   const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [initialTab, setInitialTab] = useState<'info' | 'edit' | 'diag'>('info');
+
+  const openPrinter = (id: string, tab: 'info' | 'edit' | 'diag' = 'info') => {
+    setInitialTab(tab);
+    onSelectPrinter(id);
+  };
 
   const selectedPrinter = printers.find((p) => p.printer_id === selectedPrinterId);
   const sites = Array.from(new Set(printers.map((p) => p.site).filter(Boolean)));
@@ -199,7 +207,7 @@ export const PrintersView: React.FC<PrintersViewProps> = ({
                   <tr
                     key={p.printer_id}
                     className="clickable-row"
-                    onClick={() => onSelectPrinter(p.printer_id)}
+                    onClick={() => openPrinter(p.printer_id, 'info')}
                   >
                     <td>
                       <div className="flex items-center gap-1.5 font-mono font-medium">
@@ -278,9 +286,16 @@ export const PrintersView: React.FC<PrintersViewProps> = ({
                         </button>
                         <button
                           className="btn btn-xs btn-secondary"
-                          onClick={() => onSelectPrinter(p.printer_id)}
+                          onClick={() => openPrinter(p.printer_id, 'info')}
                         >
                           {t('details')}
+                        </button>
+                        <button
+                          className="btn btn-xs btn-secondary"
+                          onClick={() => openPrinter(p.printer_id, 'edit')}
+                          title={t('tab_edit')}
+                        >
+                          <FileEdit size={11} /> {t('tab_edit')}
                         </button>
                       </div>
                     </td>
@@ -307,7 +322,7 @@ export const PrintersView: React.FC<PrintersViewProps> = ({
               <div
                 key={p.printer_id}
                 className={`mobile-card ${!p.usable ? 'tile-unusable' : ''}`}
-                onClick={() => onSelectPrinter(p.printer_id)}
+                onClick={() => openPrinter(p.printer_id, 'info')}
               >
                 <div className="mobile-card-top">
                   <div>
@@ -363,6 +378,12 @@ export const PrintersView: React.FC<PrintersViewProps> = ({
                     >
                       <Play size={11} /> {t('btn_test')}
                     </button>
+                    <button
+                      className="btn btn-xs btn-secondary"
+                      onClick={() => openPrinter(p.printer_id, 'edit')}
+                    >
+                      <FileEdit size={11} /> {t('tab_edit')}
+                    </button>
                   </div>
                 </div>
               </div>
@@ -377,7 +398,11 @@ export const PrintersView: React.FC<PrintersViewProps> = ({
       {selectedPrinter && (
         <PrinterDetailModal
           printer={selectedPrinter}
-          onClose={() => onSelectPrinter(null)}
+          initialTab={initialTab}
+          onClose={() => {
+            setInitialTab('info');
+            onSelectPrinter(null);
+          }}
           onTestPrint={() => handleTestPrint(selectedPrinter.printer_id)}
           onToggleEnabled={() => handleToggleEnabled(selectedPrinter)}
           togglingEnabled={togglingId === selectedPrinter.printer_id}
@@ -401,6 +426,7 @@ export const PrintersView: React.FC<PrintersViewProps> = ({
 
 interface PrinterDetailModalProps {
   printer: Printer;
+  initialTab: 'info' | 'edit' | 'diag';
   onClose: () => void;
   onTestPrint: () => void;
   onToggleEnabled: () => void;
@@ -411,6 +437,7 @@ interface PrinterDetailModalProps {
 
 const PrinterDetailModal: React.FC<PrinterDetailModalProps> = ({
   printer: p,
+  initialTab,
   onClose,
   onTestPrint,
   onToggleEnabled,
@@ -421,7 +448,10 @@ const PrinterDetailModal: React.FC<PrinterDetailModalProps> = ({
   const { t, tPrinterState } = useI18n();
   const st = p.status || { state: 'unknown' };
 
-  const [tab, setTab] = useState<'info' | 'edit' | 'diag'>('info');
+  const [tab, setTab] = useState<'info' | 'edit' | 'diag'>(initialTab);
+  useEffect(() => {
+    setTab(initialTab);
+  }, [p.printer_id, initialTab]);
   const diag = useDiagnostics(p.printer_id, onUpdated);
   // Diagnostics are read-only and quick: run them the first time the tab opens.
   useEffect(() => {
@@ -429,7 +459,7 @@ const PrinterDetailModal: React.FC<PrinterDetailModalProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab]);
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <ModalBackdrop onClose={onClose}>
       <div
         className="modal-card modal-lg printer-modal ios-glass-sheet"
         onClick={(e) => e.stopPropagation()}
@@ -523,7 +553,10 @@ const PrinterDetailModal: React.FC<PrinterDetailModalProps> = ({
               <div className="detail-grid">
                 <div className="detail-item">
                   <span className="detail-label">{t('th_printer_id')}</span>
-                  <span className="detail-val font-mono">{p.printer_id}</span>
+                  <span className="detail-val font-mono flex items-center gap-1.5">
+                    <span>{p.printer_id}</span>
+                    <CopyButton text={p.printer_id} />
+                  </span>
                 </div>
                 <div className="detail-item">
                   <span className="detail-label">{t('status')}</span>
@@ -549,8 +582,11 @@ const PrinterDetailModal: React.FC<PrinterDetailModalProps> = ({
                 </div>
                 <div className="detail-item">
                   <span className="detail-label">{t('detail_endpoint')}</span>
-                  <span className="detail-val font-mono">
-                    {p.host}:{p.port}
+                  <span className="detail-val font-mono flex items-center gap-1.5">
+                    <span>
+                      {p.host}:{p.port}
+                    </span>
+                    <CopyButton text={`${p.host}:${p.port}`} />
                   </span>
                 </div>
                 <div className="detail-item">
@@ -662,18 +698,24 @@ const PrinterDetailModal: React.FC<PrinterDetailModalProps> = ({
                 )}
                 {st.raw && (
                   <div className="detail-item col-span-2">
-                    <span className="detail-label">
-                      {printerKind(p) === 'label' ? t('detail_raw_hs') : t('detail_raw_status')}
-                    </span>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="detail-label">
+                        {printerKind(p) === 'label' ? t('detail_raw_hs') : t('detail_raw_status')}
+                      </span>
+                      <CopyButton text={st.raw} label={t('copy')} />
+                    </div>
                     <span className="detail-val font-mono text-xs code-box">{st.raw}</span>
                   </div>
                 )}
                 {st.last_job && (
                   <div className="detail-item col-span-2">
                     <span className="detail-label">{t('detail_last_job')}</span>
-                    <span className="detail-val font-mono text-xs">
-                      {st.last_job.job_id} ({st.last_job.state}) at{' '}
-                      {new Date(st.last_job.at).toLocaleTimeString()}
+                    <span className="detail-val font-mono text-xs flex items-center gap-1.5">
+                      <span>
+                        {st.last_job.job_id} ({st.last_job.state}) at{' '}
+                        {new Date(st.last_job.at).toLocaleTimeString()}
+                      </span>
+                      <CopyButton text={st.last_job.job_id} />
                     </span>
                   </div>
                 )}
@@ -684,6 +726,6 @@ const PrinterDetailModal: React.FC<PrinterDetailModalProps> = ({
           {tab === 'diag' && <DiagnosticsPanel diag={diag} />}
         </div>
       </div>
-    </div>
+    </ModalBackdrop>
   );
 };

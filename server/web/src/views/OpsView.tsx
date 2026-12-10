@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { api } from '../api';
 import { useI18n } from '../i18n/context';
 import { useToast } from '../components/Toast';
+import { CopyButton } from '../components/CopyButton';
 import { Activity, Search, RefreshCw, ExternalLink, CheckCircle2, XCircle } from 'lucide-react';
 
 export const OpsView: React.FC = () => {
@@ -147,7 +148,9 @@ export const OpsView: React.FC = () => {
             <Activity size={16} className="text-accent" />
             <h2 className="card-title">{t('metrics_explorer_title')}</h2>
           </div>
-          <div className="search-input-wrap w-64">
+          <div className="flex items-center gap-2">
+            {filteredMetrics && <CopyButton text={filteredMetrics} label={t('copy')} />}
+            <div className="search-input-wrap w-64">
             <Search size={14} className="search-icon" />
             <input
               type="text"
@@ -155,6 +158,7 @@ export const OpsView: React.FC = () => {
               value={metricFilter}
               onChange={(e) => setMetricFilter(e.target.value)}
             />
+          </div>
           </div>
         </div>
 

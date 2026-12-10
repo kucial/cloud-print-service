@@ -61,6 +61,8 @@ export interface Printer {
   orientation?: string;
   media_orientation?: string;
   print_direction?: string;
+  offset_x_mm?: number;
+  offset_y_mm?: number;
   cjk_supported?: boolean;
   cjk_font?: string;
   available_fonts?: { name: string; size: number; cjk?: boolean }[] | null;

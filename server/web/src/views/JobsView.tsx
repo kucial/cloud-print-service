@@ -4,6 +4,8 @@ import { useI18n } from '../i18n/context';
 import { Job, JobAttempt } from '../types';
 import { api } from '../api';
 import { useToast } from '../components/Toast';
+import { CopyButton } from '../components/CopyButton';
+import { ModalBackdrop } from '../components/ModalBackdrop';
 import { RelativeTime } from '../components/RelativeTime';
 import {
   Search,
@@ -166,7 +168,12 @@ export const JobsView: React.FC = () => {
                 const canCancel = j.state === 'queued' || j.state === 'sending';
                 return (
                   <tr key={j.job_id}>
-                    <td className="font-mono font-medium">{j.job_id}</td>
+                    <td className="font-mono font-medium">
+                      <span className="inline-flex items-center gap-1">
+                        <span>{j.job_id}</span>
+                        <CopyButton text={j.job_id} />
+                      </span>
+                    </td>
                     <td className="font-mono text-sm">{j.printer_id}</td>
                     <td>
                       <span className={`state-badge state-${j.state}`}>{tJobState(j.state)}</span>
@@ -255,7 +262,7 @@ const JobAttemptsModal: React.FC<JobAttemptsModalProps> = ({
   const { t, tJobState } = useI18n();
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <ModalBackdrop onClose={onClose}>
       <div className="modal-card modal-lg" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <div className="modal-title-wrap">
@@ -393,7 +400,7 @@ const JobAttemptsModal: React.FC<JobAttemptsModalProps> = ({
           </button>
         </div>
       </div>
-    </div>
+    </ModalBackdrop>
   );
 };
 
