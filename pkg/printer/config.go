@@ -46,23 +46,44 @@ type HostConfig struct {
 
 	DPMM            float64 `json:"dpmm,omitempty"`
 	DPI             int     `json:"dpi,omitempty"`
+	PrintHeadDots   int     `json:"print_head_dots,omitempty"`
 	PrintWidthDots  int     `json:"print_width_dots,omitempty"`
 	PrintWidthMM    float64 `json:"print_width_mm,omitempty"`
 	LabelLengthDots int     `json:"label_length_dots,omitempty"`
 	LabelLengthMM   float64 `json:"label_length_mm,omitempty"`
+	MaxLength       string  `json:"max_length,omitempty"`
 	LabelTopDots    int     `json:"label_top_dots"`
 	LeftPosDots     int     `json:"left_position_dots"`
+	TearOff         string  `json:"tear_off,omitempty"`
 	Darkness        string  `json:"darkness,omitempty"`
 	PrintSpeed      string  `json:"print_speed,omitempty"`
 	PrintMethod     string  `json:"print_method,omitempty"` // THERMAL-TRANS. | DIRECT-THERMAL
 	PrintMode       string  `json:"print_mode,omitempty"`   // TEAR OFF | PEEL OFF | CUTTER …
-	MediaType       string  `json:"media_type,omitempty"`   // GAP/NOTCH | MARK | CONTINUOUS
-	Language        string  `json:"language,omitempty"`     // ZPL MODE: ZPL II | ZPL
+	MediaType       string  `json:"media_type,omitempty"`   // GAP/NOTCH | MARK | CONTINUOUS | NON-CONTINUOUS
+	SensorType      string  `json:"sensor_type,omitempty"`  // WEB | MARK
+	MediaPowerUp    string  `json:"media_power_up,omitempty"`
+	HeadClose       string  `json:"head_close,omitempty"`
+	Backfeed        string  `json:"backfeed,omitempty"`
+	ReprintMode     string  `json:"reprint_mode,omitempty"`
+	Language        string  `json:"language,omitempty"` // ZPL MODE: ZPL II | ZPL
 	Firmware        string  `json:"firmware,omitempty"`
+	HardwareID      string  `json:"hardware_id,omitempty"`
+	SerialNumber    string  `json:"serial_number,omitempty"`
+	RAM             string  `json:"ram,omitempty"`
+	Flash           string  `json:"flash,omitempty"`
+	ZBI             string  `json:"zbi,omitempty"`
+	RFIDReady       string  `json:"rfid_ready,omitempty"`
+	RTCDate         string  `json:"rtc_date,omitempty"`
+	RTCTime         string  `json:"rtc_time,omitempty"`
 	HeadUsage       string  `json:"head_usage,omitempty"`
 }
 
-var multiSpace = regexp.MustCompile(`\s{2,}`)
+var (
+	multiSpace = regexp.MustCompile(`\s{2,}`)
+	// Zebra memory lines use dots before the drive letter and a single space before the key:
+	// "2816k............R: RAM" or "2048k............E: ONBOARD FLASH".
+	memLineRe = regexp.MustCompile(`^(\S+?)\.{2,}([A-Z]:)\s+(.+)$`)
+)
 
 // ParseHostConfig decodes a ^HH reply. Each line is "<value>  <KEY>", padded into two
 // columns; values may themselves contain spaces ("39.0IN   989MM"), so the key is the
@@ -71,6 +92,17 @@ func ParseHostConfig(raw string) (HostConfig, bool) {
 	c := HostConfig{Settings: map[string]string{}}
 	for _, line := range strings.FieldsFunc(raw, func(r rune) bool { return r == '\r' || r == '\n' }) {
 		line = strings.Trim(line, "\x02\x03 \t")
+		if line == "" {
+			continue
+		}
+		if m := memLineRe.FindStringSubmatch(line); m != nil {
+			key := strings.TrimSpace(m[3])
+			val := strings.TrimSpace(m[1] + " (" + m[2] + ")")
+			if key != "" && val != "" {
+				c.Settings[key] = val
+			}
+			continue
+		}
 		parts := multiSpace.Split(line, -1)
 		if len(parts) < 2 {
 			continue
@@ -89,15 +121,32 @@ func ParseHostConfig(raw string) (HostConfig, bool) {
 	get := func(k string) string { return c.Settings[k] }
 	c.Darkness, c.PrintSpeed = get("DARKNESS"), get("PRINT SPEED")
 	c.PrintMethod, c.PrintMode, c.MediaType = get("PRINT METHOD"), get("PRINT MODE"), get("MEDIA TYPE")
+	c.SensorType, c.TearOff, c.MaxLength = get("SENSOR TYPE"), get("TEAR OFF"), get("MAXIMUM LENGTH")
+	c.MediaPowerUp, c.HeadClose = get("MEDIA POWER UP"), get("HEAD CLOSE")
+	c.Backfeed, c.ReprintMode = get("BACKFEED"), get("REPRINT MODE")
 	c.Language, c.HeadUsage = get("ZPL MODE"), get("HEAD USAGE")
 	c.Firmware = strings.TrimSpace(strings.TrimSuffix(get("FIRMWARE"), "<-"))
+	c.HardwareID, c.SerialNumber = get("HARDWARE ID"), get("SERIAL NUMBER")
+	c.RAM, c.Flash = get("RAM"), get("ONBOARD FLASH")
+	c.RFIDReady = get("RFID READY")
+	c.RTCDate, c.RTCTime = get("RTC DATE"), get("RTC TIME")
+	if zbi := get("ZBI"); zbi != "" {
+		if v := get("ZBI VERSION"); v != "" {
+			c.ZBI = zbi + " (v" + v + ")"
+		} else {
+			c.ZBI = zbi
+		}
+	}
 	c.PrintWidthDots = leadingInt(get("PRINT WIDTH"))
 	c.LabelLengthDots = leadingInt(get("LABEL LENGTH"))
 	c.LabelTopDots = leadingInt(get("LABEL TOP"))
 	c.LeftPosDots = leadingInt(get("LEFT POSITION"))
 
-	// RESOLUTION reads like "832 8/MM FULL": the dpmm is the number before "/MM".
-	if m := regexp.MustCompile(`(\d+(?:\.\d+)?)/MM`).FindStringSubmatch(get("RESOLUTION")); m != nil {
+	// RESOLUTION reads like "832 8/MM FULL" or "1248 12/MM FULL": head width dots first,
+	// and dpmm is the number before "/MM".
+	res := get("RESOLUTION")
+	c.PrintHeadDots = leadingInt(res)
+	if m := regexp.MustCompile(`(\d+(?:\.\d+)?)/MM`).FindStringSubmatch(res); m != nil {
 		c.DPMM, _ = strconv.ParseFloat(m[1], 64)
 	}
 	if c.DPMM > 0 {
