@@ -82,6 +82,8 @@ mv "$dist/cpsagent.tar.gz" "$dist/cpsagent-${version}-koolshare.tar.gz"
 # The same agent for ASUS routers and AiMesh nodes without koolshare.
 "$root/packaging/asuswrt/build.sh" "$version"
 mv "$dist/cps-agent-asuswrt.tar.gz" "$dist/cps-agent-${version}-asuswrt.tar.gz"
+# Windows 7 SP1 / Server 2008 R2+ compatible agent (built with go-legacy-win7).
+"$root/packaging/win7/build.sh" "$version"
 
 if $server; then
 	for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64; do

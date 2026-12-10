@@ -182,8 +182,14 @@ func (h *handler) Execute(_ []string, req <-chan svc.ChangeRequest, status chan<
 // SIDs, not names, so it works on localized Windows too.
 func restrictToOwner(path string) error {
 	sddl := "D:P(A;;FA;;;SY)(A;;FA;;;BA)"
-	if user, err := windows.GetCurrentProcessToken().GetTokenUser(); err == nil {
-		sddl += "(A;;FA;;;" + user.User.Sid.String() + ")"
+	// Use OpenProcessToken instead of GetCurrentProcessToken(): the pseudo-handle (-4)
+	// was added in Windows 8 and fails with ERROR_INVALID_HANDLE on Windows 7.
+	var tok windows.Token
+	if err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_QUERY, &tok); err == nil {
+		defer tok.Close()
+		if user, err := tok.GetTokenUser(); err == nil {
+			sddl += "(A;;FA;;;" + user.User.Sid.String() + ")"
+		}
 	}
 	sd, err := windows.SecurityDescriptorFromString(sddl)
 	if err != nil {
