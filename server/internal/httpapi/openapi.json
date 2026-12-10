@@ -267,6 +267,14 @@
                   "print_direction": {
                     "type": "string"
                   },
+                  "offset_x_mm": {
+                    "type": "number",
+                    "description": "Software-only horizontal offset in mm (+X right), applied in CPS without writing to printer NVRAM"
+                  },
+                  "offset_y_mm": {
+                    "type": "number",
+                    "description": "Software-only vertical offset in mm (+Y down), applied in CPS without writing to printer NVRAM"
+                  },
                   "cjk_supported": {
                     "type": "boolean"
                   },
@@ -2096,6 +2104,14 @@
                   "print_direction": {
                     "type": "string"
                   },
+                  "offset_x_mm": {
+                    "type": "number",
+                    "description": "Software-only horizontal offset in mm (+X right), applied in CPS without writing to printer NVRAM"
+                  },
+                  "offset_y_mm": {
+                    "type": "number",
+                    "description": "Software-only vertical offset in mm (+Y down), applied in CPS without writing to printer NVRAM"
+                  },
                   "cjk_supported": {
                     "type": "boolean"
                   },
@@ -2266,12 +2282,137 @@
         }
       }
     },
+    "/preview": {
+      "post": {
+        "tags": [
+          "Template Preview"
+        ],
+        "summary": "Render ZPL Preview Image (Business & Admin)",
+        "description": "Compiles and rasterizes ZPL into an image (PNG/SVG/PDF) without touching any printer. Callable by business (client) and admin tokens. When printer_id is supplied, missing paper_size/dpi default to that printer (software print offsets are not applied to preview). Font loading: the built-in zebrash renderer bundles only Latin/symbol fonts (0, B, GS, DejaVu Sans Mono). Custom/CJK .ttf fonts can be loaded inline via ~DU + ^CW — plain hex ~DU is capped at 3 MB, while :Z64: encoding (~DUd:o.TTF,size,:Z64:<base64(zlib(ttf))>:0000) has no size cap (.otf/.ttc/.fnt are not supported). Alternatively, rasterize text as ^GF or configure render.backend=labelize.",
+        "security": [
+          {
+            "BearerAuth": [
+
+            ]
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "zpl"
+                ],
+                "properties": {
+                  "zpl": {
+                    "type": "string"
+                  },
+                  "printer_id": {
+                    "type": "string",
+                    "description": "Optional target printer ID to inherit paper_size/dpi defaults."
+                  },
+                  "paper_size": {
+                    "type": "string"
+                  },
+                  "width_mm": {
+                    "type": "number",
+                    "default": 101.6
+                  },
+                  "height_mm": {
+                    "type": "number",
+                    "default": 152.4
+                  },
+                  "dpi": {
+                    "type": "integer"
+                  },
+                  "dpmm": {
+                    "type": "integer",
+                    "default": 8
+                  },
+                  "grayscale": {
+                    "type": "boolean",
+                    "default": false
+                  },
+                  "upright": {
+                    "type": "boolean",
+                    "default": true
+                  },
+                  "format": {
+                    "type": "string",
+                    "enum": [
+                      "png",
+                      "svg",
+                      "pdf"
+                    ],
+                    "default": "png"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Rendered image binary",
+            "headers": {
+              "X-Render-Backend": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Render-Width-Dots": {
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-Render-Height-Dots": {
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-Render-Duration-Ms": {
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/svg+xml": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "application/pdf": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Referenced printer_id not found"
+          },
+          "501": {
+            "description": "No render engine configured"
+          }
+        }
+      }
+    },
     "/admin/preview": {
       "post": {
         "tags": [
           "Template Preview"
         ],
-        "summary": "Render ZPL Preview Image",
+        "summary": "Render ZPL Preview Image (Admin)",
         "description": "Compiles and rasterizes ZPL into an image (PNG/SVG/PDF) at exact aspect ratio without printing. Admin only.",
         "security": [
           {
@@ -2293,6 +2434,12 @@
                   "zpl": {
                     "type": "string"
                   },
+                  "printer_id": {
+                    "type": "string"
+                  },
+                  "paper_size": {
+                    "type": "string"
+                  },
                   "width_mm": {
                     "type": "number",
                     "default": 101.6
@@ -2300,6 +2447,9 @@
                   "height_mm": {
                     "type": "number",
                     "default": 152.4
+                  },
+                  "dpi": {
+                    "type": "integer"
                   },
                   "dpmm": {
                     "type": "integer",
@@ -2599,6 +2749,14 @@
           "print_direction": {
             "type": "string",
             "description": "Print feed direction (top_first, bottom_first)"
+          },
+          "offset_x_mm": {
+            "type": "number",
+            "description": "Software-only horizontal offset in mm (+X right), applied in CPS without writing to printer NVRAM"
+          },
+          "offset_y_mm": {
+            "type": "number",
+            "description": "Software-only vertical offset in mm (+Y down), applied in CPS without writing to printer NVRAM"
           },
           "available_fonts": {
             "type": "array",

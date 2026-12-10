@@ -17,7 +17,9 @@
 ## 2. Auth
 
 - Every request: `Authorization: Bearer <token>`.
-- Two roles: `client` (business systems: print, read status, own jobs) and `admin` (everything, including tokens, agents, discovery, previews).
+- Two roles: `client` (business systems: print, preview ZPL, read status, own jobs) and `admin` (everything, including tokens, agents, discovery, document previews).
+- ZPL preview for business systems: `POST /api/v1/preview` (`{"zpl":"^XA...^XZ","printer_id":"...","paper_size":"100x150mm","dpi":203,"format":"png"}`) returns the rendered PNG/SVG/PDF binary directly without touching any printer; when `printer_id` is given, missing paper size/DPI default to that printer (software offsets are not applied to preview).
+  - Font loading in preview: built-in `zebrash` ships only Latin/symbol fonts (`0`, `B`, `GS`, DejaVu Sans Mono). For custom/CJK `.ttf` fonts, embed inline via `~DU` + `^CW` (plain hex `~DU` is capped at 3 MB; `:Z64:` encoding `~DUd:o.TTF,size,:Z64:<base64(zlib(ttf))>:0000` has no size limit; `.otf`/`.ttc`/`.fnt` are unsupported), use `^GF` bitmaps, or configure `render.backend: labelize`.
 - Admin bootstrap keys live in the server config (`api_keys`). Business systems should get issued tokens: `cpsctl token issue --client-id wms --ttl 365d` (secret shown once; stored hashed; `cpsctl token rotate|revoke <token-id>`).
 - Self-check identity & token expiry: `GET /api/v1/auth/me` (any valid token) returns `client_id`, `role`, `kind`, `never_expires`, `expires_at`, and `expires_in_seconds`.
 - Jobs are scoped to the calling client. Another client's `job_id` returns 404.

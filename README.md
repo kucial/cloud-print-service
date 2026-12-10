@@ -58,9 +58,18 @@ Views: fleet overview (usable/needs-attention/recent jobs) · per-printer detail
 `^HS` reply and last job · job list with filters and cancel · token issue/list/rotate/revoke ·
 **ZPL preview** · ops (health/ready/metrics).
 
-The preview tab renders ZPL through `POST /api/v1/admin/preview` using the same engine as
-the virtual printer — check a template before it reaches a real printer. Admin-only, since
-it burns CPU on arbitrary input.
+The preview tab renders ZPL through `POST /api/v1/admin/preview`, and business systems can
+call `POST /api/v1/preview` with a regular `client` token (optionally passing `printer_id`
+to inherit that printer's `paper_size` and `dpi`). Both use the same engine as the virtual
+printer — check a template before it reaches a real printer.
+
+> **Fonts in ZPL preview:** The built-in `zebrash` renderer ships only Latin/symbol fonts
+> (`0`, `B`, `GS`, DejaVu Sans Mono) and does not preload printer-resident or CJK fonts.
+> To preview a custom or CJK TrueType font (`.ttf`), include it in the ZPL via `~DU` + `^CW`
+> (plain hex `~DU` is capped at 3 MB in `zebrash`; use `:Z64:` encoding
+> `~DUd:o.TTF,size,:Z64:<base64(zlib(ttf))>:0000` for larger fonts; `.otf`/`.ttc`/`.fnt`
+> are not supported), rasterize text as `^GF`, or point `render.backend` at an external
+> `labelize` instance.
 
 Disable or relocate it:
 
@@ -73,8 +82,7 @@ Disable or relocate it:
 A WMS packing console that is meant to be **read**, not deployed. It shows the six rules a
 correct ERP/WMS integration follows — stable `external_id`, retry only on `503 queue_full`
 and transport errors, never retry `409`, never auto-retry `sent_unknown`, read state from
-the API (never from the `202`), and use a *client* token for dispatch with the admin token
-reserved for previews.
+the API (never from the `202`), and use a *client* token for both dispatch and ZPL preview.
 
 ```bash
 go run ./server/cmd/cpsctl token issue --client-id wms --ttl 90d

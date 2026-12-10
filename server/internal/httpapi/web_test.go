@@ -264,3 +264,44 @@ func TestPreviewSupportsOtherFormats(t *testing.T) {
 		t.Error("format metadata header wrong")
 	}
 }
+
+func TestBusinessPreviewEndpoint(t *testing.T) {
+	spec := mockSpec("p1", &domain.MockCfg{})
+	spec.PaperSize = "60x40mm"
+	spec.DPI = 300
+	ts := newTestServer(t, spec)
+	body := `{"zpl":"^XA^FO40,40^A0N,30,30^FDhello^FS^XZ","printer_id":"p1"}`
+
+	// Unauthenticated is rejected.
+	resp, _ := ts.Client().Post(ts.URL+"/api/v1/preview", "application/json", strings.NewReader(body))
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("no key = %d, want 401", resp.StatusCode)
+	}
+
+	// Business client key succeeds and inherits printer paper_size + DPI.
+	resp, _ = postWithKey(t, ts, erpKey, "/api/v1/preview", body)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("client key = %d, want 200", resp.StatusCode)
+	}
+	if ct := resp.Header.Get("Content-Type"); ct != "image/png" {
+		t.Errorf("content type = %q, want image/png", ct)
+	}
+	// 60x40mm at 300 dpi (12 dpmm) = 720x480 dots.
+	if w := resp.Header.Get("X-Render-Width-Dots"); w != "720" {
+		t.Errorf("width dots = %q, want 720", w)
+	}
+	if h := resp.Header.Get("X-Render-Height-Dots"); h != "480" {
+		t.Errorf("height dots = %q, want 480", h)
+	}
+	img := readAll(t, resp)
+	if len(img) < 100 || !strings.HasPrefix(string(img[:4]), "\x89PNG") {
+		t.Error("preview body is not a PNG")
+	}
+
+	// Unknown printer_id returns 404.
+	resp, out := postWithKey(t, ts, erpKey, "/api/v1/preview", `{"zpl":"^XA^FDx^FS^XZ","printer_id":"nope"}`)
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("unknown printer = %d (%v), want 404", resp.StatusCode, out)
+	}
+}

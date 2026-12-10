@@ -96,6 +96,9 @@ func (s *Server) Handler() http.Handler {
 	apiMux.HandleFunc("POST /api/v1/jobs/{job_id}/resolve", RequireBusiness(s.resolveJob))
 	apiMux.HandleFunc("GET /api/v1/jobs/{job_id}/attempts", RequireBusiness(s.getJobAttempts))
 
+	// --- preview (business + admin) ---------------------------------------
+	apiMux.HandleFunc("POST /api/v1/preview", RequireBusiness(s.previewZPL))
+
 	// --- events -----------------------------------------------------------
 	apiMux.HandleFunc("GET /api/v1/events", RequireBusiness(s.events))
 

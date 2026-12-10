@@ -464,7 +464,8 @@ GET /                → 302 /ui/          (operators land on the panel)
 GET /ui/             → index.html        (no-store: never serve a stale panel after upgrade)
 GET /ui/app.js|css   → embedded assets
 GET /ui/<anything>   → index.html        (client-side routes deep-link)
-POST /api/v1/admin/preview → rendered ZPL (the body is the image; metadata in X-Render-* headers)
+POST /api/v1/preview       → rendered ZPL for business systems & admins (body is the image; metadata in X-Render-* headers)
+POST /api/v1/admin/preview → rendered ZPL for the operator panel (admin only)
 ```
 
 Decisions:
@@ -478,6 +479,11 @@ Decisions:
   preview. Business systems keep using the API — nothing here is required to integrate.
 - `ui.enabled=false` turns it off entirely; `render.backend` selects the preview engine.
   A build without a render engine serves everything except preview (`501 not_configured`).
+- **Fonts in ZPL preview:** The built-in `zebrash` renderer bundles only Latin/symbol fonts
+  and starts with empty virtual storage per request. Custom/CJK `.ttf` fonts can be loaded
+  inline via `~DU` + `^CW` (plain hex `~DU` is limited to 3 MB; `:Z64:` compressed `~DU`
+  has no size limit; `.otf`/`.ttc`/`.fnt` are unsupported), or labels can use `^GF`
+  graphics / an external `labelize` backend.
 
 ---
 

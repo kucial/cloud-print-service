@@ -8,15 +8,16 @@ import (
 	"github.com/kucial/cloud-print-service/server/internal/domain"
 )
 
-// SetRenderer wires the ZPL preview engine used by POST /api/v1/admin/preview.
+// SetRenderer wires the ZPL preview engine used by POST /api/v1/preview and
+// POST /api/v1/admin/preview.
 //
 // The renderer is optional: without it the preview endpoint answers 501 and every other
 // endpoint is unaffected. Keeping it a setter means the printer/queue core does not
 // depend on a rendering engine being present in the binary.
 func (s *Server) SetRenderer(r render.Renderer) { s.renderer = r }
 
-// previewZPL renders arbitrary ZPL so an operator can check a template before sending it
-// to a real printer. Admin only, and it never touches a printer.
+// previewZPL renders arbitrary ZPL so a business system or operator can check a label
+// before sending it to a real printer. Never touches a printer.
 func (s *Server) previewZPL(w http.ResponseWriter, r *http.Request) {
 	if s.renderer == nil {
 		writeErr(w, http.StatusNotImplemented, "not_configured",
@@ -25,6 +26,7 @@ func (s *Server) previewZPL(w http.ResponseWriter, r *http.Request) {
 	}
 	var body struct {
 		ZPL            string  `json:"zpl"`
+		PrinterID      string  `json:"printer_id"`
 		WidthMM        float64 `json:"width_mm"`
 		HeightMM       float64 `json:"height_mm"`
 		PaperSize      string  `json:"paper_size"`
@@ -47,6 +49,20 @@ func (s *Server) previewZPL(w http.ResponseWriter, r *http.Request) {
 	if s.maxPayload > 0 && int64(len(body.ZPL)) > s.maxPayload {
 		writeErr(w, http.StatusUnprocessableEntity, "payload_too_large", "zpl payload too large")
 		return
+	}
+	if body.PrinterID != "" {
+		p, ok := s.mgr.Get(body.PrinterID)
+		if !ok {
+			writeErr(w, http.StatusNotFound, "printer_not_found", "unknown printer "+body.PrinterID)
+			return
+		}
+		spec := p.Spec()
+		if body.PaperSize == "" && body.WidthMM == 0 && body.HeightMM == 0 && spec.PaperSize != "" {
+			body.PaperSize = spec.PaperSize
+		}
+		if body.DPMM == 0 && body.DPI == 0 && spec.DPI > 0 {
+			body.DPI = spec.DPI
+		}
 	}
 	if body.PaperSize != "" && body.WidthMM == 0 && body.HeightMM == 0 {
 		wMM, hMM, _, ok := domain.ParsePaperSize(body.PaperSize)
