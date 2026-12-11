@@ -35,3 +35,55 @@ func TestStoreDefaultsToSQLite(t *testing.T) {
 		t.Fatalf("CPS_DATA_PATH ignored: %q", cfg.DataPath)
 	}
 }
+
+func TestRenderFontsValidation(t *testing.T) {
+	baseKeys := `"api_keys":{"aaaaaaaaaaaaaaaaaaaaaaaa":{"client_id":"ops","role":"admin"}}`
+	cases := []struct {
+		name    string
+		json    string
+		wantErr string
+	}{
+		{
+			name: "valid fonts and default",
+			json: `{` + baseKeys + `,"render":{"default_font":"noto","fonts":[{"id":"noto","label":"Noto Sans CJK SC","path":"/fonts/noto.ttf","printer_names":["E:NOTOSANS.TTF"]}]}}`,
+		},
+		{
+			name:    "missing id",
+			json:    `{` + baseKeys + `,"render":{"fonts":[{"path":"/fonts/noto.ttf"}]}}`,
+			wantErr: "id is required",
+		},
+		{
+			name:    "duplicate id",
+			json:    `{` + baseKeys + `,"render":{"fonts":[{"id":"a","path":"/a.ttf"},{"id":"a","path":"/b.ttf"}]}}`,
+			wantErr: "duplicate font id",
+		},
+		{
+			name:    "missing path",
+			json:    `{` + baseKeys + `,"render":{"fonts":[{"id":"a"}]}}`,
+			wantErr: "path is required",
+		},
+		{
+			name:    "unknown default_font",
+			json:    `{` + baseKeys + `,"render":{"default_font":"missing","fonts":[{"id":"a","path":"/a.ttf"}]}}`,
+			wantErr: "render.default_font",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.json")
+			if err := os.WriteFile(path, []byte(tc.json), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			_, err := Load(path)
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("want error containing %q, got %v", tc.wantErr, err)
+			}
+		})
+	}
+}

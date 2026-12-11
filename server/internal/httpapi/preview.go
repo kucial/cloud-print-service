@@ -96,6 +96,15 @@ func (s *Server) previewZPL(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnprocessableEntity, "render_failed", err.Error())
 		return
 	}
+	if !render.HasFontLibrary(s.renderer) {
+		if fw := render.UnregisteredFontWarnings(body.ZPL); len(fw) > 0 {
+			img.Warnings = append(fw, img.Warnings...)
+		}
+	}
+	if len(img.Warnings) > 0 && s.log != nil {
+		s.log.Warn("preview rendered with warnings",
+			"backend", img.Backend, "font", img.Font, "warnings", img.Warnings)
+	}
 	// The body is the image itself, so render metadata travels in headers and the panel
 	// can show it without a JSON envelope.
 	w.Header().Set("Content-Type", img.ContentType)
@@ -105,6 +114,9 @@ func (s *Server) previewZPL(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Render-Width-Dots", itoa(img.WidthDots))
 	w.Header().Set("X-Render-Height-Dots", itoa(img.HeightDots))
 	w.Header().Set("X-Render-Duration-Ms", itoa(int(img.DurationMS)))
+	if img.Font != "" {
+		w.Header().Set("X-Render-Font", img.Font)
+	}
 	if len(img.Warnings) > 0 {
 		w.Header().Set("X-Render-Warnings", strings.Join(img.Warnings, "; "))
 	}

@@ -135,6 +135,39 @@ Start from `server/config.example.json`, or from this minimal config:
 The server looks for its config in this order: `-config <path>`, then `$CPS_CONFIG`, then
 `./config.json`. An invalid config stops the server with a message naming the problem.
 
+#### Custom / CJK fonts for ZPL preview
+
+The built-in ZPL preview renderer (`zebrash`) bundles only Latin/symbol fonts (`0`, `B`,
+`GS`, DejaVu Sans Mono). If your ZPL templates reference custom or CJK fonts via `^CW` or
+`^A@` (for example `^CW1,E:SIMHEI.TTF`), register local `.ttf` files under `render` so
+`POST /api/v1/preview` and the panel's Preview tab can draw them:
+
+```json
+"render": {
+  "backend": "auto",
+  "default_font": "simhei",
+  "fonts": [
+    {
+      "id": "simhei",
+      "label": "SimHei",
+      "path": "/etc/cps/fonts/SimHei.ttf",
+      "printer_names": ["E:SIMHEI.TTF", "E:NOTOSANS.TTF"]
+    }
+  ]
+}
+```
+
+- **Format & size:** TrueType `.ttf` only (`.otf`, `.ttc`, and `.fnt` are not supported).
+  Fonts are pre-encoded as `:Z64:` `~DU` payloads at startup, so large CJK `.ttf` files
+  (> 3 MB) work without hitting `zebrash`'s 3 MB plain-hex `~DU` cap.
+- **Matching & fallback:** CPS inspects `^CW` and `^A@` font paths in the ZPL and matches
+  each against `printer_names` (case-insensitive; multiple custom fonts on one label are
+  resolved independently). Unmatched paths fall back to `render.default_font` if set, and
+  emit a warning in the `X-Render-Warnings` response header and server log.
+- **Scope:** Preview fonts affect only PNG previews (`POST /api/v1/preview`,
+  `POST /api/v1/admin/preview`) and never alter bytes sent to physical printers. In Docker,
+  mount the font directory read-only (e.g. `-v "$PWD/fonts:/etc/cps/fonts:ro"`).
+
 ### Run it as a service (Linux, systemd)
 
 ```bash

@@ -1371,7 +1371,7 @@ paths:
       description: |
         Compiles and rasterizes ZPL into an image (PNG/SVG/PDF) without touching any printer. Callable by business (`client`) and `admin` tokens. When `printer_id` is supplied, missing paper size/DPI default to that printer (software print offsets are not applied to preview).
 
-        **Font loading:** The built-in `zebrash` renderer bundles only Latin/symbol fonts (`0`, `B`, `GS`, DejaVu Sans Mono). Custom/CJK `.ttf` fonts can be loaded inline via `~DU` + `^CW` — plain hex `~DU` is capped at 3 MB, while `:Z64:` encoding (`~DUd:o.TTF,size,:Z64:<base64(zlib(ttf))>:0000`) has no size cap (`.otf`/`.ttc`/`.fnt` are not supported). Alternatively, rasterize text as `^GF` or configure `render.backend: labelize`.
+        **Font loading:** The built-in `zebrash` renderer bundles only Latin/symbol fonts (`0`, `B`, `GS`, DejaVu Sans Mono). Administrators can configure server-side `.ttf` preview fonts (`render.fonts` + optional `render.default_font`); CPS automatically matches `^CW`/`^A@` printer font names against `printer_names`, falls back to `render.default_font`, and injects `:Z64:` `~DU` payloads so `.ttf` files larger than 3 MB are supported. Inline `~DU` + `^CW` is also supported (plain hex `~DU` is capped at 3 MB; `:Z64:` has no size cap; `.otf`/`.ttc`/`.fnt` are not supported).
       security:
         - BearerAuth: []
       requestBody:
@@ -1417,6 +1417,10 @@ paths:
             X-Render-Backend:
               schema:
                 type: string
+            X-Render-Font:
+              schema:
+                type: string
+              description: Resolved preview font ID(s) used for custom font references, when applicable.
             X-Render-Width-Dots:
               schema:
                 type: integer
@@ -1426,6 +1430,9 @@ paths:
             X-Render-Duration-Ms:
               schema:
                 type: integer
+            X-Render-Warnings:
+              schema:
+                type: string
           content:
             image/png:
               schema:

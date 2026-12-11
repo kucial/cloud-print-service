@@ -480,10 +480,14 @@ Decisions:
 - `ui.enabled=false` turns it off entirely; `render.backend` selects the preview engine.
   A build without a render engine serves everything except preview (`501 not_configured`).
 - **Fonts in ZPL preview:** The built-in `zebrash` renderer bundles only Latin/symbol fonts
-  and starts with empty virtual storage per request. Custom/CJK `.ttf` fonts can be loaded
-  inline via `~DU` + `^CW` (plain hex `~DU` is limited to 3 MB; `:Z64:` compressed `~DU`
-  has no size limit; `.otf`/`.ttc`/`.fnt` are unsupported), or labels can use `^GF`
-  graphics / an external `labelize` backend.
+  and starts with empty virtual storage per request. Operators can register local `.ttf`
+  files under `render.fonts` (plus optional `render.default_font`); CPS pre-encodes them as
+  `:Z64:` `~DU` payloads at startup (no 3 MB size cap), automatically matches `^CW`/`^A@`
+  printer font names per label, falls back to `render.default_font`, and warns via
+  `X-Render-Warnings` and server logs when a referenced font is not registered. Inline
+  `~DU` + `^CW` is also supported (plain hex `~DU` is limited to 3 MB; `:Z64:` has no size
+  limit; `.otf`/`.ttc`/`.fnt` are unsupported), or labels can use `^GF` graphics / an
+  external `labelize` backend.
 
 ---
 

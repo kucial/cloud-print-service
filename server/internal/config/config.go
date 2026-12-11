@@ -72,10 +72,20 @@ type DiscoveryConfig struct {
 	BrowseTimeout   Duration `json:"browse_timeout"`   // one browse pass
 }
 
-// RenderConfig selects the ZPL render engine used for label previews.
+// RenderFontConfig configures a TrueType (.ttf) font available to the ZPL preview renderer.
+type RenderFontConfig struct {
+	ID           string   `json:"id"`
+	Label        string   `json:"label"`
+	Path         string   `json:"path"`
+	PrinterNames []string `json:"printer_names"`
+}
+
+// RenderConfig selects the ZPL render engine and optional preview fonts used for label previews.
 type RenderConfig struct {
-	Backend     string `json:"backend"`      // auto|zebrash|labelize
-	LabelizeURL string `json:"labelize_url"` // only for backend=labelize
+	Backend     string             `json:"backend"`      // auto|zebrash|labelize
+	LabelizeURL string             `json:"labelize_url"` // only for backend=labelize
+	DefaultFont string             `json:"default_font"` // optional fallback font id when ^CW/^A@ does not match
+	Fonts       []RenderFontConfig `json:"fonts"`        // optional preview TrueType fonts
 }
 
 // ClientKey is a bootstrap API key: token -> identity. In production keys live in the DB
@@ -237,6 +247,23 @@ func (c *Config) Validate() error {
 	}
 	if c.Render.Backend == "labelize" && c.Render.LabelizeURL == "" {
 		return fmt.Errorf("render.labelize_url is required when render.backend=labelize")
+	}
+	fontIDs := map[string]bool{}
+	for i, f := range c.Render.Fonts {
+		id := strings.TrimSpace(f.ID)
+		if id == "" {
+			return fmt.Errorf("render.fonts[%d]: id is required", i)
+		}
+		if fontIDs[id] {
+			return fmt.Errorf("render.fonts[%d]: duplicate font id %q", i, id)
+		}
+		if strings.TrimSpace(f.Path) == "" {
+			return fmt.Errorf("render.fonts[%d] (%s): path is required", i, id)
+		}
+		fontIDs[id] = true
+	}
+	if def := strings.TrimSpace(c.Render.DefaultFont); def != "" && !fontIDs[def] {
+		return fmt.Errorf("render.default_font %q does not match any entry in render.fonts", def)
 	}
 	if c.UI.Path != "" && !strings.HasPrefix(c.UI.Path, "/") {
 		return fmt.Errorf("ui.path must start with /, got %q", c.UI.Path)

@@ -71,6 +71,7 @@ type Image struct {
 	WidthDots   int       `json:"width_dots"`
 	HeightDots  int       `json:"height_dots"`
 	Backend     string    `json:"backend"`
+	Font        string    `json:"font,omitempty"`
 	DurationMS  int64     `json:"duration_ms"`
 	Warnings    []string  `json:"warnings,omitempty"`
 	Source      string    `json:"-"`

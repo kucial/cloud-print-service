@@ -166,10 +166,23 @@ func main() {
 	auth := httpapi.NewAuth(keys, tokenSvc, cfg.RateLimitRPS, cfg.RateLimitBurst, met)
 
 	// Operator panel + ZPL preview. The render engine is optional: if it cannot be
-	// loaded, the service still runs and only /admin/preview is unavailable.
+	// loaded, the service still runs and only /preview is unavailable.
 	renderer, rerr := render.Pick(cfg.Render.Backend, cfg.Render.LabelizeURL)
 	if rerr != nil {
 		log.Warn("render engine unavailable, label previews disabled", "err", rerr)
+	} else if len(cfg.Render.Fonts) > 0 {
+		specs := make([]render.FontSpec, len(cfg.Render.Fonts))
+		for i, f := range cfg.Render.Fonts {
+			specs[i] = render.FontSpec{
+				ID: f.ID, Label: f.Label, Path: f.Path, PrinterNames: f.PrinterNames,
+			}
+		}
+		if lib, ferr := render.NewFontLibrary(specs, cfg.Render.DefaultFont); ferr != nil {
+			log.Warn("preview fonts unavailable, falling back to renderer built-in fonts", "err", ferr)
+		} else {
+			renderer = render.WithFonts(renderer, lib)
+			log.Info("preview fonts loaded", "count", lib.Len(), "default_font", cfg.Render.DefaultFont)
+		}
 	}
 
 	// Edge agents (USB printers on packing PCs) register here; their printers become
