@@ -1,0 +1,97 @@
+# Changelog
+
+All notable changes to Cloud Print Service (CPS) are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [v0.1.7] - 2026-12-11
+
+### Added
+- Server-side custom/CJK TrueType (`.ttf`) font loading for ZPL previews via `render.fonts` and `render.default_font` in server config. Pre-encodes `.ttf` files as `:Z64:` `~DU` payloads at startup so fonts larger than 3 MB bypass `zebrash`'s 3 MB plain-hex cap, automatically matches `^CW`/`^A@` printer font names (including multiple custom fonts per label), falls back to `render.default_font`, and reports resolved font ID(s) in `X-Render-Font`.
+- Unregistered preview font warnings surfaced in both `X-Render-Warnings` response headers and server logs when ZPL references a `^CW`/`^A@` font not configured in `render.fonts`.
+
+### Changed
+- Split GitHub Pages build/deploy workflow jobs and upgraded Pages actions to Node 24 versions.
+
+## [v0.1.6] - 2026-12-10
+
+### Added
+- `POST /api/v1/preview` endpoint for business (`client`) and `admin` tokens to render ZPL previews without touching physical printers, inheriting paper size and DPI from `printer_id` when provided.
+- Software-only ZPL print offset (`^GB` clipping) in job dispatch without mutating preview output.
+- Full Zebra `^HH` diagnostics parser including dotted memory lines.
+- Operator panel improvements: enhanced diagnostics view, copy buttons, offset inputs, modal UX, and quick edit action.
+- `business-demo` updated to use `POST /api/v1/preview` with a client token.
+
+### Fixed
+- `cps-agent`: pass `NULL` `pDeviceID` to `CM_Get_Device_Interface_ListW` on Windows 7.
+
+## [v0.1.5] - 2026-12-10
+
+### Added
+- Windows 7 SP1 support in `cps-agent` via `OpenProcessToken` and `go-legacy-win7` release builds.
+- `RelativeTime` component and UI refinements in the operator panel.
+
+### Fixed
+- Preserve last observed hardware status when a printer is disabled in the fleet registry.
+
+## [v0.1.4] - 2026-12-09
+
+### Added
+- Automatic agent credential refresh in `cps-agent` and configurable `agent_enroll_ttl` (default `1d`).
+
+## [v0.1.3] - 2026-12-09
+
+### Added
+- `GET /api/v1/auth/me` token self-check endpoint reporting `client_id`, `role`, `kind`, and expiry metadata.
+- Unlimited TTL token support in token issuance (`cpsctl`, API, and operator panel).
+- Immediate printer disable/enable synchronization and `cpsctl` commands.
+- Operator panel Integration Guide tab and `vprint`/`zplpng` release archives.
+
+### Fixed
+- Operator panel printer disable UI, full-width login input, and live/polling/paused SSE controls.
+
+## [v0.1.2] - 2026-12-08
+
+### Added
+- Structured server logging, PDF/image conversion telemetry, request IDs, and `GET /api/v1/admin/debug/summary` support summary.
+- Version stamping in `cps` release builds.
+
+### Fixed
+- Hardened job state transitions, persistence contexts, fleet safety, token scoping, and atomic bootstrap token consumption.
+- Hardened TCP link cleanup, IPP content length, ZPL slicing, ESC/POS bounds, and agent stream/USB handling.
+- Preserved host files and boot hooks during ASUS router agent uninstall.
+- Fixed operator panel SSE/settings/preview issues and `business-demo` SSE race conditions.
+
+## [v0.1.1] - 2026-10-24
+
+### Added
+- Agent enrollment directly from the operator panel Agents view.
+- Project site improvements: quick start from release archives/container image, AI-agent docs links (`llms.txt`, `llms-full.txt`, `AGENTS.md`).
+
+### Changed
+- Standardized release archive naming to `<component>-<version>-<platform>` (`cps-server-*`, `cps-agent-*`).
+
+### Fixed
+- Spend one-time agent enrollment tokens upon redemption by `cps-agent`.
+
+## [v0.1.0] - 2026-10-24
+
+### Added
+- Initial release of Cloud Print Service (`cps`, `cpsctl`, `cps-agent`, `vprint`, `business-demo`).
+- Printer drivers for label (ZPL over TCP 9100 / USB), receipt (ESC/POS), office (IPP, PCL/PostScript), and Epson inkjet (ESC/P-R) printers, plus PDF/image conversion.
+- Never-retry-after-flush dispatch state machine (`printed`, `sent_unknown`, `failed`), SQLite persistence, per-printer queues, and bulk job status queries.
+- Edge agent (`cps-agent`) for USB printers across Linux, macOS, Windows (service + GUI), and ASUS routers, plus mDNS LAN discovery and adoption.
+- Embedded operator panel (`/ui/`), OpenAPI 3.0 docs (`/docs/`, `/openapi.yaml`, `/openapi.json`), bilingual project site (`site/`), and GitHub Release / GHCR publishing workflow.
+
+[Unreleased]: https://github.com/kucial/cloud-print-service/compare/v0.1.7...HEAD
+[v0.1.7]: https://github.com/kucial/cloud-print-service/compare/v0.1.6...v0.1.7
+[v0.1.6]: https://github.com/kucial/cloud-print-service/compare/v0.1.5...v0.1.6
+[v0.1.5]: https://github.com/kucial/cloud-print-service/compare/v0.1.4...v0.1.5
+[v0.1.4]: https://github.com/kucial/cloud-print-service/compare/v0.1.3...v0.1.4
+[v0.1.3]: https://github.com/kucial/cloud-print-service/compare/v0.1.2...v0.1.3
+[v0.1.2]: https://github.com/kucial/cloud-print-service/compare/v0.1.1...v0.1.2
+[v0.1.1]: https://github.com/kucial/cloud-print-service/compare/v0.1.0...v0.1.1
+[v0.1.0]: https://github.com/kucial/cloud-print-service/releases/tag/v0.1.0

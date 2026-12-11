@@ -263,7 +263,7 @@ docker run -d --name cps --restart unless-stopped --network host \
 
 <span class="c"># 镜像里自带管理命令行，后续步骤都通过这个别名使用</span>
 alias cpsctl='docker exec -e CPSCTL_URL=http://127.0.0.1:8080 -e CPSCTL_ADMIN_KEY=&lt;管理员密钥&gt; cps cpsctl'</code></pre>
-        <p class="alt">生产环境请固定版本号，不要用 <code>latest</code>，例如 <code>:0.1.6</code>。</p>
+        <p class="alt">生产环境请固定版本号，不要用 <code>latest</code>，例如 <code>:0.1.7</code>。</p>
         <details class="alt">
           <summary>不用 Docker：下载可执行文件</summary>
 <pre><code>V=$(basename "$(curl -sLo /dev/null -w '%{url_effective}' https://github.com/kucial/cloud-print-service/releases/latest)")
