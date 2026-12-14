@@ -117,18 +117,25 @@ func (s *tcpShare) queryWith(ctx context.Context, cmd string, attempts int, time
 			}
 			s.ctl = c
 		}
-		_ = s.ctl.SetWriteDeadline(time.Now().Add(3 * time.Second))
-		if _, err := s.ctl.Write([]byte(cmd)); err != nil {
+		// Interrupt only the control socket. Never cancel a document write.
+		conn := s.ctl
+		stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+		_ = conn.SetWriteDeadline(time.Now().Add(3 * time.Second))
+		if _, err := conn.Write([]byte(cmd)); err != nil {
+			stop()
 			_ = s.ctl.Close()
 			s.ctl = nil
 			lastErr = err
 			continue
 		}
-		conn := s.ctl
 		reply, err := readReply(func(p []byte, d time.Duration) (int, error) {
 			_ = conn.SetReadDeadline(time.Now().Add(d))
 			return conn.Read(p)
 		}, cmd, timeout)
+		if !stop() {
+			s.ctl = nil
+			return "", ctx.Err()
+		}
 		if err == nil {
 			return reply, nil
 		}

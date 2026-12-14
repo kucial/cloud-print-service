@@ -3,9 +3,13 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io"
+	"runtime"
 	"strings"
+	"sync"
 	"time"
 	"unsafe"
 
@@ -90,19 +94,14 @@ func listUSBPrintersFiltered(skipPaths map[string]bool) ([]usbDevice, error) {
 	if err != nil {
 		return nil, err
 	}
-	var out []usbDevice
-	for _, p := range paths {
-		if p == "" || skipPaths[p] {
-			continue
+	return identifiedUSBDevices(paths, skipPaths, func(path string) (usbDevice, error) {
+		port, err := openUSBPort(path)
+		if err != nil {
+			return usbDevice{}, err
 		}
-		d := usbDevice{Path: p, Key: instanceKey(p)}
-		if port, err := openUSBPort(p); err == nil {
-			d.ID1284 = port.(*winPort).deviceID()
-			port.Close()
-		}
-		out = append(out, d)
-	}
-	return out, nil
+		defer port.Close()
+		return usbDevice{Path: path, Key: instanceKey(path), ID1284: port.(*winPort).deviceID()}, nil
+	}), nil
 }
 
 // instanceKey pulls the instance id out of an interface path:
@@ -116,21 +115,37 @@ func instanceKey(path string) string {
 	return path
 }
 
-type winPort struct{ h windows.Handle }
+// Keep a path reserved until the driver has relinquished every request, even
+// if a scan or job has already given up. At most one stalled worker per path.
+var activePorts sync.Map
+
+type winPort struct {
+	h        windows.Handle
+	path     string
+	ctx      context.Context
+	detached bool
+}
+
+func (w *winPort) setContext(ctx context.Context) { w.ctx = ctx }
 
 func openUSBPort(path string) (usbPort, error) {
 	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		return nil, err
 	}
+	key := strings.ToLower(path)
+	if _, busy := activePorts.LoadOrStore(key, struct{}{}); busy {
+		return nil, errUSBPending
+	}
 	h, err := windows.CreateFile(name,
 		windows.GENERIC_READ|windows.GENERIC_WRITE,
 		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE,
 		nil, windows.OPEN_EXISTING, windows.FILE_FLAG_OVERLAPPED, 0)
 	if err != nil {
+		activePorts.Delete(key)
 		return nil, err
 	}
-	return &winPort{h: h}, nil
+	return &winPort{h: h, path: key, ctx: context.Background()}, nil
 }
 
 func (w *winPort) Write(p []byte, timeout time.Duration) (int, error) {
@@ -141,7 +156,10 @@ func (w *winPort) Write(p []byte, timeout time.Duration) (int, error) {
 		if left <= 0 {
 			return total, errUSBTimeout
 		}
-		n, err := w.io(false, p[total:], left)
+		n, err := w.io(usbWrite, p[total:], left)
+		if n == 0 && err == nil {
+			return total, io.ErrShortWrite
+		}
 		total += n
 		if err != nil {
 			return total, err
@@ -151,73 +169,136 @@ func (w *winPort) Write(p []byte, timeout time.Duration) (int, error) {
 }
 
 func (w *winPort) Read(p []byte, timeout time.Duration) (int, error) {
-	return w.io(true, p, timeout)
+	return w.io(usbRead, p, timeout)
 }
 
-// io runs one overlapped read or write and gives up after timeout, cancelling the
-// request so the handle can be closed cleanly.
-func (w *winPort) io(read bool, p []byte, timeout time.Duration) (int, error) {
+type usbOp int
+
+const (
+	usbRead usbOp = iota
+	usbWrite
+	usbID
+)
+
+// io uses private, pinned storage: a timed-out caller can immediately reuse p,
+// while Windows may still be reading or writing the request in the background.
+func (w *winPort) io(op usbOp, p []byte, timeout time.Duration) (int, error) {
+	if w.detached {
+		return 0, errUSBPending
+	}
 	if timeout <= 0 {
 		return 0, errUSBTimeout
+	}
+	if err := w.ctx.Err(); err != nil {
+		return 0, err
+	}
+	if len(p) == 0 {
+		return 0, nil
 	}
 	ev, err := windows.CreateEvent(nil, 1, 0, nil)
 	if err != nil {
 		return 0, err
 	}
-	defer windows.CloseHandle(ev)
-	ov := windows.Overlapped{HEvent: ev}
-
-	// done is unreliable for overlapped I/O (GetOverlappedResult has the count), but
-	// x/sys dereferences it under the race detector, so it must not be nil.
+	ov := &windows.Overlapped{HEvent: ev}
+	buf := make([]byte, len(p))
+	var pin runtime.Pinner
+	pin.Pin(ov)
+	pin.Pin(&buf[0])
+	release := func() {
+		pin.Unpin()
+		windows.CloseHandle(ev)
+	}
+	defer func() {
+		if !w.detached {
+			release()
+		}
+	}()
 	var done uint32
-	if read {
-		err = windows.ReadFile(w.h, p, &done, &ov)
-	} else {
-		err = windows.WriteFile(w.h, p, &done, &ov)
+	switch op {
+	case usbRead:
+		err = windows.ReadFile(w.h, buf, &done, ov)
+	case usbWrite:
+		copy(buf, p)
+		err = windows.WriteFile(w.h, buf, &done, ov)
+	case usbID:
+		err = windows.DeviceIoControl(w.h, ioctlUSBPrintGet1284ID, nil, 0, &buf[0], uint32(len(buf)), nil, ov)
 	}
 	if err != nil && !errors.Is(err, windows.ERROR_IO_PENDING) {
 		return 0, err
 	}
-	ms := uint32(timeout / time.Millisecond)
-	if ms == 0 {
-		ms = 1
-	}
+
 	var n uint32
-	if r, _ := windows.WaitForSingleObject(ev, ms); r == uint32(windows.WAIT_TIMEOUT) {
-		_ = windows.CancelIoEx(w.h, &ov)
-		// Wait for the cancel to land: the kernel still owns ov and p until it does.
-		_ = windows.GetOverlappedResult(w.h, &ov, &n, true)
-		if n > 0 {
-			return int(n), nil
+	if err != nil {
+		err = w.wait(ev, timeout)
+		if err != nil {
+			cause := err
+			var count int
+			count, err, w.detached = cancelUSB(func() (int, error) {
+				_ = windows.CancelIoEx(w.h, ov)
+				var transferred uint32
+				e := windows.GetOverlappedResult(w.h, ov, &transferred, true)
+				return int(transferred), e
+			}, func() {
+				release()
+				w.closeHandle()
+			}, 50*time.Millisecond)
+			if w.detached {
+				return 0, errUSBPending
+			}
+			if count == 0 || err != nil {
+				if op != usbWrite {
+					return 0, cause
+				}
+				return count, cause
+			}
+			// Completion won the cancellation race. Preserve the actual count.
+			n = uint32(count)
 		}
-		return 0, errUSBTimeout
 	}
-	if err := windows.GetOverlappedResult(w.h, &ov, &n, true); err != nil {
-		return int(n), err
+	if n == 0 {
+		err = windows.GetOverlappedResult(w.h, ov, &n, false)
 	}
-	return int(n), nil
+	if op != usbWrite {
+		if err != nil {
+			return 0, err
+		}
+		copy(p, buf[:n])
+	}
+	return int(n), err
+}
+
+// Check cancellation between short waits so a foreground job can preempt a poll.
+func (w *winPort) wait(ev windows.Handle, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	for {
+		if err := w.ctx.Err(); err != nil {
+			return err
+		}
+		left := time.Until(deadline)
+		if left <= 0 {
+			return errUSBTimeout
+		}
+		if w.ctx.Done() != nil {
+			left = min(left, 20*time.Millisecond)
+		}
+		r, err := windows.WaitForSingleObject(ev, uint32((left+time.Millisecond-1)/time.Millisecond))
+		if err != nil {
+			return err
+		}
+		if r == windows.WAIT_OBJECT_0 {
+			return nil
+		}
+		if r != uint32(windows.WAIT_TIMEOUT) {
+			return fmt.Errorf("USB wait: %d", r)
+		}
+	}
 }
 
 // deviceID returns the IEEE-1284 id; the first two bytes are a big-endian length.
 func (w *winPort) deviceID() string {
 	buf := make([]byte, 1024)
-	ev, err := windows.CreateEvent(nil, 1, 0, nil)
-	if err != nil {
-		return ""
-	}
-	defer windows.CloseHandle(ev)
-	ov := windows.Overlapped{HEvent: ev}
-	var n uint32
-	err = windows.DeviceIoControl(w.h, ioctlUSBPrintGet1284ID, nil, 0, &buf[0], uint32(len(buf)), nil, &ov)
-	if err != nil && !errors.Is(err, windows.ERROR_IO_PENDING) {
-		return ""
-	}
-	if r, _ := windows.WaitForSingleObject(ev, 2000); r == uint32(windows.WAIT_TIMEOUT) {
-		_ = windows.CancelIoEx(w.h, &ov)
-		_ = windows.GetOverlappedResult(w.h, &ov, &n, true)
-		return ""
-	}
-	if err := windows.GetOverlappedResult(w.h, &ov, &n, true); err != nil || n < 2 {
+	n, err := w.io(usbID, buf, 2*time.Second)
+	if err != nil || n < 2 {
 		return ""
 	}
 	l := int(buf[0])<<8 | int(buf[1])
@@ -227,4 +308,15 @@ func (w *winPort) deviceID() string {
 	return strings.TrimSpace(string(buf[2:l]))
 }
 
-func (w *winPort) Close() error { return windows.CloseHandle(w.h) }
+func (w *winPort) closeHandle() error {
+	err := windows.CloseHandle(w.h)
+	activePorts.Delete(w.path)
+	return err
+}
+
+func (w *winPort) Close() error {
+	if w.detached {
+		return nil
+	}
+	return w.closeHandle()
+}

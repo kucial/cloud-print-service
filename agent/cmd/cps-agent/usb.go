@@ -42,6 +42,7 @@ type usbPort interface {
 	Close() error
 }
 
+var errUSBPending = errors.New("USB cancellation pending; transfer outcome unknown")
 var errUSBTimeout = errors.New("usb i/o timeout")
 
 // errNoReply is a query the printer took but did not answer in time.
@@ -81,9 +82,21 @@ func (u *usbPrinter) Close() error                           { return nil }
 func (u *usbPrinter) open(ctx context.Context) (usbPort, error) {
 	var lastErr error
 	for i := 0; i < 10; i++ {
+		if err := ctx.Err(); err != nil {
+			if errors.Is(err, context.DeadlineExceeded) {
+				return nil, errUSBTimeout
+			}
+			return nil, err
+		}
 		port, err := openUSB(u.dev.Path)
 		if err == nil {
+			if c, ok := port.(interface{ setContext(context.Context) }); ok {
+				c.setContext(ctx)
+			}
 			return port, nil
+		}
+		if errors.Is(err, errUSBPending) {
+			return nil, err
 		}
 		lastErr = err
 		select {
@@ -109,6 +122,9 @@ func (u *usbPrinter) query(ctx context.Context, cmd string) (string, error) {
 	defer port.Close()
 
 	capTimeout := func(def time.Duration) time.Duration {
+		if ctx.Err() != nil {
+			return 0
+		}
 		if d, ok := ctx.Deadline(); ok {
 			left := time.Until(d)
 			if left <= 0 {
@@ -208,6 +224,9 @@ func usbBackendsFiltered(ctx context.Context, log *slog.Logger, skipPaths map[st
 	}
 	var out []Backend
 	for _, d := range devs {
+		if ctx.Err() != nil {
+			break
+		}
 		if skipPaths[d.Path] {
 			continue
 		}
@@ -278,7 +297,7 @@ func probeZebraHostID(ctx context.Context, u *usbPrinter) (printer.HostID, strin
 			break // got a real non-Zebra reply; retrying won't change it
 		}
 		lastErr = err
-		if errors.Is(err, errWriteOnly) || ctx.Err() != nil {
+		if errors.Is(err, errWriteOnly) || errors.Is(err, errUSBPending) || ctx.Err() != nil {
 			break
 		}
 	}
@@ -375,4 +394,52 @@ func isTimeoutErr(err error) bool {
 	}
 	var te interface{ Timeout() bool }
 	return errors.As(err, &te) && te.Timeout()
+}
+
+// identifiedUSBDevices is for platforms where discovery can fail while the
+// spooler owns a printer. Never turn an open error or missing ID into a ~HI.
+func identifiedUSBDevices(paths []string, skip map[string]bool, identify func(string) (usbDevice, error)) []usbDevice {
+	var devices []usbDevice
+	for _, path := range paths {
+		if path == "" || skip[path] {
+			continue
+		}
+		d, err := identify(path)
+		if err != nil {
+			continue
+		}
+		id := printer.ParseDeviceID(d.ID1284)
+		if id.Manufacturer == "" && id.Model == "" && len(id.Commands) == 0 {
+			continue
+		}
+		devices = append(devices, d)
+	}
+	return devices
+}
+
+// cancelUSB waits briefly for normal cancellation (including the quiet read
+// before a query). If the driver stalls, the worker takes ownership of cleanup.
+// The unbuffered handoff ensures exactly one side owns the handle.
+func cancelUSB(finish func() (int, error), cleanup func(), grace time.Duration) (int, error, bool) {
+	type result struct {
+		n   int
+		err error
+	}
+	done := make(chan result)
+	detach := make(chan struct{})
+	go func() {
+		n, err := finish()
+		select {
+		case done <- result{n, err}:
+		case <-detach:
+			cleanup()
+		}
+	}()
+	select {
+	case r := <-done:
+		return r.n, r.err, false
+	case <-time.After(grace):
+		close(detach)
+		return 0, errUSBTimeout, true
+	}
 }

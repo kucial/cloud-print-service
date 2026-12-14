@@ -528,3 +528,27 @@ func TestServeConnLogsPrintJobForwarded(t *testing.T) {
 		t.Fatalf("expected print job forwarded log, got: %s", out)
 	}
 }
+
+func TestTCPStatusCancellationInterruptsRead(t *testing.T) {
+	client, device := net.Pipe()
+	defer device.Close()
+	defer client.Close()
+	s := &tcpShare{ctl: client}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { _, err := s.query(ctx, printer.CmdHostStatus); done <- err }()
+	_ = device.SetReadDeadline(time.Now().Add(time.Second))
+	if _, err := io.ReadFull(device, make([]byte, len(printer.CmdHostStatus))); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) || s.ctl != nil {
+			t.Fatalf("cancel: %v, control socket: %v", err, s.ctl)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("cancel did not interrupt control read")
+	}
+}

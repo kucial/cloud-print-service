@@ -366,6 +366,11 @@ same printer.
 Either way the agent talks to USB printers through Windows' own USB printer driver: keep
 the vendor driver (e.g. ZDesigner) installed; nothing has to be replaced.
 
+Windows discovery skips busy devices and checks again every 30 seconds. The agent
+requires a readable IEEE-1284 ID with a manufacturer, model, or command set before
+sending any identification command. Printers that never return these fields will
+not appear automatically. A print job takes priority over a heartbeat status check.
+
 ### Windows: desktop app
 
 1. Copy `cps-agent-gui.exe` from the Windows archive to the PC and double-click it. A

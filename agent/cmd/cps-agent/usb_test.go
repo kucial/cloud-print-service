@@ -281,7 +281,7 @@ func TestUSBRescanPicksUpLatePrinterWithoutDisturbingServed(t *testing.T) {
 
 	// p2 powers on; rescan picks up p2 without touching p1.
 	p2Ready = true
-	if added := a.rescanUSB(ctx); added != 1 {
+	if added := a.addDiscovered(ctx, <-a.scanUSB(ctx)); added != 1 {
 		t.Fatalf("rescanUSB added %d, want 1", added)
 	}
 	if p1.opens != p1OpensBefore {
@@ -374,3 +374,136 @@ func (p *timeoutRecordPort) Write(_ []byte, d time.Duration) (int, error) {
 }
 func (p *timeoutRecordPort) Read(_ []byte, _ time.Duration) (int, error) { return 0, errUSBTimeout }
 func (p *timeoutRecordPort) Close() error                                { return nil }
+
+func TestDiscoverySkipsBusyAndUnidentifiedUSB(t *testing.T) {
+	devs := identifiedUSBDevices([]string{"served", "busy", "empty", "invalid", "ready"}, map[string]bool{"served": true}, func(path string) (usbDevice, error) {
+		switch path {
+		case "served":
+			t.Fatal("reopened served printer")
+		case "busy":
+			return usbDevice{}, io.ErrClosedPipe
+		case "empty":
+			return usbDevice{Path: path}, nil
+		case "invalid":
+			return usbDevice{Path: path, ID1284: "garbage"}, nil
+		}
+		return usbDevice{Path: path, ID1284: "MFG:Zebra;"}, nil
+	})
+	if len(devs) != 1 || devs[0].Path != "ready" {
+		t.Fatalf("probe candidates: %+v", devs)
+	}
+}
+
+func TestUSBCancellationOwnership(t *testing.T) {
+	n, err, detached := cancelUSB(func() (int, error) { return 7, nil }, func() { t.Error("unexpected cleanup") }, time.Second)
+	if n != 7 || err != nil || detached {
+		t.Fatalf("completion raced cancellation: %d %v %v", n, err, detached)
+	}
+	release := make(chan struct{})
+	cleaned := make(chan struct{})
+	_, err, detached = cancelUSB(func() (int, error) { <-release; return 0, io.ErrClosedPipe }, func() { close(cleaned) }, time.Millisecond)
+	if !detached || err != errUSBTimeout {
+		t.Fatalf("stalled cancellation: %v %v", err, detached)
+	}
+	select {
+	case <-cleaned:
+		t.Fatal("freed pending request")
+	default:
+	}
+	close(release)
+	select {
+	case <-cleaned:
+	case <-time.After(time.Second):
+		t.Fatal("late completion leaked handle")
+	}
+}
+
+type stalledStatusSink struct {
+	Sink
+	started chan struct{}
+}
+
+func (s stalledStatusSink) Status(ctx context.Context) (agentapi.Status, error) {
+	close(s.started)
+	<-ctx.Done()
+	return agentapi.Status{}, ctx.Err()
+}
+
+func pollingAgent(p *localPrinter, onHeartbeat func()) *agent {
+	return &agent{
+		cfg:      Config{ServerURL: "http://localhost", AgentID: "pc", Token: "tok", PollSecs: 1},
+		log:      slog.New(slog.NewTextHandler(io.Discard, nil)),
+		printers: map[string]*localPrinter{p.PrinterID: p},
+		cli: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			if req.URL.Path == agentapi.PathHeartbeat {
+				onHeartbeat()
+			}
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("{}"))}, nil
+		})},
+	}
+}
+
+func TestJobPreemptsHeartbeat(t *testing.T) {
+	started := make(chan struct{})
+	p := &localPrinter{Printer: agentapi.Printer{PrinterID: "usb"}, sink: stalledStatusSink{started: started}, status: agentapi.Status{State: printer.StateIdle}}
+	a := pollingAgent(p, func() {})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() { a.heartbeat(ctx); close(done) }()
+	<-started
+	var label labelState
+	start := time.Now()
+	label.hold(p)
+	defer label.release(p)
+	if time.Since(start) > time.Second {
+		t.Fatal("job waited for probe timeout")
+	}
+	<-done
+	if p.status.State != printer.StateIdle {
+		t.Fatalf("interrupted probe changed status: %+v", p.status)
+	}
+}
+
+func TestStalledRescanDoesNotStopHeartbeat(t *testing.T) {
+	origList, interval := listUSBFiltered, usbRescanInterval
+	defer func() { listUSBFiltered, usbRescanInterval = origList, interval }()
+	usbRescanInterval = 10 * time.Millisecond
+	started := make(chan struct{}, 2)
+	release := make(chan struct{})
+	listUSBFiltered = func(map[string]bool) ([]usbDevice, error) {
+		started <- struct{}{}
+		<-release
+		return nil, nil
+	}
+	p := &localPrinter{Printer: agentapi.Printer{PrinterID: "usb"}, sink: &orderSink{}}
+	beat := make(chan struct{}, 1)
+	a := pollingAgent(p, func() {
+		select {
+		case beat <- struct{}{}:
+		default:
+		}
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { a.registerAndHeartbeat(ctx); close(done) }()
+	defer func() { cancel(); close(release); <-done }()
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("scan never started")
+	}
+	select {
+	case <-beat:
+	case <-started:
+		t.Fatal("launched overlapping scans")
+	case <-time.After(2 * time.Second):
+		t.Fatal("scan blocked heartbeat")
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("shutdown waited for stalled discovery")
+	}
+}

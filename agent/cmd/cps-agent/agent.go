@@ -101,6 +101,42 @@ type localPrinter struct {
 	// job is held by a connection while it is inside a label, so that a host query from
 	// another connection cannot reach the printer between two pieces of it.
 	job sync.Mutex
+	// Publish the cancellation function atomically with claiming job for a poll.
+	probeMu     sync.Mutex
+	cancelProbe context.CancelFunc
+	waiting     int
+}
+
+// lockJob gives foreground traffic priority without interleaving USB operations.
+func (p *localPrinter) lockJob() {
+	p.probeMu.Lock()
+	p.waiting++
+	if p.cancelProbe != nil {
+		p.cancelProbe()
+	}
+	p.probeMu.Unlock()
+	p.job.Lock()
+	p.probeMu.Lock()
+	p.waiting--
+	p.probeMu.Unlock()
+}
+
+func (p *localPrinter) startProbe(ctx context.Context) (context.Context, bool) {
+	p.probeMu.Lock()
+	defer p.probeMu.Unlock()
+	if p.waiting != 0 || !p.job.TryLock() {
+		return nil, false
+	}
+	ctx, p.cancelProbe = context.WithTimeout(ctx, 3*time.Second)
+	return ctx, true
+}
+
+func (p *localPrinter) endProbe() {
+	p.probeMu.Lock()
+	p.cancelProbe()
+	p.cancelProbe = nil
+	p.job.Unlock()
+	p.probeMu.Unlock()
 }
 
 // profileOf is what a backend's printer is; backends that cannot tell serve Zebras.
@@ -262,11 +298,23 @@ func (a *agent) addBackend(ctx context.Context, b Backend) bool {
 	return true
 }
 
-// rescanUSB looks for newly plugged-in or newly powered-on USB printers without
-// touching any USB device already being served.
-func (a *agent) rescanUSB(ctx context.Context) int {
+// Only discovery runs in the worker. The registration loop owns listener
+// creation, so shutdown cannot race a late scan result.
+func (a *agent) scanUSB(ctx context.Context) <-chan []Backend {
+	results := make(chan []Backend, 1)
+	paths := a.servedUSBPaths()
+	go func() {
+		results <- usbBackendsFiltered(ctx, a.log, paths)
+	}()
+	return results
+}
+
+func (a *agent) addDiscovered(ctx context.Context, backends []Backend) int {
 	added := 0
-	for _, b := range usbBackendsFiltered(ctx, a.log, a.servedUSBPaths()) {
+	for _, b := range backends {
+		if ctx.Err() != nil {
+			break
+		}
 		if a.addBackend(ctx, b) {
 			added++
 		}
@@ -395,7 +443,7 @@ func (a *agent) handle(ctx context.Context, p *localPrinter, conn net.Conn, chun
 		// two pieces lands inside the document (in a ^GF graphic, the printer then drops
 		// the whole label without an error), so it waits for the document to end.
 		if !label.held {
-			p.job.Lock()
+			p.lockJob()
 		}
 		reply, err := p.query(ctx, string(chunk))
 		if !label.held {
@@ -481,7 +529,7 @@ type labelState struct {
 
 func (l *labelState) hold(p *localPrinter) {
 	if !l.held {
-		p.job.Lock()
+		p.lockJob()
 		l.held = true
 	}
 }
@@ -526,6 +574,7 @@ func (a *agent) registerAndHeartbeat(ctx context.Context) {
 	t := time.NewTicker(interval)
 	defer t.Stop()
 
+	var scan <-chan []Backend
 	var rescanC <-chan time.Time
 	if usbRescanInterval > 0 {
 		rt := time.NewTicker(usbRescanInterval)
@@ -539,7 +588,12 @@ func (a *agent) registerAndHeartbeat(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-rescanC:
-			if added := a.rescanUSB(ctx); added > 0 {
+			if scan == nil {
+				scan = a.scanUSB(ctx)
+			}
+		case found := <-scan:
+			scan = nil
+			if added := a.addDiscovered(ctx, found); added > 0 {
 				a.log.Info("discovered new USB printer(s) during rescan", "added", added)
 				if err := a.register(ctx); err != nil {
 					a.log.Warn("registration after USB rescan failed", "err", err)
@@ -621,7 +675,8 @@ func (a *agent) heartbeat(ctx context.Context) {
 	statuses := make(map[string]agentapi.Status, len(printers))
 	for _, p := range printers {
 		// Never interrupt or block an in-flight print job with a heartbeat status probe.
-		if !p.job.TryLock() {
+		stctx, ok := p.startProbe(ctx)
+		if !ok {
 			statuses[p.PrinterID] = agentapi.Status{
 				State:      printer.StatePrinting,
 				ObservedAt: time.Now().UTC(),
@@ -629,10 +684,12 @@ func (a *agent) heartbeat(ctx context.Context) {
 			}
 			continue
 		}
-		stctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		st, err := p.sink.Status(stctx)
-		cancel()
-		p.job.Unlock()
+		interrupted := errors.Is(stctx.Err(), context.Canceled)
+		p.endProbe()
+		if interrupted {
+			continue // Preempted polls say nothing about device health.
+		}
 		if err != nil {
 			st = agentapi.Status{State: printer.StateOffline, ObservedAt: time.Now().UTC(), Detail: err.Error()}
 		}
