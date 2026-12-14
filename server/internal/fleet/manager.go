@@ -468,6 +468,10 @@ func (p *Printer) probe(ctx context.Context) {
 		}
 		// Keep the last good reading visible for troubleshooting.
 		p.mu.Lock()
+		if p.status.ObservedAt.After(st.ObservedAt) {
+			p.mu.Unlock()
+			return
+		}
 		if prev := p.status; !prev.ObservedAt.IsZero() && prev.State != domain.StateUnknown && prev.Raw != "" {
 			st.Raw = prev.Raw
 		}
@@ -478,7 +482,14 @@ func (p *Printer) probe(ctx context.Context) {
 		p.publishStatus(st)
 		return
 	}
+	if st.ObservedAt.IsZero() {
+		st.ObservedAt = time.Now().UTC()
+	}
 	p.mu.Lock()
+	if p.status.ObservedAt.After(st.ObservedAt) {
+		p.mu.Unlock()
+		return
+	}
 	changed := p.status.State != st.State
 	// The status probe says nothing about which job ran last; keep that pointer so a
 	// dashboard opened after the fact still shows the responsible document.
