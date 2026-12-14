@@ -18,6 +18,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/kucial/cloud-print-service/pkg/agentapi"
 )
 
 // fakeRunner stands in for the agent: it runs until cancelled, or until told to exit.
@@ -344,6 +346,73 @@ func TestPanelSettings(t *testing.T) {
 		if w := post(bad); w.Code != http.StatusBadRequest {
 			t.Fatalf("%v accepted: %d", bad, w.Code)
 		}
+	}
+}
+
+func TestPanelResetClearsCredentialAndKeepsConnectionSettings(t *testing.T) {
+	env := newPanelEnv(t)
+	if err := env.sup.Apply(Config{ServerURL: env.server.URL, AgentID: "pc7", Site: "wh1", Token: "agt_lost"}); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "agent started", func() bool { return env.runs.count() == 1 })
+
+	w := env.do("POST", "/api/reset", "", nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("reset: %d %s", w.Code, w.Body)
+	}
+	var st panelState
+	if err := json.Unmarshal(w.Body.Bytes(), &st); err != nil {
+		t.Fatal(err)
+	}
+	if st.Enrolled {
+		t.Fatalf("expected enrolled=false after reset, got %+v", st)
+	}
+	if st.Status.Phase != phaseNeedsSetup {
+		t.Fatalf("phase = %q, want %q", st.Status.Phase, phaseNeedsSetup)
+	}
+	if st.Config.ServerURL != env.server.URL || st.Config.AgentID != "pc7" || st.Config.Site != "wh1" {
+		t.Fatalf("connection settings should be preserved after reset: %+v", st.Config)
+	}
+	cfg, err := loadConfig(env.sup.path)
+	if err != nil || cfg.Token != "" {
+		t.Fatalf("saved config should have empty token: %+v %v", cfg, err)
+	}
+}
+
+func TestAgentUnauthorizedSetsAuthErrorPhase(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, `{"error":{"code":"unauthorized","message":"a valid bearer API key is required"}}`, http.StatusUnauthorized)
+	}))
+	defer srv.Close()
+
+	var logs bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&logs, nil))
+	a, err := newAgent(Config{ServerURL: srv.URL, AgentID: "pc7", Token: "agt_lost"}, "", log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.printers = map[string]*localPrinter{
+		"p1": {Printer: agentapi.Printer{PrinterID: "p1", Model: "Zebra", Port: 19100}},
+	}
+	if err := a.register(context.Background()); err == nil {
+		t.Fatal("expected 401 error from register")
+	}
+	snap := a.Snapshot()
+	if snap.Phase != phaseAuthError {
+		t.Fatalf("phase = %q, want %q", snap.Phase, phaseAuthError)
+	}
+	if !strings.Contains(logs.String(), "401") {
+		t.Fatalf("expected 401 hint in log, got %q", logs.String())
+	}
+}
+
+func TestNonBlockingWriterFlushesBeforeExit(t *testing.T) {
+	var out bytes.Buffer
+	nb := newNonBlockingWriter(&out, 8)
+	_, _ = nb.Write([]byte("enrollment failed\n"))
+	nb.Flush(time.Second)
+	if !strings.Contains(out.String(), "enrollment failed") {
+		t.Fatalf("expected flushed line, got %q", out.String())
 	}
 }
 

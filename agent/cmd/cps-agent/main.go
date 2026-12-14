@@ -36,6 +36,7 @@ import (
 	"runtime"
 	"sync/atomic"
 	"syscall"
+	"time"
 )
 
 // version is stamped by the build; shown in every heartbeat so the fleet view can spot
@@ -71,12 +72,20 @@ func main() {
 	}
 
 	var logOut io.Writer = os.Stdout
+	var nbLog *nonBlockingWriter
 	if !*service {
 		// On a console the agent must never wait for its own output: Windows pauses a
 		// program's writes while text is selected in its window (one click does it), and
 		// a paused log line would stop the heartbeat with it.
 		disableQuickEdit()
-		logOut = newNonBlockingWriter(os.Stdout, 1024)
+		nbLog = newNonBlockingWriter(os.Stdout, 1024)
+		logOut = nbLog
+	}
+	exit := func(code int) {
+		if nbLog != nil {
+			nbLog.Flush(500 * time.Millisecond)
+		}
+		os.Exit(code)
 	}
 	if *service {
 		// Under the service manager there is no console; log next to the config instead.
@@ -104,13 +113,13 @@ func main() {
 	// Uninstall needs no config and no hardware. Install comes after enrollment so the
 	// two can run as one step.
 	if *uninstall {
-		os.Exit(runServiceCommand(log, false, *configPath))
+		exit(runServiceCommand(log, false, *configPath))
 	}
 
 	cfg, err := loadConfig(*configPath)
 	if err != nil && *enroll == "" && !*install {
 		log.Error("cannot load config", "err", err, "hint", "run once with -enroll <token> to create it")
-		os.Exit(1)
+		exit(1)
 	}
 	cfg.defaults()
 	if *site != "" {
@@ -138,20 +147,20 @@ func main() {
 	if *enroll != "" {
 		if err := cfg.enrollWith(context.Background(), *enroll, log); err != nil {
 			log.Error("enrollment failed", "err", err)
-			os.Exit(1)
+			exit(1)
 		}
 		if err := cfg.save(*configPath); err != nil {
 			log.Error("cannot write config", "err", err)
-			os.Exit(1)
+			exit(1)
 		}
 		log.Info("enrolled", "agent_id", cfg.AgentID, "config", *configPath)
 	}
 	if *install {
-		os.Exit(runServiceCommand(log, true, *configPath))
+		exit(runServiceCommand(log, true, *configPath))
 	}
 	if cfg.Token == "" {
 		log.Error("no credential: re-run with -enroll <token>")
-		os.Exit(2)
+		exit(2)
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -160,7 +169,7 @@ func main() {
 	a, err := newAgent(cfg, *configPath, log)
 	if err != nil {
 		log.Error("startup failed", "err", err)
-		os.Exit(1)
+		exit(1)
 	}
 
 	if *service {
@@ -168,13 +177,16 @@ func main() {
 		// handler can report status instead of just starting a goroutine.
 		if err := runAsService(ctx, a, log); err != nil && err != errStopped {
 			log.Error("service failed", "err", err)
-			os.Exit(1)
+			exit(1)
 		}
 		return
 	}
 
 	a.Run(ctx)
 	log.Info("agent stopped")
+	if nbLog != nil {
+		nbLog.Flush(500 * time.Millisecond)
+	}
 }
 
 func defaultConfigPath() string {
@@ -205,12 +217,18 @@ func openServiceLog(path string) (*os.File, error) {
 // waiting, when that writer is stuck. Losing log lines is better than losing heartbeats.
 type nonBlockingWriter struct {
 	lines   chan []byte
+	done    chan struct{}
+	closed  atomic.Bool
 	dropped atomic.Int64
 }
 
 func newNonBlockingWriter(w io.Writer, buffer int) *nonBlockingWriter {
-	nb := &nonBlockingWriter{lines: make(chan []byte, buffer)}
+	nb := &nonBlockingWriter{
+		lines: make(chan []byte, buffer),
+		done:  make(chan struct{}),
+	}
 	go func() {
+		defer close(nb.done)
 		for line := range nb.lines {
 			if n := nb.dropped.Swap(0); n > 0 {
 				fmt.Fprintf(w, "(%d log lines dropped while the console was paused)\n", n)
@@ -222,6 +240,9 @@ func newNonBlockingWriter(w io.Writer, buffer int) *nonBlockingWriter {
 }
 
 func (nb *nonBlockingWriter) Write(p []byte) (int, error) {
+	if nb.closed.Load() {
+		return len(p), nil
+	}
 	line := append([]byte(nil), p...) // slog reuses its buffer
 	select {
 	case nb.lines <- line:
@@ -229,4 +250,17 @@ func (nb *nonBlockingWriter) Write(p []byte) (int, error) {
 		nb.dropped.Add(1)
 	}
 	return len(p), nil
+}
+
+// Flush drains queued log lines up to timeout so short-lived CLI commands (such as
+// -enroll errors) do not exit before printing their final error message.
+func (nb *nonBlockingWriter) Flush(timeout time.Duration) {
+	if !nb.closed.CompareAndSwap(false, true) {
+		return
+	}
+	close(nb.lines)
+	select {
+	case <-nb.done:
+	case <-time.After(timeout):
+	}
 }

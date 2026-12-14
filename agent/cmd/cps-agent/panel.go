@@ -66,6 +66,7 @@ func (p *panel) Handler() http.Handler {
 	mux.HandleFunc("GET /api/state", p.state)
 	mux.HandleFunc("POST /api/enroll", p.enrollHandler)
 	mux.HandleFunc("POST /api/config", p.config)
+	mux.HandleFunc("POST /api/reset", p.resetHandler)
 	return p.guard(mux)
 }
 
@@ -174,6 +175,15 @@ func (p *panel) config(w http.ResponseWriter, r *http.Request) {
 	p.save(w, r, req)
 }
 
+func (p *panel) resetHandler(w http.ResponseWriter, r *http.Request) {
+	if err := p.sup.Reset(); err != nil {
+		p.log.Error("cannot clear agent credential", "err", err)
+		panelError(w, http.StatusInternalServerError, "cannot clear credential: "+err.Error())
+		return
+	}
+	p.state(w, r)
+}
+
 // save validates the form, enrolls when a token was given, and restarts the agent.
 func (p *panel) save(w http.ResponseWriter, r *http.Request, req configRequest) {
 	cfg := p.current()
@@ -193,6 +203,7 @@ func (p *panel) save(w http.ResponseWriter, r *http.Request, req configRequest) 
 		defer cancel()
 		cfg.Token = ""
 		if err := p.enroll(ctx, &cfg, token); err != nil {
+			p.log.Warn("enrollment from panel failed", "err", err, "server", cfg.ServerURL)
 			panelError(w, http.StatusBadGateway, err.Error())
 			return
 		}

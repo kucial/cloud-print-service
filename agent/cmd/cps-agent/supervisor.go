@@ -197,6 +197,34 @@ func (s *supervisor) Apply(cfg Config) error {
 	return nil
 }
 
+// Reset stops the running agent and clears the saved credential so the panel returns to
+// the setup form (keeping server_url, site, and agent_id pre-filled for re-enrollment).
+func (s *supervisor) Reset() error {
+	s.applying.Lock()
+	defer s.applying.Unlock()
+	s.mu.Lock()
+	stop, done := s.stop, s.done
+	s.mu.Unlock()
+	if stop != nil {
+		s.wakeUp()
+		stop()
+		<-done
+	}
+	cfg, err := loadConfig(s.path)
+	if err == nil {
+		cfg.Token = ""
+		if err := cfg.save(s.path); err != nil {
+			return err
+		}
+	}
+	s.set(phaseNeedsSetup, "")
+	s.log.Info("agent credential cleared; waiting for re-enrollment")
+	if stop == nil {
+		s.wakeUp()
+	}
+	return nil
+}
+
 func (s *supervisor) wakeUp() {
 	select {
 	case s.wake <- struct{}{}:

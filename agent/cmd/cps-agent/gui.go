@@ -182,6 +182,8 @@ func trayLine(st supervisorState) string {
 		return "not set up: open the panel"
 	case phaseBlocked:
 		return "not running: the Windows service serves this PC"
+	case phaseAuthError:
+		return "credential rejected (401): open panel to re-enroll"
 	case phaseError:
 		return "cannot reach the server"
 	default:

@@ -43,6 +43,7 @@ const (
 	phaseStarting   = "starting"
 	phaseNoPrinters = "no_printers"
 	phaseConnected  = "connected"
+	phaseAuthError  = "auth_error"
 	phaseError      = "error"
 )
 
@@ -500,7 +501,12 @@ func (a *agent) register(ctx context.Context) error {
 	}
 	var out agentapi.RegisterResponse // Token is present only on the first registration
 	if err := a.post(ctx, agentapi.PathRegister, payload, &out); err != nil {
-		a.setStatus(phaseError, err)
+		if isUnauthorized(err) {
+			a.setStatus(phaseAuthError, err)
+			a.log.Error("server rejected agent credential (401); re-enroll with a new token", "err", err)
+		} else {
+			a.setStatus(phaseError, err)
+		}
 		return err
 	}
 	if out.Token != "" && out.Token != a.token() {
@@ -545,8 +551,13 @@ func (a *agent) heartbeat(ctx context.Context) {
 
 	payload := agentapi.HeartbeatRequest{AgentID: a.cfg.AgentID, Status: statuses}
 	if err := a.post(ctx, agentapi.PathHeartbeat, payload, nil); err != nil {
-		a.log.Warn("heartbeat failed", "err", err)
-		a.setStatus(phaseError, err)
+		if isUnauthorized(err) {
+			a.log.Error("heartbeat rejected (401); re-enroll with a new token", "err", err)
+			a.setStatus(phaseAuthError, err)
+		} else {
+			a.log.Warn("heartbeat failed", "err", err)
+			a.setStatus(phaseError, err)
+		}
 		return
 	}
 	now := time.Now()
@@ -616,6 +627,21 @@ func (a *agent) maybeRefreshToken(ctx context.Context, renewBefore time.Duration
 	return nil
 }
 
+type httpStatusError struct {
+	path string
+	code int
+	body string
+}
+
+func (e *httpStatusError) Error() string {
+	return fmt.Sprintf("%s -> %d: %s", e.path, e.code, e.body)
+}
+
+func isUnauthorized(err error) bool {
+	var he *httpStatusError
+	return errors.As(err, &he) && he.code == http.StatusUnauthorized
+}
+
 func (a *agent) get(ctx context.Context, path string, out any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.cfg.ServerURL+path, nil)
 	if err != nil {
@@ -628,7 +654,7 @@ func (a *agent) get(ctx context.Context, path string, out any) error {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
-		return fmt.Errorf("%s -> %d: %s", path, resp.StatusCode, readAllLimited(resp))
+		return &httpStatusError{path: path, code: resp.StatusCode, body: readAllLimited(resp)}
 	}
 	if out != nil {
 		return jsonUnmarshal(resp.Body, out)
@@ -660,7 +686,7 @@ func (a *agent) post(ctx context.Context, path string, payload any, out any) err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
-		return fmt.Errorf("%s -> %d: %s", path, resp.StatusCode, readAllLimited(resp))
+		return &httpStatusError{path: path, code: resp.StatusCode, body: readAllLimited(resp)}
 	}
 	if out != nil {
 		return jsonUnmarshal(resp.Body, out)
