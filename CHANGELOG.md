@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v0.1.9] - 2026-12-14
+
+### Added
+- `cps-agent`: USB `~HI` probe retry (up to 3 attempts with 1s backoff) and periodic 30s background USB rescan to pick up newly powered-on or newly plugged-in printers without disturbing active ones.
+- `cps-agent`: idempotent Windows `-install` (stops, updates binary/config path and firewall rule, and restarts an existing service in place without needing `-uninstall`) and CLI `-server` flag.
+- Runtime 10 MB log rotation in both `cps` (`log_file`) and `cps-agent` (`agent.log`).
+
+### Fixed
+- `cps-agent`: Windows `-uninstall` waits for SCM to stop and remove the service entry (preventing `ERROR_SERVICE_MARKED_FOR_DELETE`); `-install` resolves `-config` to an absolute path and rolls back on start failure.
+- `cps-agent`: write CRLF (`\r\n`) line endings to `agent.log` on Windows for Windows 7 Notepad compatibility, and fix concurrent `Write`/`Flush` race in `nonBlockingWriter`.
+
 ## [v0.1.8] - 2026-12-14
 
 ### Added
@@ -95,7 +106,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Edge agent (`cps-agent`) for USB printers across Linux, macOS, Windows (service + GUI), and ASUS routers, plus mDNS LAN discovery and adoption.
 - Embedded operator panel (`/ui/`), OpenAPI 3.0 docs (`/docs/`, `/openapi.yaml`, `/openapi.json`), bilingual project site (`site/`), and GitHub Release / GHCR publishing workflow.
 
-[Unreleased]: https://github.com/kucial/cloud-print-service/compare/v0.1.8...HEAD
+[Unreleased]: https://github.com/kucial/cloud-print-service/compare/v0.1.9...HEAD
+[v0.1.9]: https://github.com/kucial/cloud-print-service/compare/v0.1.8...v0.1.9
 [v0.1.8]: https://github.com/kucial/cloud-print-service/compare/v0.1.7...v0.1.8
 [v0.1.7]: https://github.com/kucial/cloud-print-service/compare/v0.1.6...v0.1.7
 [v0.1.6]: https://github.com/kucial/cloud-print-service/compare/v0.1.5...v0.1.6
