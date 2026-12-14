@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v0.1.8] - 2026-12-14
+
+### Added
+- `cps-agent` desktop GUI: distinct **Credential rejected (401)** (`auth_error`) phase, red status banner with actionable hint, **Re-enroll…** shortcut, and **Reset credential** (`POST /api/reset`) action to clear a stale token while preserving server/site/agent settings.
+
+### Fixed
+- `fleet`: prevent delayed background status probes (`p.probe`) from overwriting newer `ObservedAt` status observations from `ApplyStatus` (eliminating a race in `TestTogglePrinterEnabled`).
+- `cps-agent`: flush buffered CLI logs before `os.Exit` so `-enroll` and startup errors are never dropped silently, and log failed panel enrollment attempts to `agent.log` / Recent log.
+
 ## [v0.1.7] - 2026-12-11
 
 ### Added
@@ -86,7 +95,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Edge agent (`cps-agent`) for USB printers across Linux, macOS, Windows (service + GUI), and ASUS routers, plus mDNS LAN discovery and adoption.
 - Embedded operator panel (`/ui/`), OpenAPI 3.0 docs (`/docs/`, `/openapi.yaml`, `/openapi.json`), bilingual project site (`site/`), and GitHub Release / GHCR publishing workflow.
 
-[Unreleased]: https://github.com/kucial/cloud-print-service/compare/v0.1.7...HEAD
+[Unreleased]: https://github.com/kucial/cloud-print-service/compare/v0.1.8...HEAD
+[v0.1.8]: https://github.com/kucial/cloud-print-service/compare/v0.1.7...v0.1.8
 [v0.1.7]: https://github.com/kucial/cloud-print-service/compare/v0.1.6...v0.1.7
 [v0.1.6]: https://github.com/kucial/cloud-print-service/compare/v0.1.5...v0.1.6
 [v0.1.5]: https://github.com/kucial/cloud-print-service/compare/v0.1.4...v0.1.5
