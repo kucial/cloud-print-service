@@ -609,18 +609,35 @@ func (a *agent) register(ctx context.Context) error {
 }
 
 func (a *agent) heartbeat(ctx context.Context) {
-	statuses := map[string]agentapi.Status{}
+	// Copy the printer list under RLock so USB status I/O never blocks setStatus,
+	// persistToken, or addBackend.
 	a.mu.RLock()
-	for id, p := range a.printers {
+	printers := make([]*localPrinter, 0, len(a.printers))
+	for _, p := range a.printers {
+		printers = append(printers, p)
+	}
+	a.mu.RUnlock()
+
+	statuses := make(map[string]agentapi.Status, len(printers))
+	for _, p := range printers {
+		// Never interrupt or block an in-flight print job with a heartbeat status probe.
+		if !p.job.TryLock() {
+			statuses[p.PrinterID] = agentapi.Status{
+				State:      printer.StatePrinting,
+				ObservedAt: time.Now().UTC(),
+				Detail:     "print job in progress",
+			}
+			continue
+		}
 		stctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		st, err := p.sink.Status(stctx)
 		cancel()
+		p.job.Unlock()
 		if err != nil {
 			st = agentapi.Status{State: printer.StateOffline, ObservedAt: time.Now().UTC(), Detail: err.Error()}
 		}
-		statuses[id] = st
+		statuses[p.PrinterID] = st
 	}
-	a.mu.RUnlock()
 
 	a.mu.Lock()
 	for id, st := range statuses {

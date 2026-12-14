@@ -121,13 +121,19 @@ func openLibusb(want string, index int) (*libusbPort, error) {
 }
 
 func listUSBPrinters() ([]usbDevice, error) {
+	return listUSBPrintersFiltered(nil)
+}
+
+func listUSBPrintersFiltered(skipPaths map[string]bool) ([]usbDevice, error) {
 	var out []usbDevice
 	for i := 0; i < 16; i++ {
 		p, err := openLibusb("", i)
 		if err != nil {
 			break
 		}
-		out = append(out, usbDevice{Path: p.key, Key: p.key, ID1284: p.id1284, WriteOnly: p.in == 0})
+		if !skipPaths[p.key] {
+			out = append(out, usbDevice{Path: p.key, Key: p.key, ID1284: p.id1284, WriteOnly: p.in == 0})
+		}
 		p.Close()
 	}
 	return out, nil

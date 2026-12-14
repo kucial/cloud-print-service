@@ -18,12 +18,19 @@ import (
 // writable. The agent's user needs access to it (group lp on most distributions).
 
 func listUSBPrinters() ([]usbDevice, error) {
+	return listUSBPrintersFiltered(nil)
+}
+
+func listUSBPrintersFiltered(skipPaths map[string]bool) ([]usbDevice, error) {
 	paths, err := filepath.Glob("/dev/usb/lp*")
 	if err != nil {
 		return nil, err
 	}
 	var out []usbDevice
 	for _, p := range paths {
+		if skipPaths[p] {
+			continue
+		}
 		base := filepath.Base(p)
 		d := usbDevice{Path: p, Key: sysfsSerial(base)}
 		if d.Key == "" {

@@ -82,13 +82,17 @@ var guidUSBPrint = windows.GUID{
 const ioctlUSBPrintGet1284ID = 0x220034
 
 func listUSBPrinters() ([]usbDevice, error) {
+	return listUSBPrintersFiltered(nil)
+}
+
+func listUSBPrintersFiltered(skipPaths map[string]bool) ([]usbDevice, error) {
 	paths, err := listDeviceInterfaces(&guidUSBPrint, windows.CM_GET_DEVICE_INTERFACE_LIST_PRESENT)
 	if err != nil {
 		return nil, err
 	}
 	var out []usbDevice
 	for _, p := range paths {
-		if p == "" {
+		if p == "" || skipPaths[p] {
 			continue
 		}
 		d := usbDevice{Path: p, Key: instanceKey(p)}

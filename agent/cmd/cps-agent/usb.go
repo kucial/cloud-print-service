@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -50,6 +51,7 @@ var errNoReply = errors.New("no reply")
 var (
 	openUSB            = openUSBPort
 	listUSB            = listUSBPrinters
+	listUSBFiltered    func(skipPaths map[string]bool) ([]usbDevice, error)
 	usbProbeAttempts   = 3
 	usbProbeRetryDelay = 1 * time.Second
 )
@@ -106,18 +108,43 @@ func (u *usbPrinter) query(ctx context.Context, cmd string) (string, error) {
 	}
 	defer port.Close()
 
+	capTimeout := func(def time.Duration) time.Duration {
+		if d, ok := ctx.Deadline(); ok {
+			left := time.Until(d)
+			if left <= 0 {
+				return 0
+			}
+			if left < def {
+				return left
+			}
+		}
+		return def
+	}
+
 	// A reply that arrived after an earlier query gave up would otherwise be read as
 	// the answer to this one.
 	drain := make([]byte, 512)
 	for i := 0; i < 8; i++ {
-		if n, _ := port.Read(drain, 30*time.Millisecond); n == 0 {
+		dt := capTimeout(30 * time.Millisecond)
+		if dt <= 0 {
+			return "", errUSBTimeout
+		}
+		if n, _ := port.Read(drain, dt); n == 0 {
 			break
 		}
 	}
-	if _, err := port.Write([]byte(cmd), 3*time.Second); err != nil {
+	wt := capTimeout(3 * time.Second)
+	if wt <= 0 {
+		return "", errUSBTimeout
+	}
+	if _, err := port.Write([]byte(cmd), wt); err != nil {
 		return "", err
 	}
-	return readReply(port.Read, cmd, 3*time.Second)
+	rt := capTimeout(3 * time.Second)
+	if rt <= 0 {
+		return "", errUSBTimeout
+	}
+	return readReply(port.Read, cmd, rt)
 }
 
 type usbSink struct{ u *usbPrinter }
@@ -152,6 +179,10 @@ func (s *usbSink) Close() error { return nil }
 // own language, an Epson inkjet is taken at its id's word. A device the id does not
 // place is tried as a Zebra, unless the id rules that out: ~HI to another maker's
 // printer can come out as a printed page.
+func isDefaultListUSB() bool {
+	return reflect.ValueOf(listUSB).Pointer() == reflect.ValueOf(listUSBPrinters).Pointer()
+}
+
 func usbBackends(ctx context.Context, log *slog.Logger) []Backend {
 	return usbBackendsFiltered(ctx, log, nil)
 }
@@ -159,7 +190,18 @@ func usbBackends(ctx context.Context, log *slog.Logger) []Backend {
 // usbBackendsFiltered discovers USB printers, skipping any device path already in
 // skipPaths so periodic rescans never probe or disturb an actively served printer.
 func usbBackendsFiltered(ctx context.Context, log *slog.Logger, skipPaths map[string]bool) []Backend {
-	devs, err := listUSB()
+	var (
+		devs []usbDevice
+		err  error
+	)
+	switch {
+	case listUSBFiltered != nil:
+		devs, err = listUSBFiltered(skipPaths)
+	case len(skipPaths) > 0 && isDefaultListUSB():
+		devs, err = listUSBPrintersFiltered(skipPaths)
+	default:
+		devs, err = listUSB()
+	}
 	if err != nil {
 		log.Warn("cannot list USB printers", "err", err)
 		return nil

@@ -11,6 +11,8 @@ import (
 
 func listUSBPrinters() ([]usbDevice, error) { return nil, nil }
 
+func listUSBPrintersFiltered(map[string]bool) ([]usbDevice, error) { return nil, nil }
+
 func openUSBPort(string) (usbPort, error) {
 	return nil, errors.New("USB printers are supported on Windows and Linux only")
 }

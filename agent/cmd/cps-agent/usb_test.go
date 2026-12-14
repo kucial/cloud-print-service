@@ -4,11 +4,13 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"net/http"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/kucial/cloud-print-service/pkg/agentapi"
 	"github.com/kucial/cloud-print-service/pkg/printer"
 )
 
@@ -289,3 +291,86 @@ func TestUSBRescanPicksUpLatePrinterWithoutDisturbingServed(t *testing.T) {
 		t.Fatalf("printerCount = %d, want 2", a.printerCount())
 	}
 }
+
+func TestHeartbeatSkipsBusyPrinterWithoutBlockingUSB(t *testing.T) {
+	origOpen := openUSB
+	t.Cleanup(func() { openUSB = origOpen })
+
+	opened := 0
+	openUSB = func(string) (usbPort, error) {
+		opened++
+		return (&fakePrinter{}).open("")
+	}
+
+	u := &usbPrinter{dev: usbDevice{Path: "p1", Key: "SER1"}, profile: zebraProfile}
+	sink, _ := u.Open(context.Background())
+
+	a := &agent{
+		cfg: Config{ServerURL: "http://127.0.0.1:1", AgentID: "pc7", Token: "tok"},
+		log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		cli: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{}`))}, nil
+		})},
+		printers: map[string]*localPrinter{
+			"pc7-SER1": {
+				Printer: agentapi.Printer{PrinterID: "pc7-SER1"},
+				profile: zebraProfile,
+				backend: u,
+				sink:    sink,
+			},
+		},
+	}
+
+	// Hold p.job to simulate an in-flight print job.
+	p := a.printers["pc7-SER1"]
+	p.job.Lock()
+	a.heartbeat(context.Background())
+	p.job.Unlock()
+
+	if opened != 0 {
+		t.Fatalf("heartbeat touched USB while print job was active (opened=%d)", opened)
+	}
+	if p.status.State != printer.StatePrinting {
+		t.Fatalf("status while busy = %q, want %q", p.status.State, printer.StatePrinting)
+	}
+}
+
+func TestUSBQueryRespectsContextDeadline(t *testing.T) {
+	origOpen := openUSB
+	t.Cleanup(func() { openUSB = origOpen })
+
+	var sawWriteTimeout time.Duration
+	openUSB = func(string) (usbPort, error) {
+		return &timeoutRecordPort{onWrite: func(d time.Duration) { sawWriteTimeout = d }}, nil
+	}
+
+	u := &usbPrinter{dev: usbDevice{Path: "p1", Key: "SER1"}, profile: zebraProfile}
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Millisecond)
+	defer cancel()
+
+	start := time.Now()
+	_, err := u.query(ctx, printer.CmdHostStatus)
+	elapsed := time.Since(start)
+	if err == nil {
+		t.Fatal("expected timeout error")
+	}
+	if sawWriteTimeout <= 0 || sawWriteTimeout > 150*time.Millisecond {
+		t.Fatalf("write timeout = %v, want <= 150ms (honoring ctx deadline)", sawWriteTimeout)
+	}
+	if elapsed > 500*time.Millisecond {
+		t.Fatalf("query took %v, ignored 120ms ctx deadline", elapsed)
+	}
+}
+
+type timeoutRecordPort struct {
+	onWrite func(time.Duration)
+}
+
+func (p *timeoutRecordPort) Write(_ []byte, d time.Duration) (int, error) {
+	if p.onWrite != nil {
+		p.onWrite(d)
+	}
+	return 0, errUSBTimeout
+}
+func (p *timeoutRecordPort) Read(_ []byte, _ time.Duration) (int, error) { return 0, errUSBTimeout }
+func (p *timeoutRecordPort) Close() error                                { return nil }
