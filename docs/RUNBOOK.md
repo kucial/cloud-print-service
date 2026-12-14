@@ -80,6 +80,13 @@ two.
   app.js until it reloads).
 - Agents report their version in every heartbeat; the panel's Agents view shows it, so a
   mixed-version rollout is visible, not a mystery.
+- **Windows service agents:** `net stop cps-agent` → replace `cps-agent.exe` → `net start cps-agent`
+  (or run `cps-agent.exe -install` as Administrator to update the binary path and restart in
+  place without `-uninstall`). `agent.json` is kept, so no re-enrollment is needed. If
+  uninstalling manually, close `services.msc` first so SCM does not hold the service in
+  `MARKED_FOR_DELETE`.
+- **Windows desktop GUI agents:** Quit from the tray icon, replace `cps-agent-gui.exe`, and
+  start it again.
 
 ## Operator checklist for a new site
 

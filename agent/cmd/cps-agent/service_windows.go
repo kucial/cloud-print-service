@@ -9,7 +9,9 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sync"
+	"syscall"
 	"time"
 
 	"golang.org/x/sys/windows"
@@ -43,11 +45,31 @@ func runServiceCommand(log *slog.Logger, install bool, configPath string) int {
 	return 0
 }
 
+func stopService(s *mgr.Service) {
+	// Always wait for the service to reach Stopped — even if Control(Stop) returns an
+	// error because it is already StopPending or StartPending.
+	if st, err := s.Query(); err == nil && st.State != svc.Stopped {
+		_, _ = s.Control(svc.Stop)
+		for i := 0; i < 30; i++ {
+			st, err = s.Query()
+			if err != nil || st.State == svc.Stopped {
+				break
+			}
+			time.Sleep(500 * time.Millisecond)
+		}
+	}
+}
+
 func installService(log *slog.Logger, configPath string) error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
 	}
+	absConfig, err := filepath.Abs(configPath)
+	if err != nil {
+		return err
+	}
+	configPath = absConfig
 	if _, err := os.Stat(configPath); err != nil {
 		return fmt.Errorf("config %s: %w (enroll first: cps-agent -enroll <token> -config %s)", configPath, err, configPath)
 	}
@@ -57,20 +79,43 @@ func installService(log *slog.Logger, configPath string) error {
 	}
 	defer m.Disconnect()
 
-	if s, err := m.OpenService(serviceName); err == nil {
-		s.Close()
-		return fmt.Errorf("service %q already exists; run -uninstall first", serviceName)
+	var s *mgr.Service
+	created := false
+	if existing, err := m.OpenService(serviceName); err == nil {
+		s = existing
+		stopService(s)
+		cfg, err := s.Config()
+		if err != nil {
+			_ = s.Close()
+			return fmt.Errorf("read existing service config: %w", err)
+		}
+		cfg.BinaryPathName = syscall.EscapeArg(exe) + " -service -config " + syscall.EscapeArg(configPath)
+		cfg.DisplayName = serviceDisplay
+		cfg.Description = serviceDesc
+		cfg.StartType = mgr.StartAutomatic
+		cfg.DelayedAutoStart = true
+		if err := s.UpdateConfig(cfg); err != nil {
+			_ = s.Close()
+			if errors.Is(err, windows.ERROR_SERVICE_MARKED_FOR_DELETE) {
+				return fmt.Errorf("service %q is still being removed by Windows; close Services (services.msc) if open and retry: %w", serviceName, err)
+			}
+			return fmt.Errorf("update existing service config: %w", err)
+		}
+	} else {
+		s, err = m.CreateService(serviceName, exe, mgr.Config{
+			DisplayName:      serviceDisplay,
+			Description:      serviceDesc,
+			StartType:        mgr.StartAutomatic,
+			DelayedAutoStart: true, // let the network and printer drivers come up first
+		}, "-service", "-config", configPath)
+		if err != nil {
+			if errors.Is(err, windows.ERROR_SERVICE_MARKED_FOR_DELETE) {
+				return fmt.Errorf("service %q is still being removed by Windows; close Services (services.msc) if open and retry: %w", serviceName, err)
+			}
+			return err
+		}
+		created = true
 	}
-	s, err := m.CreateService(serviceName, exe, mgr.Config{
-		DisplayName:      serviceDisplay,
-		Description:      serviceDesc,
-		StartType:        mgr.StartAutomatic,
-		DelayedAutoStart: true, // let the network and printer drivers come up first
-	}, "-service", "-config", configPath)
-	if err != nil {
-		return err
-	}
-	defer s.Close()
 
 	// The agent exits when it finds no printer (unplugged at boot); restart it so a
 	// printer that comes back is picked up without a visit to the PC.
@@ -79,8 +124,9 @@ func installService(log *slog.Logger, configPath string) error {
 		log.Warn("could not set service recovery actions", "err", err)
 	}
 
-	// The server dials in to the agent's per-printer ports; allow that for this program
-	// only, rather than opening a port range.
+	// Replace any previous firewall rule so re-installing from a new path doesn't leave
+	// duplicates or stale executable paths behind.
+	_ = exec.Command("netsh", "advfirewall", "firewall", "delete", "rule", "name="+firewallRule).Run()
 	if out, err := exec.Command("netsh", "advfirewall", "firewall", "add", "rule",
 		"name="+firewallRule, "dir=in", "action=allow", "program="+exe, "enable=yes",
 		"profile=domain,private").CombinedOutput(); err != nil {
@@ -88,9 +134,22 @@ func installService(log *slog.Logger, configPath string) error {
 	}
 
 	if err := s.Start(); err != nil {
-		return fmt.Errorf("installed but not started: %w", err)
+		if created {
+			_ = s.Delete()
+			_ = exec.Command("netsh", "advfirewall", "firewall", "delete", "rule", "name="+firewallRule).Run()
+		}
+		_ = s.Close()
+		if created {
+			return fmt.Errorf("installed but failed to start (rolled back): %w", err)
+		}
+		return fmt.Errorf("updated service but failed to start: %w", err)
 	}
-	log.Info("service installed and started", "name", serviceName, "config", configPath, "log", serviceLogPath(configPath))
+	_ = s.Close()
+	if created {
+		log.Info("service installed and started", "name", serviceName, "config", configPath, "log", serviceLogPath(configPath))
+	} else {
+		log.Info("service updated and restarted", "name", serviceName, "config", configPath, "log", serviceLogPath(configPath))
+	}
 	return nil
 }
 
@@ -104,18 +163,21 @@ func uninstallService(log *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("service %q is not installed", serviceName)
 	}
-	defer s.Close()
 
-	if st, err := s.Control(svc.Stop); err == nil {
-		for i := 0; i < 20 && st.State != svc.Stopped; i++ {
-			time.Sleep(500 * time.Millisecond)
-			if st, err = s.Query(); err != nil {
-				break
-			}
-		}
-	}
+	stopService(s)
 	if err := s.Delete(); err != nil {
+		_ = s.Close()
 		return err
+	}
+	// Close our handle immediately so SCM can finish removing the service entry.
+	_ = s.Close()
+	for i := 0; i < 20; i++ {
+		chk, err := m.OpenService(serviceName)
+		if err != nil {
+			break
+		}
+		_ = chk.Close()
+		time.Sleep(250 * time.Millisecond)
 	}
 	_ = exec.Command("netsh", "advfirewall", "firewall", "delete", "rule", "name="+firewallRule).Run()
 	log.Info("service removed", "name", serviceName)

@@ -34,6 +34,8 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -50,6 +52,7 @@ var guiMain func(configPath string) int
 func main() {
 	var (
 		configPath = flag.String("config", defaultConfigPath(), "agent config file")
+		server     = flag.String("server", "", "override the server URL from config")
 		enroll     = flag.String("enroll", "", "one-time enrollment token (first run only)")
 		site       = flag.String("site", "", "override the site from config")
 		id         = flag.String("id", "", "override the agent id (default: hostname)")
@@ -122,6 +125,13 @@ func main() {
 		exit(1)
 	}
 	cfg.defaults()
+	if *server != "" {
+		cfg.ServerURL = *server
+	} else if *enroll != "" {
+		if v := os.Getenv("CPS_AGENT_SERVER"); v != "" {
+			cfg.ServerURL = v
+		}
+	}
 	if *site != "" {
 		cfg.Site = *site
 	}
@@ -206,43 +216,134 @@ func serviceLogPath(configPath string) string {
 // maxServiceLog caps the service log; one previous file is kept as agent.log.1.
 const maxServiceLog = 10 << 20
 
-func openServiceLog(path string) (*os.File, error) {
-	if fi, err := os.Stat(path); err == nil && fi.Size() > maxServiceLog {
+// rotatingLogFile appends to a log file and rotates to <path>.1 at runtime whenever
+// maxBytes is reached. When crlf is true (Windows), bare \n is normalized to \r\n so
+// legacy Windows 7 Notepad renders one log entry per line.
+type rotatingLogFile struct {
+	mu       sync.Mutex
+	path     string
+	maxBytes int64
+	crlf     bool
+	f        *os.File
+	size     int64
+}
+
+func openServiceLog(path string) (*rotatingLogFile, error) {
+	return openRotatingLog(path, maxServiceLog, runtime.GOOS == "windows")
+}
+
+func openRotatingLog(path string, maxBytes int64, crlf bool) (*rotatingLogFile, error) {
+	if fi, err := os.Stat(path); err == nil && maxBytes > 0 && fi.Size() > maxBytes {
+		_ = os.Remove(path + ".1")
 		_ = os.Rename(path, path+".1")
 	}
-	return os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	var size int64
+	if fi, err := f.Stat(); err == nil {
+		size = fi.Size()
+	}
+	return &rotatingLogFile{path: path, maxBytes: maxBytes, crlf: crlf, f: f, size: size}, nil
+}
+
+func (r *rotatingLogFile) Write(p []byte) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.f == nil {
+		return 0, os.ErrClosed
+	}
+	out := p
+	if r.crlf {
+		out = toCRLF(p)
+	}
+	if r.maxBytes > 0 && r.size > 0 && r.size+int64(len(out)) > r.maxBytes {
+		if err := r.rotateLocked(); err != nil {
+			return 0, err
+		}
+	}
+	n, err := r.f.Write(out)
+	r.size += int64(n)
+	if err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}
+
+func (r *rotatingLogFile) rotateLocked() error {
+	_ = r.f.Close()
+	r.f = nil
+	_ = os.Remove(r.path + ".1")
+	_ = os.Rename(r.path, r.path+".1")
+	f, err := os.OpenFile(r.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return err
+	}
+	r.f = f
+	r.size = 0
+	return nil
+}
+
+func (r *rotatingLogFile) Close() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.f == nil {
+		return nil
+	}
+	err := r.f.Close()
+	r.f = nil
+	return err
+}
+
+// toCRLF converts bare LF (\n) to CRLF (\r\n) without doubling existing \r\n.
+func toCRLF(p []byte) []byte {
+	s := strings.ReplaceAll(string(p), "\r\n", "\n")
+	return []byte(strings.ReplaceAll(s, "\n", "\r\n"))
 }
 
 // nonBlockingWriter hands lines to a background writer and drops them, rather than
 // waiting, when that writer is stuck. Losing log lines is better than losing heartbeats.
 type nonBlockingWriter struct {
 	lines   chan []byte
-	done    chan struct{}
-	closed  atomic.Bool
+	flush   chan chan struct{}
 	dropped atomic.Int64
 }
 
 func newNonBlockingWriter(w io.Writer, buffer int) *nonBlockingWriter {
 	nb := &nonBlockingWriter{
 		lines: make(chan []byte, buffer),
-		done:  make(chan struct{}),
+		flush: make(chan chan struct{}, 1),
+	}
+	drain := func(line []byte) {
+		if n := nb.dropped.Swap(0); n > 0 {
+			fmt.Fprintf(w, "(%d log lines dropped while the console was paused)\n", n)
+		}
+		_, _ = w.Write(line)
 	}
 	go func() {
-		defer close(nb.done)
-		for line := range nb.lines {
-			if n := nb.dropped.Swap(0); n > 0 {
-				fmt.Fprintf(w, "(%d log lines dropped while the console was paused)\n", n)
+		for {
+			select {
+			case line := <-nb.lines:
+				drain(line)
+			case ack := <-nb.flush:
+				for {
+					select {
+					case line := <-nb.lines:
+						drain(line)
+					default:
+						close(ack)
+						goto next
+					}
+				}
+			next:
 			}
-			_, _ = w.Write(line)
 		}
 	}()
 	return nb
 }
 
 func (nb *nonBlockingWriter) Write(p []byte) (int, error) {
-	if nb.closed.Load() {
-		return len(p), nil
-	}
 	line := append([]byte(nil), p...) // slog reuses its buffer
 	select {
 	case nb.lines <- line:
@@ -253,14 +354,17 @@ func (nb *nonBlockingWriter) Write(p []byte) (int, error) {
 }
 
 // Flush drains queued log lines up to timeout so short-lived CLI commands (such as
-// -enroll errors) do not exit before printing their final error message.
+// -enroll errors) do not exit before printing their final error message. Safe to call
+// concurrently with Write() and safe to call more than once.
 func (nb *nonBlockingWriter) Flush(timeout time.Duration) {
-	if !nb.closed.CompareAndSwap(false, true) {
+	ack := make(chan struct{})
+	select {
+	case nb.flush <- ack:
+	case <-time.After(timeout):
 		return
 	}
-	close(nb.lines)
 	select {
-	case <-nb.done:
+	case <-ack:
 	case <-time.After(timeout):
 	}
 }

@@ -48,8 +48,10 @@ var errNoReply = errors.New("no reply")
 
 // openUSB and listUSB are swapped out by tests.
 var (
-	openUSB = openUSBPort
-	listUSB = listUSBPrinters
+	openUSB            = openUSBPort
+	listUSB            = listUSBPrinters
+	usbProbeAttempts   = 3
+	usbProbeRetryDelay = 1 * time.Second
 )
 
 type usbPrinter struct {
@@ -151,6 +153,12 @@ func (s *usbSink) Close() error { return nil }
 // place is tried as a Zebra, unless the id rules that out: ~HI to another maker's
 // printer can come out as a printed page.
 func usbBackends(ctx context.Context, log *slog.Logger) []Backend {
+	return usbBackendsFiltered(ctx, log, nil)
+}
+
+// usbBackendsFiltered discovers USB printers, skipping any device path already in
+// skipPaths so periodic rescans never probe or disturb an actively served printer.
+func usbBackendsFiltered(ctx context.Context, log *slog.Logger, skipPaths map[string]bool) []Backend {
 	devs, err := listUSB()
 	if err != nil {
 		log.Warn("cannot list USB printers", "err", err)
@@ -158,6 +166,9 @@ func usbBackends(ctx context.Context, log *slog.Logger) []Backend {
 	}
 	var out []Backend
 	for _, d := range devs {
+		if skipPaths[d.Path] {
+			continue
+		}
 		id1284 := printer.ParseDeviceID(d.ID1284)
 		u := &usbPrinter{dev: d, key: usbKey(d.Key), profile: id1284.Profile()}
 		if u.profile.Driver == "" && !id1284.MayBeZebra() {
@@ -165,9 +176,9 @@ func usbBackends(ctx context.Context, log *slog.Logger) []Backend {
 				"model", model1284(d.ID1284), "device", d.ID1284, "path", d.Path)
 			continue
 		}
-		qctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		switch u.profile.Driver {
 		case printer.DriverESCPOS, printer.DriverPDL, printer.DriverESCPR:
+			qctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 			u.model = identifyModel(qctx, u.profile, model1284(d.ID1284), u.query)
 			cancel()
 			log.Info("found USB printer", "model", u.model, "kind", u.profile.Kind, "driver", u.profile.Driver,
@@ -175,14 +186,13 @@ func usbBackends(ctx context.Context, log *slog.Logger) []Backend {
 			out = append(out, u)
 			continue
 		}
-		raw, err := u.query(qctx, printer.CmdHostID)
-		cancel()
-		id, ok := printer.ParseHostID(raw)
-		if err != nil || !ok {
+		id, raw, err := probeZebraHostID(ctx, u)
+		if err != nil {
 			// Without ~HI there is no ~HS either, and the server could never tell a
 			// printed label from a lost one; serving it would only look broken.
 			log.Warn("USB printer did not identify itself; skipping",
 				"model", model1284(d.ID1284), "device", d.ID1284, "path", d.Path, "err", err, "reply", raw,
+				"attempts", usbProbeAttempts,
 				"hint", "a Zebra must be in ZPL mode (EPL printers do not answer ~HI/~HS); other printers are "+
 					"recognised by the command set in their device id")
 			continue
@@ -193,6 +203,44 @@ func usbBackends(ctx context.Context, log *slog.Logger) []Backend {
 		out = append(out, u)
 	}
 	return out
+}
+
+// probeZebraHostID sends ~HI with short retries so a printer that is waking up or
+// momentarily busy is not skipped on the first timeout.
+func probeZebraHostID(ctx context.Context, u *usbPrinter) (printer.HostID, string, error) {
+	attempts := usbProbeAttempts
+	if attempts < 1 {
+		attempts = 1
+	}
+	var (
+		lastRaw string
+		lastErr error
+	)
+	for i := 0; i < attempts; i++ {
+		if i > 0 {
+			select {
+			case <-ctx.Done():
+				return printer.HostID{}, lastRaw, ctx.Err()
+			case <-time.After(usbProbeRetryDelay):
+			}
+		}
+		qctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		raw, err := u.query(qctx, printer.CmdHostID)
+		cancel()
+		lastRaw = raw
+		if err == nil {
+			if id, ok := printer.ParseHostID(raw); ok {
+				return id, raw, nil
+			}
+			lastErr = fmt.Errorf("unrecognised ~HI reply %q", raw)
+			break // got a real non-Zebra reply; retrying won't change it
+		}
+		lastErr = err
+		if errors.Is(err, errWriteOnly) || ctx.Err() != nil {
+			break
+		}
+	}
+	return printer.HostID{}, lastRaw, lastErr
 }
 
 // usbKey identifies a USB printer in its printer id: the USB serial number, which

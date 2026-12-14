@@ -29,6 +29,7 @@ type agent struct {
 
 	mu       sync.RWMutex
 	printers map[string]*localPrinter // printer_id -> printer with its listener
+	nextPort int
 	ctx      context.Context
 	status   agentStatus
 
@@ -125,19 +126,21 @@ func (p *localPrinter) query(ctx context.Context, cmd string) (string, error) {
 func (a *agent) Run(ctx context.Context) {
 	a.ctx = ctx
 	a.setStatus(phaseStarting, nil)
+	a.mu.Lock()
+	a.printers = map[string]*localPrinter{}
+	a.nextPort = a.cfg.BasePort
+	a.mu.Unlock()
 
 	backends, err := openBackends(ctx, a.log)
 	if err != nil {
-		a.log.Error("no usable printer backends", "err", err)
+		a.log.Warn("no usable printer backends; will rescan periodically", "err", err, "interval", usbRescanInterval)
 		a.setStatus(phaseNoPrinters, err)
-		return
-	}
-	a.log.Info("backends available", "backends", names(backends))
-
-	if err := a.serveLocal(ctx, backends); err != nil {
-		a.log.Error("cannot serve local printers", "err", err)
-		a.setStatus(phaseNoPrinters, err)
-		return
+	} else {
+		a.log.Info("backends available", "backends", names(backends))
+		if err := a.serveLocal(ctx, backends); err != nil {
+			a.log.Warn("cannot serve local printers; will rescan periodically", "err", err, "interval", usbRescanInterval)
+			a.setStatus(phaseNoPrinters, err)
+		}
 	}
 
 	a.registerAndHeartbeat(ctx)
@@ -157,64 +160,118 @@ func names(bs []Backend) []string {
 // serveLocal opens a listening port per discovered printer.
 func (a *agent) serveLocal(ctx context.Context, backends []Backend) error {
 	a.mu.Lock()
-	a.printers = map[string]*localPrinter{}
+	if a.printers == nil {
+		a.printers = map[string]*localPrinter{}
+	}
+	if a.nextPort == 0 {
+		a.nextPort = a.cfg.BasePort
+	}
 	a.mu.Unlock()
 
-	port := a.cfg.BasePort
 	for _, b := range backends {
-		sink, err := b.Open(ctx)
-		if err != nil {
-			a.log.Warn("backend cannot open a printer", "backend", b.Name(), "err", err)
-			continue
-		}
-		// <agent>-<serial>: the host it hangs off and the device itself, nothing more.
-		key := strings.ReplaceAll(b.Name(), "/", "-")
-		if k, ok := b.(interface{ Key() string }); ok && k.Key() != "" {
-			key = k.Key()
-		}
-		id := fmt.Sprintf("%s-%s", a.cfg.AgentID, key)
-		ln, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
-		if err != nil {
-			a.log.Error("cannot listen for the server", "port", port, "err", err)
-			_ = sink.Close()
-			port++
-			continue
-		}
-		model := b.Name()
-		if m, ok := b.(interface{ Model() string }); ok && m.Model() != "" {
-			model = m.Model()
-		}
-		prof := profileOf(b)
-		var id1284 string
-		if d, ok := b.(interface{ DeviceID1284() string }); ok {
-			id1284 = d.DeviceID1284()
-		}
-		p := &localPrinter{
-			Printer: agentapi.Printer{
-				PrinterID: id, Name: model, Site: a.cfg.Site,
-				Driver: prof.Driver, Kind: prof.Kind, Formats: prof.Formats,
-				DeviceID1284: id1284,
-				Host:         a.cfg.Host, Port: port, Enabled: true, Model: model,
-			},
-			profile: prof, backend: b, sink: sink, ln: ln,
-		}
-		a.mu.Lock()
-		a.printers[id] = p
-		a.mu.Unlock()
-		a.log.Info("serving printer", "printer_id", id, "backend", b.Name(), "kind", prof.Kind,
-			"listen", fmt.Sprintf("%s:%d", a.cfg.Host, port))
-		a.acceptWG.Add(1)
-		go a.acceptLoop(ctx, p)
-		port++
+		a.addBackend(ctx, b)
 	}
 
-	a.mu.RLock()
-	n := len(a.printers)
-	a.mu.RUnlock()
-	if n == 0 {
+	if a.printerCount() == 0 {
 		return errors.New("no printers found: nothing to serve")
 	}
 	return nil
+}
+
+func (a *agent) printerCount() int {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return len(a.printers)
+}
+
+func (a *agent) servedUSBPaths() map[string]bool {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	paths := make(map[string]bool, len(a.printers))
+	for _, p := range a.printers {
+		if u, ok := p.backend.(*usbPrinter); ok && u.dev.Path != "" {
+			paths[u.dev.Path] = true
+		}
+	}
+	return paths
+}
+
+func (a *agent) addBackend(ctx context.Context, b Backend) bool {
+	// <agent>-<serial>: the host it hangs off and the device itself, nothing more.
+	key := strings.ReplaceAll(b.Name(), "/", "-")
+	if k, ok := b.(interface{ Key() string }); ok && k.Key() != "" {
+		key = k.Key()
+	}
+	id := fmt.Sprintf("%s-%s", a.cfg.AgentID, key)
+
+	a.mu.RLock()
+	_, exists := a.printers[id]
+	a.mu.RUnlock()
+	if exists {
+		return false
+	}
+
+	sink, err := b.Open(ctx)
+	if err != nil {
+		a.log.Warn("backend cannot open a printer", "backend", b.Name(), "err", err)
+		return false
+	}
+
+	a.mu.Lock()
+	if a.nextPort == 0 {
+		a.nextPort = a.cfg.BasePort
+	}
+	port := a.nextPort
+	a.nextPort++
+	a.mu.Unlock()
+
+	ln, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
+	if err != nil {
+		a.log.Error("cannot listen for the server", "port", port, "err", err)
+		_ = sink.Close()
+		return false
+	}
+	model := b.Name()
+	if m, ok := b.(interface{ Model() string }); ok && m.Model() != "" {
+		model = m.Model()
+	}
+	prof := profileOf(b)
+	var id1284 string
+	if d, ok := b.(interface{ DeviceID1284() string }); ok {
+		id1284 = d.DeviceID1284()
+	}
+	p := &localPrinter{
+		Printer: agentapi.Printer{
+			PrinterID: id, Name: model, Site: a.cfg.Site,
+			Driver: prof.Driver, Kind: prof.Kind, Formats: prof.Formats,
+			DeviceID1284: id1284,
+			Host:         a.cfg.Host, Port: port, Enabled: true, Model: model,
+		},
+		profile: prof, backend: b, sink: sink, ln: ln,
+	}
+	a.mu.Lock()
+	if a.printers == nil {
+		a.printers = map[string]*localPrinter{}
+	}
+	a.printers[id] = p
+	a.mu.Unlock()
+	a.log.Info("serving printer", "printer_id", id, "backend", b.Name(), "kind", prof.Kind,
+		"listen", fmt.Sprintf("%s:%d", a.cfg.Host, port))
+	a.acceptWG.Add(1)
+	go a.acceptLoop(ctx, p)
+	return true
+}
+
+// rescanUSB looks for newly plugged-in or newly powered-on USB printers without
+// touching any USB device already being served.
+func (a *agent) rescanUSB(ctx context.Context) int {
+	added := 0
+	for _, b := range usbBackendsFiltered(ctx, a.log, a.servedUSBPaths()) {
+		if a.addBackend(ctx, b) {
+			added++
+		}
+	}
+	return added
 }
 
 // acceptLoop is deliberately dumb: one connection, one stream, no buffering, no retry.
@@ -448,15 +505,19 @@ func (l *labelState) ended(chunk []byte) bool {
 
 const (
 	tokenCheckInterval = 12 * time.Hour
-	tokenRenewBefore   = 30 * 24 * time.Hour
+	tokenRenewBefore   = 30 * time.Hour * 24
 )
+
+var usbRescanInterval = 30 * time.Second
 
 // registerAndHeartbeat tells the server what we serve, then keeps it informed.
 func (a *agent) registerAndHeartbeat(ctx context.Context) {
-	if err := a.register(ctx); err != nil {
-		a.log.Error("registration failed (will retry)", "err", err)
-	} else if err := a.maybeRefreshToken(ctx, tokenRenewBefore); err != nil {
-		a.log.Warn("token refresh check failed", "err", err)
+	if a.printerCount() > 0 {
+		if err := a.register(ctx); err != nil {
+			a.log.Error("registration failed (will retry)", "err", err)
+		} else if err := a.maybeRefreshToken(ctx, tokenRenewBefore); err != nil {
+			a.log.Warn("token refresh check failed", "err", err)
+		}
 	}
 	interval := time.Duration(a.cfg.PollSecs) * time.Second
 	if interval <= 0 {
@@ -464,12 +525,32 @@ func (a *agent) registerAndHeartbeat(ctx context.Context) {
 	}
 	t := time.NewTicker(interval)
 	defer t.Stop()
+
+	var rescanC <-chan time.Time
+	if usbRescanInterval > 0 {
+		rt := time.NewTicker(usbRescanInterval)
+		defer rt.Stop()
+		rescanC = rt.C
+	}
+
 	lastTokenCheck := time.Now()
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-rescanC:
+			if added := a.rescanUSB(ctx); added > 0 {
+				a.log.Info("discovered new USB printer(s) during rescan", "added", added)
+				if err := a.register(ctx); err != nil {
+					a.log.Warn("registration after USB rescan failed", "err", err)
+				} else {
+					a.heartbeat(ctx)
+				}
+			}
 		case <-t.C:
+			if a.printerCount() == 0 {
+				continue
+			}
 			if err := a.register(ctx); err != nil {
 				a.log.Warn("re-registration failed", "err", err)
 			}

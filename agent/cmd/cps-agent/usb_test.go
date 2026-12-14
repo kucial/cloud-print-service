@@ -177,3 +177,115 @@ func TestReadReplyEndsOnQuietForUnframedReplies(t *testing.T) {
 		t.Fatalf("waited %v for an unframed reply", time.Since(start))
 	}
 }
+
+type flakyPort struct {
+	failWrites int
+	writes     int
+	inner      *fakePrinter
+}
+
+func (f *flakyPort) Write(b []byte, timeout time.Duration) (int, error) {
+	f.writes++
+	if f.writes <= f.failWrites {
+		return 0, errUSBTimeout
+	}
+	return (&fakePort{p: f.inner}).Write(b, timeout)
+}
+
+func (f *flakyPort) Read(b []byte, timeout time.Duration) (int, error) {
+	return (&fakePort{p: f.inner}).Read(b, timeout)
+}
+
+func (f *flakyPort) Close() error { return nil }
+
+func TestUSBProbeRetriesUntilPrinterAnswers(t *testing.T) {
+	origOpen, origList := openUSB, listUSB
+	origAttempts, origDelay := usbProbeAttempts, usbProbeRetryDelay
+	t.Cleanup(func() {
+		openUSB, listUSB = origOpen, origList
+		usbProbeAttempts, usbProbeRetryDelay = origAttempts, origDelay
+	})
+
+	usbProbeAttempts = 3
+	usbProbeRetryDelay = 5 * time.Millisecond
+
+	fp := &flakyPort{failWrites: 2, inner: &fakePrinter{}}
+	listUSB = func() ([]usbDevice, error) {
+		return []usbDevice{{Path: `\\?\usb#p1`, Key: "SER1"}}, nil
+	}
+	openUSB = func(string) (usbPort, error) { return fp, nil }
+
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	bs := usbBackends(context.Background(), log)
+	if len(bs) != 1 {
+		t.Fatalf("expected 1 printer after retries, got %d (writes=%d)", len(bs), fp.writes)
+	}
+	if fp.writes != 3 {
+		t.Fatalf("writes = %d, want 3", fp.writes)
+	}
+}
+
+func TestUSBRescanPicksUpLatePrinterWithoutDisturbingServed(t *testing.T) {
+	origOpen, origList := openUSB, listUSB
+	origAttempts, origDelay := usbProbeAttempts, usbProbeRetryDelay
+	t.Cleanup(func() {
+		openUSB, listUSB = origOpen, origList
+		usbProbeAttempts, usbProbeRetryDelay = origAttempts, origDelay
+	})
+
+	usbProbeAttempts = 1
+	usbProbeRetryDelay = time.Millisecond
+
+	p1 := &fakePrinter{}
+	p2 := &fakePrinter{}
+	p2Ready := false
+
+	listUSB = func() ([]usbDevice, error) {
+		return []usbDevice{
+			{Path: `\\?\usb#p1`, Key: "SER1"},
+			{Path: `\\?\usb#p2`, Key: "SER2"},
+		}, nil
+	}
+	openUSB = func(path string) (usbPort, error) {
+		if path == `\\?\usb#p1` {
+			return p1.open(path)
+		}
+		if !p2Ready {
+			return &flakyPort{failWrites: 10, inner: p2}, nil
+		}
+		return p2.open(path)
+	}
+
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	a, err := newAgent(Config{ServerURL: "http://127.0.0.1:1", AgentID: "pc7", Token: "tok", BasePort: 0}, "", log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(func() {
+		cancel()
+		a.shutdown()
+	})
+
+	// Initial scan finds only p1 (p2 times out).
+	bs := usbBackends(ctx, log)
+	if len(bs) != 1 {
+		t.Fatalf("initial scan: got %d printers, want 1", len(bs))
+	}
+	if err := a.serveLocal(ctx, bs); err != nil {
+		t.Fatalf("serveLocal: %v", err)
+	}
+	p1OpensBefore := p1.opens
+
+	// p2 powers on; rescan picks up p2 without touching p1.
+	p2Ready = true
+	if added := a.rescanUSB(ctx); added != 1 {
+		t.Fatalf("rescanUSB added %d, want 1", added)
+	}
+	if p1.opens != p1OpensBefore {
+		t.Fatalf("rescan opened already-served p1 (%d -> %d)", p1OpensBefore, p1.opens)
+	}
+	if a.printerCount() != 2 {
+		t.Fatalf("printerCount = %d, want 2", a.printerCount())
+	}
+}

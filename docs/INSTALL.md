@@ -413,7 +413,7 @@ app stays idle and says so; remove the service first to switch.
 | config and credential | `%ProgramData%\cps-agent\agent.json` (readable by SYSTEM, Administrators and the enrolling user only) |
 | log | `%ProgramData%\cps-agent\agent.log` |
 | remove | `cps-agent.exe -uninstall` (Administrator) |
-| re-enroll (new server, or its database was lost) | `cps-agent.exe -uninstall`, delete `agent.json`, then step 2 with a new token |
+| re-enroll (new server, or its database was lost) | `cps-agent.exe -server http://<server>:8080 -enroll <new-token> -install` (Administrator; updates and restarts the existing service in place) |
 
 To try the agent before installing the service, leave out `-install`: it runs in the
 window and logs there. Windows may show a SmartScreen warning because the executable is
@@ -518,10 +518,22 @@ libusb (`brew install libusb`, then `go build -tags usb_libusb ./agent/cmd/cps-a
 
 ## 6. Upgrading
 
-- **Server:** replace the binary (or image) and restart; the database carries over (in
-  Docker, keep the same volume). Back it up first (section 1).
-- **Agent (Windows):** `cps-agent.exe -uninstall`, replace the `.exe`, `cps-agent.exe -install`.
-  The saved config and credential are reused, so no new token is needed.
+- **Server:** back up the SQLite database first (section 1), replace the binary (or pull
+  the new image while keeping the `cps-data` volume), and restart. Hard-refresh `/ui/` once
+  so the browser picks up the new embedded panel bundle.
+- **Agent (Windows service):** saved config and credential (`%ProgramData%\cps-agent\agent.json`)
+  are preserved across upgrades — no new enrollment token is needed:
+  - *Same folder:* `net stop cps-agent`, replace `cps-agent.exe`, then `net start cps-agent`.
+  - *New folder or updated service flags:* run `cps-agent.exe -install` from an elevated
+    Administrator prompt — `-install` is idempotent and automatically stops the running
+    service, updates the executable/config path and firewall rule in place, and restarts it
+    (no `-uninstall` needed).
+  - If you do run `-uninstall` manually, close `services.msc` first so Windows finishes
+    removing the service entry immediately.
+- **Agent (Windows desktop GUI):** right-click the tray icon → **Quit**, replace
+  `cps-agent-gui.exe`, and double-click it to start again.
+- **Agent (Linux / ASUS router):** replace `cps-agent`, then restart the systemd unit
+  (`sudo systemctl restart cps-agent`) or router script; `agent.json` is reused as is.
 
 ---
 
