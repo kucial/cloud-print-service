@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v0.2.0] - 2026-12-15
+
+### Breaking Changes
+- **Authenticated encrypted agent sockets**: Upgrade `cps` and `cps-agent` together. Agent printer connections now require authenticated encryption and reject plaintext traffic.
+
+### Added
+- **Windows RAW spooler queue support** (`winspool`): `cps-agent` can now serve either direct USB printers or named Windows RAW print queues, recording spooler acceptance separately from physical print confirmation and preventing uncertain submissions from being replayed.
+- `docs/WINDOWS-AGENT-AUDIT.md`: audit of Windows agent USB/spooler behavior and security model.
+
+### Changed
+- **Stricter automatic print confirmation**: automatic `printed` confirmation now requires a completed printer job record or a `printing` → `idle` transition; unconfirmed direct jobs remain `sent_unknown` for manual review.
+
+### Fixed
+- `cps-agent`: prevent live heartbeat status checks and periodic USB rescans from blocking or interrupting active USB print jobs (release `a.mu` before USB I/O, prioritize print jobs by preempting in-flight heartbeat probes, skip already-served USB handles during rescans, and honor context deadlines in `usb.query`).
+- `cps-agent` (Windows): run periodic USB discovery asynchronously, bound stalled `CancelIoEx`/`GetOverlappedResult` waits with safe detached cleanup (`activePorts`), and require a readable IEEE-1284 ID (`MFG`/`MDL`/`CMD`) before sending `~HI` during Windows discovery.
+
 ## [v0.1.9] - 2026-12-14
 
 ### Added
@@ -106,7 +122,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Edge agent (`cps-agent`) for USB printers across Linux, macOS, Windows (service + GUI), and ASUS routers, plus mDNS LAN discovery and adoption.
 - Embedded operator panel (`/ui/`), OpenAPI 3.0 docs (`/docs/`, `/openapi.yaml`, `/openapi.json`), bilingual project site (`site/`), and GitHub Release / GHCR publishing workflow.
 
-[Unreleased]: https://github.com/kucial/cloud-print-service/compare/v0.1.9...HEAD
+[Unreleased]: https://github.com/kucial/cloud-print-service/compare/v0.2.0...HEAD
+[v0.2.0]: https://github.com/kucial/cloud-print-service/compare/v0.1.9...v0.2.0
 [v0.1.9]: https://github.com/kucial/cloud-print-service/compare/v0.1.8...v0.1.9
 [v0.1.8]: https://github.com/kucial/cloud-print-service/compare/v0.1.7...v0.1.8
 [v0.1.7]: https://github.com/kucial/cloud-print-service/compare/v0.1.6...v0.1.7
