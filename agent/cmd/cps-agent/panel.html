@@ -38,11 +38,11 @@
   .grid .wide { grid-column: 1 / -1; }
   @media (max-width: 560px) { .grid { grid-template-columns: 1fr; } }
   label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
-  input {
+  input, select {
     width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px;
     background: var(--bg); color: var(--text); font: inherit;
   }
-  input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  select:focus, input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
   .actions { display: flex; align-items: center; gap: 12px; margin-top: 16px; }
   button.primary {
     background: var(--accent); color: #fff; border: 0; border-radius: 8px; padding: 8px 18px;
@@ -108,6 +108,7 @@
           <input id="s_token" name="token" class="mono" required spellcheck="false"></div>
         <div><label for="s_site" data-t="site"></label><input id="s_site" name="site"></div>
         <div><label for="s_agent" data-t="agentId"></label><input id="s_agent" name="agent_id" required></div>
+      <div class="wide backend hidden"></div>
       </form>
       <div class="actions">
         <button class="primary" form="setupForm" type="submit" data-t="connect"></button>
@@ -171,6 +172,7 @@
           <div><label for="c_poll" data-t="poll"></label><input id="c_poll" name="poll_seconds" type="number" min="5" max="3600"></div>
           <div class="wide"><label for="c_token" data-t="newToken"></label>
             <input id="c_token" name="token" class="mono" spellcheck="false"></div>
+          <div class="wide backend hidden"></div>
         </form>
         <div class="actions">
           <button class="primary" form="settingsForm" type="submit" data-t="save"></button>
@@ -188,6 +190,10 @@
 <script>
 const I18N = {
   en: {
+    backend: 'Windows printing', auto: 'Automatic (USB and local TCP)', usb: 'Direct USB only', spooler: 'Windows Print Spooler',
+    queue: 'Installed Windows queue name', format: 'RAW language', add: 'Add queue', remove: 'Remove',
+    spoolHint: 'Use exact queue names visible to this account. Choose a language the printer understands. Requires an updated CPS server. Queue acceptance cannot confirm physical printing.',
+    timeout: 'Spooler timeout (seconds)',
     title: 'Cloud Print agent',
     setupTitle: 'Connect this PC to the print server',
     setupHint: 'Ask your administrator for the server address and a one-time enrollment token (cpsctl agent enroll, or the admin console).',
@@ -212,6 +218,10 @@ const I18N = {
     never: '—', ago: (s) => s < 60 ? `${s}s ago` : s < 3600 ? `${Math.floor(s/60)} min ago` : `${Math.floor(s/3600)} h ago`,
   },
   zh: {
+    backend: 'Windows 打印方式', auto: '自动（USB 和本地 TCP）', usb: '仅 USB 直连', spooler: 'Windows 打印后台处理程序',
+    queue: '已安装的 Windows 打印队列名称', format: 'RAW 打印语言', add: '添加队列', remove: '移除',
+    spoolHint: '填写当前账户可见的完整队列名称，选择打印机支持的语言。需配合新版 CPS 服务端。进入队列不代表已完成打印。',
+    timeout: '提交超时（秒）',
     title: '云打印代理',
     setupTitle: '将本机连接到打印服务器',
     setupHint: '请向管理员索取服务器地址和一次性注册令牌(cpsctl agent enroll 或管理后台)。',
@@ -261,7 +271,43 @@ function ago(t) {
   return `${L.ago(s)} (${new Date(t).toLocaleTimeString()})`;
 }
 
+function fillBackend(form, cfg) {
+  const box = form.querySelector('.backend');
+  box.classList.remove('hidden');
+  box.innerHTML = `<label><span>${L.backend}</span><select name="windows_backend">
+    <option value="auto">${L.auto}</option><option value="usb">${L.usb}</option>
+    <option value="spooler">${L.spooler}</option></select></label>
+    <fieldset style="border:0;padding:0;margin:12px 0 0;min-width:0">
+    <p class="hint">${L.spoolHint}</p><div class="queues"></div>
+    <div class="actions"><button type="button" class="secondary">${L.add}</button>
+    <label>${L.timeout}<input type="number" name="spool_timeout_seconds" min="1" max="60" required></label></div>
+    </fieldset>`;
+  const mode = box.querySelector('select'), fields = box.querySelector('fieldset');
+  const list = fields.querySelector('.queues');
+  function add(q = {}) {
+    const row = document.createElement('div');
+    row.className = 'actions';
+    row.style.alignItems = 'end';
+    row.innerHTML = `<label style="flex:1">${L.queue}<input required></label>
+      <label>${L.format}<select></select></label><button class="secondary" type="button">${L.remove}</button>`;
+    row.querySelector('input').value = q.name || '';
+    const lang = row.querySelector('select');
+    for (const f of ['zpl','epl','escpos','pcl','postscript','pdf']) lang.add(new Option(f.toUpperCase(), f));
+    lang.value = q.format || 'zpl';
+    row.querySelector('button').onclick = () => { row.remove(); if (!list.children.length) add(); };
+    list.append(row);
+  }
+  for (const q of cfg.windows_queues || []) add(q);
+  if (!list.children.length) add();
+  fields.querySelector(':scope > .actions button').onclick = () => add();
+  fields.querySelector('[name=spool_timeout_seconds]').value = cfg.spool_timeout_seconds || 5;
+  mode.value = cfg.windows_backend || 'auto';
+  mode.onchange = () => { fields.hidden = fields.disabled = mode.value !== 'spooler'; };
+  mode.onchange();
+}
+
 function fill(prefix, cfg) {
+  if (state.windows) fillBackend($(prefix === 'c_' ? 'settingsForm' : 'setupForm'), cfg);
   const set = (id, v) => { const el = $(prefix + id); if (el) el.value = v ?? ''; };
   set('server', cfg.server_url); set('site', cfg.site); set('agent', cfg.agent_id);
   set('host', cfg.host); set('port', cfg.base_port); set('poll', cfg.poll_seconds);
@@ -320,7 +366,12 @@ async function refresh() {
 function formBody(form) {
   const out = {};
   for (const [k, v] of new FormData(form)) {
-    out[k] = (k === 'base_port' || k === 'poll_seconds') ? (Number(v) || 0) : String(v).trim();
+    out[k] = (k === 'base_port' || k === 'poll_seconds' || k === 'spool_timeout_seconds') ? (Number(v) || 0) : String(v).trim();
+  }
+  if (out.windows_backend === 'spooler') {
+    out.windows_queues = Array.from(form.querySelectorAll('.queues > div'), row => ({
+      name: row.querySelector('input').value.trim(), format: row.querySelector('select').value
+    }));
   }
   return out;
 }

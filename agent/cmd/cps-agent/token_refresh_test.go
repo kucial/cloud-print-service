@@ -39,7 +39,7 @@ func TestAgentMaybeRefreshToken(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var refreshedCalled, ackedWithNew bool
+	var refreshedCalled, registeredWithNew, ackedWithNew bool
 	var ackedOldID string
 	expiresSoon := int64((5 * 24 * time.Hour).Seconds())
 	expiresFar := int64((200 * 24 * time.Hour).Seconds())
@@ -70,6 +70,9 @@ func TestAgentMaybeRefreshToken(t *testing.T) {
 					OldTokenID: "tok_1",
 					ExpiresAt:  &exp,
 				}), nil
+			case agentapi.PathRegister:
+				registeredWithNew = auth == "Bearer tok_new_secret"
+				return jsonResp(http.StatusOK, agentapi.RegisterResponse{}), nil
 			case agentapi.PathTokenAck:
 				ackedWithNew = (auth == "Bearer tok_new_secret")
 				var req agentapi.TokenAckRequest
@@ -83,12 +86,16 @@ func TestAgentMaybeRefreshToken(t *testing.T) {
 	}
 
 	a := &agent{
-		cfg:     cfg,
-		cfgPath: cfgPath,
-		log:     slog.New(slog.NewTextHandler(io.Discard, nil)),
-		cli:     cli,
+		cfg:      cfg,
+		printers: map[string]*localPrinter{"p1": {Printer: agentapi.Printer{PrinterID: "p1"}}},
+		cfgPath:  cfgPath,
+		log:      slog.New(slog.NewTextHandler(io.Discard, nil)),
+		cli:      cli,
 	}
 
+	if a.dispatchToken() != "" {
+		t.Fatal("listener enabled before registration")
+	}
 	// 1. Far from expiry -> no refresh
 	if err := a.maybeRefreshToken(context.Background(), 30*24*time.Hour); err != nil {
 		t.Fatal(err)
@@ -104,6 +111,13 @@ func TestAgentMaybeRefreshToken(t *testing.T) {
 	}
 	if !refreshedCalled || a.token() != "tok_new_secret" {
 		t.Fatalf("expected refresh to tok_new_secret: refreshed=%v token=%q", refreshedCalled, a.token())
+	}
+	if !registeredWithNew || a.dispatchToken() != "tok_new_secret" {
+		t.Fatal("listener key did not rotate with registration")
+	}
+	a.setStatus(phaseAuthError, nil)
+	if a.dispatchToken() != "" {
+		t.Fatal("listener still accepts a rejected credential")
 	}
 	if !ackedWithNew || ackedOldID != "tok_1" {
 		t.Fatalf("expected ack with new token for tok_1: ackedWithNew=%v oldID=%q", ackedWithNew, ackedOldID)

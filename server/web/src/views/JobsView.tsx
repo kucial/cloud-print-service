@@ -130,6 +130,7 @@ export const JobsView: React.FC = () => {
           <option value="">{t('all_states')}</option>
           <option value="queued">{t('state_queued')}</option>
           <option value="sending">{t('state_sending')}</option>
+          <option value="spooled">{t('state_spooled')}</option>
           <option value="printed">{t('state_printed')}</option>
           <option value="sent_unknown">{t('state_sent_unknown')}</option>
           <option value="failed">{t('state_failed')}</option>
@@ -165,7 +166,7 @@ export const JobsView: React.FC = () => {
           <tbody>
             {filteredJobs.length > 0 ? (
               filteredJobs.map((j) => {
-                const canCancel = j.state === 'queued' || j.state === 'sending';
+                const canCancel = j.state === 'queued' || (j.state === 'sending' && !j.windows_spooler);
                 return (
                   <tr key={j.job_id}>
                     <td className="font-mono font-medium">

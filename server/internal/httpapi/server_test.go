@@ -310,19 +310,19 @@ func TestSubmitAndReplay(t *testing.T) {
 		t.Fatalf("expected idempotency_conflict, got %v", body)
 	}
 
-	// Job reaches printed and is readable.
+	// The idle-only mock leaves the outcome unconfirmed.
 	deadline := time.Now().Add(3 * time.Second)
 	var state string
 	for time.Now().Before(deadline) {
 		_, b := do(t, ts, "GET", "/api/v1/jobs/"+jobID, erpKey, "")
 		state = b["state"].(string)
-		if state == "printed" {
+		if state == "sent_unknown" {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if state != "printed" {
-		t.Fatalf("job state = %s, want printed", state)
+	if state != "sent_unknown" {
+		t.Fatalf("job state = %s, want sent_unknown", state)
 	}
 }
 
@@ -401,7 +401,7 @@ func TestLargeFontPayloadAndCopies(t *testing.T) {
 func TestResolveSentUnknown(t *testing.T) {
 	ts := newTestServer(t, mockSpec("p1", &domain.MockCfg{State: "idle"}))
 
-	// 1. Submit a job that will finish in printed
+	// A steady idle status cannot confirm printing.
 	resp, body := do(t, ts, "POST", "/api/v1/jobs", erpKey,
 		`{"printer_id":"p1","external_id":"resolve-1","zpl":"^XA^FDtest^FS^XZ"}`)
 	if resp.StatusCode != http.StatusAccepted {
@@ -409,15 +409,18 @@ func TestResolveSentUnknown(t *testing.T) {
 	}
 	jobID := body["job_id"].(string)
 
-	// Wait for printed
-	time.Sleep(150 * time.Millisecond)
-	_, j := do(t, ts, "GET", "/api/v1/jobs/"+jobID, erpKey, "")
+	j := waitJobState(t, ts, erpKey, jobID, "sent_unknown")
 	if j["state_detail"] == "" {
 		t.Errorf("expected state_detail to be populated on job")
 	}
 
-	// 2. Attempting to resolve a printed job should fail (only sent_unknown is resolvable)
+	// Only an explicit manual resolution can mark this job printed.
 	resolveResp, rBody := do(t, ts, "POST", "/api/v1/jobs/"+jobID+"/resolve", opsKey,
+		`{"resolution":"printed","note":"checked output"}`)
+	if resolveResp.StatusCode != http.StatusOK || rBody["state"] != "printed" {
+		t.Fatalf("manual verification: %d %v", resolveResp.StatusCode, rBody)
+	}
+	resolveResp, rBody = do(t, ts, "POST", "/api/v1/jobs/"+jobID+"/resolve", opsKey,
 		`{"resolution":"printed","note":"already printed"}`)
 	if resolveResp.StatusCode != http.StatusUnprocessableEntity {
 		t.Fatalf("expected 422 resolving non-sent_unknown job, got %d (%v)", resolveResp.StatusCode, rBody)

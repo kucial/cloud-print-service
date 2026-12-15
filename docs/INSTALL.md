@@ -23,19 +23,30 @@ business system, two networks). It is not a deployment manifest.
 |---|---|---|---|
 | business systems, browsers | server | 8080 (configurable) | API and panel |
 | server | network printers | 9100 | print data and status |
-| server | agent PCs | 19100 and up, one per USB printer | print data and status for USB printers |
+| server | agent PCs | 19100 and up, one per agent printer | authenticated, encrypted print and status traffic |
 | agent PCs | server | 8080 | registration and heartbeats |
 | server | LAN multicast (mDNS) | 5353/udp | optional printer discovery |
 
 The server connects **to** the agent PCs, so their firewall must allow the agent's ports
-(the Windows service installer adds that rule).
+(the Windows service installer adds that rule). Restrict inbound connections to
+the CPS server.
+
+**Upgrade the server and all agents together.** Drain pending jobs and pause new
+submissions during the upgrade. All agent listeners, including direct USB and
+local TCP shares, require an authenticated connection. Older versions cannot
+interoperate and there is no plaintext fallback. Existing enrolled agents reuse
+their saved credential. Use HTTPS for the agent's server URL to protect enrollment,
+registration, refresh and heartbeat requests. Connections to physical LAN printers
+still use each printer's native protocol.
 
 ### Where the server keeps its data
 
 Jobs, issued tokens, agent credentials and edits made in the panel are kept in **one
 SQLite file** (`cps.db`), so a restart loses nothing: integrations stay logged in,
 agents keep their credentials, queued jobs are sent after the restart, and a job that was
-mid-send is marked `sent_unknown` instead of being printed twice.
+mid-send is never replayed automatically. Interrupted Windows spooler submissions
+become `failed` with `submission_uncertain: true`. Other interrupted sends become
+`sent_unknown`.
 
 | Setting | Default | Notes |
 |---|---|---|
@@ -332,7 +343,7 @@ packages, and `vprint-<version>-<os>-<arch>` (`vprint` + `zplpng`), with `SHA256
 agent files the same way. A manual run of either release workflow leaves the files as a
 workflow artifact. All of them are built by `packaging/release.sh`.
 
-The agent serves label, receipt and office printers. It tells them apart by the
+The agent serves label, receipt and office printers. In direct USB mode it tells them apart by the
 printer's USB device id (maker, model, command set): a Zebra is confirmed with `~HI`, a
 receipt printer (ESC/POS) and an office printer (PCL/PostScript) are asked in their own
 language. Each appears on the server with its driver, kind and formats. Host-based
@@ -363,13 +374,70 @@ same printer.
 | shows status | tray icon and a status page | `agent.log`, `cpsctl agent list` |
 | suits | a packing desk with one regular user | shared or unattended PCs |
 
-Either way the agent talks to USB printers through Windows' own USB printer driver: keep
-the vendor driver (e.g. ZDesigner) installed; nothing has to be replaced.
+### Choose a Windows printing backend
 
-Windows discovery skips busy devices and checks again every 30 seconds. The agent
-requires a readable IEEE-1284 ID with a manufacturer, model, or command set before
-sending any identification command. Printers that never return these fields will
-not appear automatically. A print job takes priority over a heartbeat status check.
+Use **Windows printing** during desktop setup or in **Settings**. For a service,
+edit the existing `%ProgramData%\cps-agent\agent.json` while the CPS agent is
+stopped. Preserve the enrollment token and connection settings. Restart only the
+CPS agent. To avoid direct probes on first startup, set the backend before enrolling
+or installing the service.
+
+| `windows_backend` | What the agent uses |
+|---|---|
+| `auto` (default when omitted) | Existing behavior. Discover local TCP shares and USB printer interfaces. |
+| `usb` | Direct USB only, with no TCP share discovery. |
+| `spooler` | Only the Windows queues in `windows_queues`. No USB opens, hardware queries, TCP share discovery or fallback to direct access. |
+
+For direct USB, keep the vendor driver installed. Discovery checks again every
+30 seconds and skips busy devices. A device needs a readable IEEE-1284 ID and a
+Zebra must answer `~HI`. A print job takes priority over heartbeat status checks.
+
+**For queues shared with other applications**, upgrade the CPS server first, then
+select **Windows Print Spooler**. Drain any pending jobs before switching. Spooler
+printers have distinct IDs derived from the agent ID and queue name. Update your
+business system to use the new IDs reported by CPS.
+
+Merge these fields into `agent.json` for two example queues. Replace the names
+with the installed Windows names and remove any unused entry.
+
+```json
+{
+  "windows_backend": "spooler",
+  "windows_queues": [
+    {"name": "Packing Zebra", "format": "zpl"},
+    {"name": "Legacy Labels", "format": "epl"}
+  ],
+  "spool_timeout_seconds": 5
+}
+```
+
+- Select 1–32 queues visible to the account running the agent. The service normally
+  runs as LocalSystem and may see different queues from your desktop. Configured
+  queues register immediately. The worker checks the exact installed name and
+  opens the queue under that account when submitting each job.
+- Choose the printer's native RAW language. Supported values are `zpl` (default),
+  `epl` (including EPL2), `escpos`, `pcl`, `postscript` and `pdf`. Use PDF only
+  when the printer accepts PDF directly. Windows driver rendering is unavailable
+  in RAW mode. For EPL send `format=epl` on the raw endpoint or use `format` and
+  `payload_base64` in JSON. No printer language setting is changed.
+- One CPS document becomes one Windows job, including a multi-label batch. The
+  agent accepts up to 32 MiB per document, one active submission per queue and four
+  overall. The worker timeout is 1–60 seconds, default 5. Set the server confirmation
+  timeout long enough for the worker and network transfer.
+- The server and agent authenticate and encrypt spooler submissions using the
+  enrolled credential. Use HTTPS for enrollment and registration to protect the
+  credential. Limit RAW submission to trusted clients. The agent rejects common
+  ZPL control commands, but does not validate every printer language program.
+- While CPS processes a job you may see `queued` or `sending`. You can cancel it
+  before dispatch. Once submitted, manage the specific job in Windows. CPS sends
+  no device-wide cancellation through the spooler.
+- **`spooled`** means Windows returned a job ID, accepted the full byte count and
+  completed the document submission. `spooler_job_id` identifies the job within
+  that queue. Physical output remains unknown. This backend never reports `printed`.
+- **`failed`** means submission failed or CPS could not verify acceptance. If
+  `submission_uncertain` is true, Windows may still produce output. Check the queue
+  and physical output before resubmitting. CPS never automatically replays an
+  uncertain submission, including after a restart.
 
 ### Windows: desktop app
 
@@ -410,7 +478,8 @@ app stays idle and says so; remove the service first to switch.
    `-install` registers a service that starts with Windows, restarts itself if it stops,
    and adds the firewall rule. `CPS_AGENT_HOST` is the address the server will dial; set it
    explicitly if the PC has VPN or virtual adapters.
-3. Check: the printer appears in the panel as `pc7-<serial>` and turns **usable** within
+3. Check that the printer appears in the panel as `pc7-<serial>` for USB or
+   `pc7-win-<hash>` for a Windows queue and turns **usable** within
    about 30 seconds. `cpsctl agent list` shows the agent and its last heartbeat.
 
 | | |
@@ -556,6 +625,6 @@ libusb (`brew install libusb`, then `go build -tags usb_libusb ./agent/cmd/cps-a
 | Job refused: `format_not_supported` | the printer cannot take that format and CPS cannot convert it (ZPL to a receipt printer, PCL to IPP) | send PDF or PNG, or the printer's own language; the printer's `formats` lists what it takes |
 | Job refused: `pdf_conversion_unavailable` | the PDF needs converting and the server has no poppler | install `poppler-utils` (section 2) or use the Docker image |
 | Converted PDF prints without text | the PDF does not embed its fonts and the server has none to stand in | install `fonts-liberation` (and `fonts-wqy-zenhei` for Chinese) |
-| Receipt or office printer shows state `unknown` | it prints but does not report status (no PJL, or a write-only USB interface) | jobs still print and are confirmed after a short settle time |
+| Receipt or office printer shows state `unknown` | it prints but does not report status (no PJL, or a write-only USB interface) | expect `sent_unknown` without evidence of completion. Check the output before resolving. ESC/POS ready status alone also gives `sent_unknown` |
 
 Day-to-day operations are in [RUNBOOK.md](RUNBOOK.md).

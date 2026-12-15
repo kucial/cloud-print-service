@@ -57,8 +57,10 @@ type Doc struct {
 // Sent is a document a DocumentSender handed over: Bytes as for Send, Ref the
 // printer's own job id (for JobTracker).
 type Sent struct {
-	Bytes int
-	Ref   string
+	Bytes        int
+	Ref          string
+	SpoolerJobID uint32 // Windows queue ID, never physical confirmation
+	SpoolError   string // submission may have occurred, so never retry
 }
 
 // DocumentSender is a printer that takes whole documents with attributes (IPP): the
@@ -95,6 +97,8 @@ var ErrNotSupported = errors.New("not supported by this printer")
 
 // Options are the timeouts the fleet manager runs drivers with.
 type Options struct {
+	Agent        bool // require authenticated transport even while a credential is unavailable
+	AgentKey     [32]byte
 	DialTimeout  time.Duration
 	WriteTimeout time.Duration
 	ReadTimeout  time.Duration

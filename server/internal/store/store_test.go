@@ -218,3 +218,22 @@ func TestSQLiteFileIsOwnerOnly(t *testing.T) {
 		t.Fatalf("database is readable by others: %v", fi.Mode().Perm())
 	}
 }
+
+func TestInterruptedWindowsSubmissionIsNeverReplayed(t *testing.T) {
+	eachStore(t, func(t *testing.T, s Store) {
+		ctx := context.Background()
+		j := newJob("wms", "win", "p1", time.Now().UTC())
+		j.WindowsSpooler = true
+		j.State = domain.JobSending
+		if err := s.CreateJob(ctx, j); err != nil {
+			t.Fatal(err)
+		}
+		if n, err := s.RequeueUnfinished(ctx); err != nil || n != 1 {
+			t.Fatalf("recovered %d: %v", n, err)
+		}
+		got, err := s.GetJob(ctx, j.ID)
+		if err != nil || got.State != domain.JobFailed || !got.SubmissionUncertain || got.FinishedAt == nil {
+			t.Fatalf("unexpected recovered job: %+v %v", got, err)
+		}
+	})
+}

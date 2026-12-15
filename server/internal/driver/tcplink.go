@@ -10,6 +10,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/kucial/cloud-print-service/pkg/agentapi"
 )
 
 // tcpLink is the raw-TCP plumbing every port-9100 printer shares, whatever language it
@@ -44,7 +46,21 @@ func (l *tcpLink) addr() string { return net.JoinHostPort(l.host, strconv.Itoa(l
 
 func (l *tcpLink) dial(ctx context.Context) (net.Conn, error) {
 	d := net.Dialer{Timeout: l.opts.DialTimeout}
-	return d.DialContext(ctx, "tcp", l.addr())
+	if l.opts.Agent && l.opts.AgentKey == ([32]byte{}) {
+		return nil, errors.New("agent credential unavailable")
+	}
+	c, err := d.DialContext(ctx, "tcp", l.addr())
+	if err != nil || !l.opts.Agent {
+		return c, err
+	}
+	_ = c.SetDeadline(deadlineFor(ctx, l.opts.DialTimeout))
+	secure, err := agentapi.NewDirectConn(c, l.opts.AgentKey, false)
+	if err != nil {
+		c.Close()
+		return nil, fmt.Errorf("agent authentication: %w", err)
+	}
+	_ = secure.SetDeadline(time.Time{})
+	return secure, nil
 }
 
 func deadlineFor(ctx context.Context, d time.Duration) time.Time {
@@ -197,8 +213,8 @@ func (l *tcpLink) queryOnce(ctx context.Context, cmd []byte, maxBytes int, compl
 			// command's late reply as the answer to its own - drop the socket so each
 			// query starts aligned.
 			l.dropStatus()
-			if len(acc) > 0 {
-				break // partial reply is still useful
+			if len(acc) > 0 && (!l.opts.Agent || isTimeout(err) || errors.Is(err, io.EOF)) {
+				break // never ignore invalid authentication on a subsequent record
 			}
 			return acc, err
 		}

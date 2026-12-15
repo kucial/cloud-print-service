@@ -267,6 +267,8 @@ curl -sS -X POST "$CPS/api/v1/jobs/<job_id>/resolve" \\
           <ArrowRight size={14} className="text-muted" />
           <span className="badge-pill badge-ok">printed</span>
           <span className="text-muted">/</span>
+          <span className="badge-pill">spooled</span>
+          <span className="text-muted">/</span>
           <span className="badge-pill badge-warn">sent_unknown</span>
           <span className="text-muted">/</span>
           <span className="badge-pill badge-danger">failed</span>
@@ -279,6 +281,7 @@ curl -sS -X POST "$CPS/api/v1/jobs/<job_id>/resolve" \\
 
         <ul className="guide-rules mb-4 text-sm text-muted space-y-2">
           <li>{t('guide_rule_retry')}</li>
+          <li>{t('guide_rule_spooled')}</li>
           <li>{t('guide_rule_failed')}</li>
           <li>{t('guide_rule_no_channel')}</li>
         </ul>

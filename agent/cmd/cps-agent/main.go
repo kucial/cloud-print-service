@@ -120,11 +120,15 @@ func main() {
 	}
 
 	cfg, err := loadConfig(*configPath)
-	if err != nil && *enroll == "" && !*install {
+	if err != nil && (!os.IsNotExist(err) || (*enroll == "" && !*install)) {
 		log.Error("cannot load config", "err", err, "hint", "run once with -enroll <token> to create it")
 		exit(1)
 	}
 	cfg.defaults()
+	if err := cfg.validateBackend(runtime.GOOS); err != nil {
+		log.Error("invalid Windows printing configuration", "err", err)
+		exit(1)
+	}
 	if *server != "" {
 		cfg.ServerURL = *server
 	} else if *enroll != "" {

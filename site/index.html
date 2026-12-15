@@ -71,13 +71,13 @@
 <section id="use-cases">
   <div class="wrap">
     <h2>What it is for</h2>
-    <p class="sub">Your business systems decide <em>what</em> to print. Cloud Print Service handles <em>where</em> and <em>how</em>, and whether it actually printed.</p>
+    <p class="sub">Your business systems decide <em>what</em> to print. Cloud Print Service handles <em>where</em> and <em>how</em>, and reports what the printer or queue confirmed.</p>
     <p class="kicker">Why it exists</p>
     <div class="stories">
       <article class="story">
         <h3>Printing from a web-based business system</h3>
         <p class="was"><strong>Before</strong> The old desktop (C/S) client printed straight to the printer on the packer's PC, through its Windows driver. Once the ERP or WMS moves into the browser (B/S), a web page can't reach that printer. What's left is the browser's print dialog, with a click per label, margins and scaling that differ from PC to PC, and no way to tell whether anything printed. Or a print plugin (C-Lodop and the like) installed and kept up to date on every PC.</p>
-        <p class="now"><strong>With CPS</strong> The business system's server calls one HTTP API with a printer id. There is no dialog and nothing to install in the browser. Network printers are printed to directly; a printer on a PC's USB port is reached through <code>cps-agent</code>. Each job reports whether it printed, and the same order id never prints twice.</p>
+        <p class="now"><strong>With CPS</strong> The business system's server calls one HTTP API with a printer id. There is no dialog and nothing to install in the browser. Network printers are printed to directly; a printer on a PC's USB port is reached through <code>cps-agent</code>. CPS reports confirmed, spooled and uncertain outcomes separately. Reusing an order ID prevents a duplicate submission.</p>
       </article>
       <article class="story">
         <h3>Sharp labels: ZPL vs PDF</h3>
@@ -231,8 +231,9 @@
       <div class="step"><b>Result</b>
         <span class="end">
           <span><span class="pill ok">printed</span> the printer confirmed it</span>
+          <span><span class="pill warn">spooled</span> Windows accepted the job. Physical output is unknown.</span>
           <span><span class="pill warn">sent_unknown</span> sent, not confirmed: a person decides, so nothing prints twice</span>
-          <span><span class="pill bad">failed</span> it did not print; the reason is given</span>
+          <span><span class="pill bad">failed</span> check the failure details before resubmitting</span>
         </span>
       </div>
     </div>
@@ -346,7 +347,7 @@ CPS_AGENT_SERVER=http://&lt;server&gt;:8080 cps-agent -enroll &lt;token&gt; -id 
         <tr><th>From</th><th>To</th><th>Port</th><th>Why</th></tr>
         <tr><td>business systems, browsers</td><td>server</td><td><code>8080</code></td><td>API and panel</td></tr>
         <tr><td>server</td><td>network printers</td><td><code>9100</code> / <code>631</code></td><td>print data and status (raw / IPP)</td></tr>
-        <tr><td>server</td><td>agent PCs</td><td><code>19100+</code></td><td>one port per USB printer; allow it in the PC's firewall</td></tr>
+        <tr><td>server</td><td>agent PCs</td><td><code>19100+</code></td><td>one authenticated, encrypted port per agent printer. Allow access from the CPS server</td></tr>
         <tr><td>agent PCs</td><td>server</td><td><code>8080</code></td><td>registration and heartbeats</td></tr>
         <tr><td>server</td><td>LAN multicast</td><td><code>5353/udp</code></td><td>optional mDNS discovery</td></tr>
       </table>

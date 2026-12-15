@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/kucial/cloud-print-service/pkg/agentapi"
+	"github.com/kucial/cloud-print-service/pkg/printer"
 	"github.com/kucial/cloud-print-service/server/internal/domain"
 	"github.com/kucial/cloud-print-service/server/internal/observ"
 )
@@ -15,9 +16,8 @@ import (
 // Agent is an enrolled edge process — typically one per packing PC — that makes local
 // USB printers reachable as loopback TCP endpoints and reports their state.
 //
-// The server never opens an outbound connection to an agent (D2: same LAN, server pulls),
-// so an agent only needs to be *listening* and to send three kinds of message:
-// register, heartbeat, printer-status.
+// Agents register and push status over HTTP. The server connects back to each
+// printer listener using the credential bound to the winning registry claim.
 type Agent struct {
 	ID        string    `json:"id"`
 	Site      string    `json:"site"`
@@ -46,7 +46,10 @@ func NewAgentRegistry(fleet *Registry, mgr *Manager, log *observ.Log) *AgentRegi
 
 // Register records an agent and its printers. Printers are claimed under the agent
 // source, so they never shadow a config-declared printer with the same id.
-func (ar *AgentRegistry) Register(p agentapi.RegisterRequest) (Agent, error) {
+func (ar *AgentRegistry) Register(p agentapi.RegisterRequest, credential string) (Agent, error) {
+	if credential == "" {
+		return Agent{}, fmt.Errorf("missing agent credential")
+	}
 	if p.AgentID == "" {
 		return Agent{}, fmt.Errorf("agent_id is required")
 	}
@@ -55,6 +58,11 @@ func (ar *AgentRegistry) Register(p agentapi.RegisterRequest) (Agent, error) {
 	}
 	printers := make([]domain.Printer, 0, len(p.Printers))
 	for _, ap := range p.Printers {
+		switch ap.Driver {
+		case printer.DriverZebra, printer.DriverESCPOS, printer.DriverPDL, printer.DriverESCPR, printer.DriverWinSpool:
+		default:
+			return Agent{}, fmt.Errorf("unsupported agent driver %q", ap.Driver)
+		}
 		pr := PrinterFromAgent(ap)
 		pr.Enabled = true // an agent only reports printers it can serve
 		if pr.Site == "" {
@@ -62,8 +70,14 @@ func (ar *AgentRegistry) Register(p agentapi.RegisterRequest) (Agent, error) {
 		}
 		printers = append(printers, pr)
 	}
-	if err := ar.fleet.UpsertMany(SourceAgent, p.AgentID, printers); err != nil {
-		return Agent{}, err
+	for _, pr := range printers {
+		key := agentapi.DirectKey(credential, pr.PrinterID)
+		if pr.Driver == printer.DriverWinSpool {
+			key = agentapi.SpoolKey(credential, pr.PrinterID)
+		}
+		if err := ar.fleet.upsert(SourceAgent, p.AgentID, pr, key); err != nil {
+			return Agent{}, err
+		}
 	}
 	// An agent that re-registers with fewer printers has lost one (unplugged, moved).
 	// Reconcile so a printer the agent no longer reports stops being dispatchable through

@@ -1,0 +1,199 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"runtime"
+	"strings"
+	"time"
+
+	"github.com/kucial/cloud-print-service/pkg/agentapi"
+	"github.com/kucial/cloud-print-service/pkg/printer"
+)
+
+type windowsQueue struct {
+	Name   string         `json:"name"`
+	Format printer.Format `json:"format"`
+}
+
+func (q windowsQueue) profile() printer.Profile {
+	kind := printer.KindLabel
+	switch q.Format {
+	case printer.FormatESCPOS:
+		kind = printer.KindReceipt
+	case printer.FormatPCL, printer.FormatPostScript, printer.FormatPDF:
+		kind = printer.KindDocument
+	}
+	return printer.Profile{Kind: kind, Driver: printer.DriverWinSpool, Formats: []printer.Format{q.Format}}
+}
+
+// An omitted mode preserves existing installations (local TCP shares plus USB).
+// Explicit selection is exclusive, including when the chosen backend fails.
+func (c *Config) validateBackend(platform string) error {
+	switch c.WindowsBackend {
+	case "", "auto":
+		return nil
+	case "usb":
+		if platform != "windows" {
+			return errors.New("windows_backend requires Windows")
+		}
+		return nil
+	case "spooler":
+		if platform != "windows" {
+			return errors.New("Windows Print Spooler requires Windows")
+		}
+	default:
+		return errors.New("windows_backend must be auto, usb or spooler")
+	}
+	if len(c.WindowsQueues) == 0 || len(c.WindowsQueues) > 32 {
+		return errors.New("select between 1 and 32 Windows queues")
+	}
+	if c.SpoolTimeoutSeconds == 0 {
+		c.SpoolTimeoutSeconds = 5
+	}
+	if c.SpoolTimeoutSeconds < 1 || c.SpoolTimeoutSeconds > 60 {
+		return errors.New("spool_timeout_seconds must be 1 to 60")
+	}
+	seen := map[string]bool{}
+	for i := range c.WindowsQueues {
+		q := &c.WindowsQueues[i]
+		q.Name = strings.TrimSpace(q.Name)
+		key := strings.ToLower(q.Name)
+		if key == "" || strings.ContainsAny(key, "\x00\r\n") || seen[key] {
+			return fmt.Errorf("invalid or duplicate Windows queue %q", q.Name)
+		}
+		seen[key] = true
+		if q.Format == "" {
+			q.Format = printer.FormatZPL
+		}
+		switch q.Format {
+		case printer.FormatZPL, printer.FormatEPL, printer.FormatESCPOS, printer.FormatPCL, printer.FormatPostScript, printer.FormatPDF:
+		default:
+			return fmt.Errorf("unsupported Windows RAW format %q", q.Format)
+		}
+	}
+	return nil
+}
+
+func (a *agent) initialBackends(ctx context.Context) ([]Backend, error) {
+	switch a.cfg.WindowsBackend {
+	case "usb":
+		return usbBackends(ctx, a.log), nil
+	case "spooler":
+		var out []Backend
+		for _, q := range a.cfg.WindowsQueues {
+			out = append(out, &spoolBackend{q: q, timeout: time.Duration(a.cfg.SpoolTimeoutSeconds) * time.Second, slot: make(chan struct{}, 1), submit: submitWindows})
+		}
+		return out, nil
+	case "", "auto":
+		return openBackends(ctx, a.log)
+	default:
+		return nil, errors.New("invalid Windows backend")
+	}
+}
+
+// Windows assigns this at process initialization. Keep the common path testable
+// with a fake, without loading a driver or touching an installed queue.
+type spoolSubmit func(context.Context, string, string, []byte) agentapi.SpoolResult
+
+var submitWindows spoolSubmit
+var spoolWorkers = make(chan struct{}, 4)
+
+type spoolBackend struct {
+	q       windowsQueue
+	timeout time.Duration
+	slot    chan struct{}
+	submit  spoolSubmit
+}
+
+func (b *spoolBackend) Name() string  { return "winspool/" + b.q.Name }
+func (b *spoolBackend) Model() string { return b.q.Name }
+func (b *spoolBackend) Key() string {
+	hash := sha256.Sum256([]byte(strings.ToLower(b.q.Name)))
+	return fmt.Sprintf("win-%x", hash[:8])
+}
+func (b *spoolBackend) Profile() printer.Profile { return b.q.profile() }
+func (b *spoolBackend) Open(context.Context) (Sink, error) {
+	if b.submit == nil {
+		return nil, fmt.Errorf("Windows spooler unavailable on %s", runtime.GOOS)
+	}
+	return b, nil
+}
+func (*spoolBackend) Close() error { return nil }
+func (*spoolBackend) Write(context.Context, []byte) (int, error) {
+	return 0, errors.New("spooler requires a complete authenticated job")
+}
+func (*spoolBackend) Status(context.Context) (agentapi.Status, error) {
+	return agentapi.Status{State: printer.StateUnknown, ObservedAt: time.Now().UTC(), Detail: "Windows RAW queue configured. Physical status unavailable."}, nil
+}
+
+// Bound memory and worker processes before reading any job body. The server
+// owns the FIFO. Closing before the greeting is safe to retry.
+func (b *spoolBackend) reserve() bool {
+	select {
+	case b.slot <- struct{}{}:
+	default:
+		return false
+	}
+	select {
+	case spoolWorkers <- struct{}{}:
+		return true
+	default:
+		<-b.slot
+		return false
+	}
+}
+func (b *spoolBackend) release() { <-spoolWorkers; <-b.slot }
+
+func (a *agent) serveSpool(ctx context.Context, p *localPrinter, b *spoolBackend, c net.Conn) {
+	defer b.release()
+	_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+	token := a.dispatchToken()
+	if token == "" {
+		return
+	}
+	stream, err := agentapi.NewStream(c, agentapi.SpoolKey(token, p.PrinterID), true)
+	if err != nil {
+		return
+	}
+	frame, err := stream.ReadFrame("job", agentapi.MaxSpoolBytes+160)
+	if err != nil || a.dispatchToken() != token {
+		return
+	}
+	name, rest, ok := bytes.Cut(frame, []byte("\n"))
+	format, data, found := bytes.Cut(rest, []byte("\n"))
+	result := agentapi.SpoolResult{Rejected: true, Error: "invalid RAW job or queue format"}
+	started := time.Now()
+	if ok && found && len(name) > 0 && len(name) <= 128 && !bytes.ContainsAny(name, "\x00\r") && string(format) == string(b.q.Format) && len(data) > 0 && len(data) <= agentapi.MaxSpoolBytes {
+		if b.q.Format == printer.FormatZPL && unsafeSharedZPL(data) {
+			result.Error = "printer control commands are disabled for shared queues"
+		} else {
+			jobCtx, cancel := context.WithTimeout(ctx, b.timeout)
+			result = b.submit(jobCtx, b.q.Name, string(name), data)
+			cancel()
+		}
+		a.log.Info("Windows RAW submission", "printer_id", p.PrinterID, "queue", b.q.Name, "request_id", string(name), "spool_job_id", result.JobID, "bytes", result.Bytes, "duration", time.Since(started), "error", result.Error)
+	}
+	_ = c.SetWriteDeadline(time.Now().Add(3 * time.Second))
+	reply, _ := json.Marshal(result)
+	if err := stream.WriteFrame("result", reply); err != nil {
+		a.log.Warn("Windows submission acknowledgement failed", "printer_id", p.PrinterID, "err", err)
+	}
+}
+
+// Reject common device-wide actions even when embedded in a batch. This is
+// defense in depth. RAW input must still come from trusted print clients.
+func unsafeSharedZPL(data []byte) bool {
+	upper := bytes.ToUpper(data)
+	for _, cmd := range []string{"~JA", "~JR", "~JC", "^JU", "^ID", "^CC", "~CC", "^CT", "~CT", "! U1", "~HI", "~HS"} {
+		if bytes.Contains(upper, []byte(cmd)) {
+			return true
+		}
+	}
+	return printer.IsHostQuery(string(upper))
+}

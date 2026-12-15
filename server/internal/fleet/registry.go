@@ -37,6 +37,7 @@ type Registry struct {
 }
 
 type claim struct {
+	agentKey  [32]byte // in memory only, bound to this claim and never exposed by List
 	source    string
 	sourceRef string
 	priority  int
@@ -92,6 +93,10 @@ func (r *Registry) OnOverrideSaved(fn func(printerID string, merged MetadataPatc
 // Upsert records a printer from a source. It is idempotent: registering the same agent
 // twice updates rather than duplicates.
 func (r *Registry) Upsert(source, sourceRef string, p domain.Printer) error {
+	return r.upsert(source, sourceRef, p, [32]byte{})
+}
+
+func (r *Registry) upsert(source, sourceRef string, p domain.Printer, key [32]byte) error {
 	p.Normalize()
 	if p.PrinterID == "" {
 		return fmt.Errorf("fleet: printer_id is required")
@@ -106,7 +111,7 @@ func (r *Registry) Upsert(source, sourceRef string, p domain.Printer) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	c := claim{source: source, sourceRef: sourceRef, priority: prio, printer: p, claimedAt: r.now()}
+	c := claim{agentKey: key, source: source, sourceRef: sourceRef, priority: prio, printer: p, claimedAt: r.now()}
 	claims := r.claims[p.PrinterID]
 	for i := range claims {
 		if claims[i].source == source && claims[i].sourceRef == sourceRef {
@@ -293,6 +298,21 @@ func (r *Registry) Provenance(printerID string) []string {
 	for _, c := range r.claims[printerID] {
 		out = append(out, c.source)
 	}
+	return out
+}
+
+// winners snapshots endpoint and transport together so a concurrent change
+// of source cannot accidentally pair an agent socket with a raw LAN driver.
+func (r *Registry) winners() []claim {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out := make([]claim, 0, len(r.claims))
+	for _, claims := range r.claims {
+		if len(claims) > 0 {
+			out = append(out, claims[0])
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].printer.PrinterID < out[j].printer.PrinterID })
 	return out
 }
 

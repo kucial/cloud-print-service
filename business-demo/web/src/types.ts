@@ -22,7 +22,7 @@ export interface PrinterSummary {
 
 export interface DispatchResult {
   job_id?: string;
-  state: 'queued' | 'sending' | 'printed' | 'sent_unknown' | 'failed' | 'rejected' | 'error';
+  state: 'queued' | 'sending' | 'printed' | 'spooled' | 'sent_unknown' | 'failed' | 'rejected' | 'error';
   state_detail?: string;
   status_message?: string;
   replayed: boolean;

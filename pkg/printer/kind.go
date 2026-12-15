@@ -18,6 +18,7 @@ const (
 type Format string
 
 const (
+	FormatEPL        Format = "epl"
 	FormatZPL        Format = "zpl"
 	FormatESCPOS     Format = "escpos"
 	FormatPDF        Format = "pdf"
@@ -32,12 +33,13 @@ const (
 
 // Driver names, shared by the server's drivers and the agent's registrations.
 const (
-	DriverZebra  = "zebra9100"
-	DriverESCPOS = "escpos9100"
-	DriverIPP    = "ipp"
-	DriverPDL    = "pdl9100"
-	DriverESCPR  = "escpr9100"
-	DriverMock   = "mock"
+	DriverWinSpool = "winspool"
+	DriverZebra    = "zebra9100"
+	DriverESCPOS   = "escpos9100"
+	DriverIPP      = "ipp"
+	DriverPDL      = "pdl9100"
+	DriverESCPR    = "escpr9100"
+	DriverMock     = "mock"
 )
 
 // KindForDriver is the kind a printer has when its config does not say.
@@ -71,6 +73,8 @@ func DefaultFormats(driver string) []Format {
 // ParseFormat accepts a format name or a common alias (MIME type, "ps", "jpg").
 func ParseFormat(s string) (Format, bool) {
 	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "epl", "epl2":
+		return FormatEPL, true
 	case "zpl", "application/vnd.zebra-zpl":
 		return FormatZPL, true
 	case "escpos", "esc/pos", "esc-pos", "application/vnd.escpos":

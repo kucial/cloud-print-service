@@ -9,7 +9,7 @@ info:
     A job carries a `format`. A printer lists the formats it takes as is (`formats`);
     a PDF, PNG or JPEG sent to a printer that does not take it is converted when the
     job is accepted — to a raster receipt, a ZPL graphic, PostScript or PCL — and the
-    job records both (`source_format` → `format`). Printer languages (ZPL, ESC/POS,
+    job records both (`source_format` → `format`). Printer languages (ZPL, EPL, ESC/POS,
     PCL, PostScript) are sent as is and never converted into one another.
   version: 1.0.0
 servers:
@@ -545,7 +545,7 @@ paths:
           in: query
           schema:
             type: string
-            enum: [queued, sending, printed, sent_unknown, failed, cancelled]
+            enum: [queued, sending, printed, spooled, sent_unknown, failed, cancelled]
         - name: external_id
           in: query
           schema:
@@ -641,7 +641,7 @@ paths:
           in: query
           schema:
             type: string
-            enum: [zpl, escpos, pdf, png, jpeg, pcl, postscript, pwg, urf, escpr]
+            enum: [zpl, epl, escpos, pdf, png, jpeg, pcl, postscript, pwg, urf, escpr]
         - name: copies
           in: query
           schema:
@@ -1004,7 +1004,7 @@ paths:
       tags:
         - Edge Agents
       summary: Agent Registration
-      description: Called by cps-agent to register local USB printers. Exchanging a bootstrap token returns a durable credential.
+      description: Registers agent printers. Bootstrap exchange issues a durable credential. Both peers use this credential to authenticate and encrypt each printer connection. Upgrade the server and agent together.
       security:
         - BearerAuth: []
       requestBody:
@@ -1603,7 +1603,7 @@ components:
           type: string
         driver:
           type: string
-          enum: [zebra9100, escpos9100, ipp, pdl9100, escpr9100, mock]
+          enum: [zebra9100, escpos9100, ipp, pdl9100, escpr9100, winspool, mock]
         kind:
           type: string
           enum: [label, receipt, document]
@@ -1761,7 +1761,7 @@ components:
           description: The document, base64-encoded, in `format`.
         format:
           type: string
-          enum: [zpl, escpos, pdf, png, jpeg, pcl, postscript, pwg, urf, escpr]
+          enum: [zpl, epl, escpos, pdf, png, jpeg, pcl, postscript, pwg, urf, escpr]
           default: zpl
           description: |
             What the payload is. `zpl` when omitted, so existing clients are unaffected.
@@ -1805,6 +1805,15 @@ components:
           type: string
         external_id:
           type: string
+        windows_spooler:
+          type: boolean
+          description: True for a Windows spooler job.
+        spooler_job_id:
+          type: integer
+          description: Queue-local Windows job ID when known. This alone does not confirm submission or physical output.
+        submission_uncertain:
+          type: boolean
+          description: The Windows job may have reached the queue despite a failure. Never retry automatically.
         replayed:
           type: boolean
         links:
@@ -1830,6 +1839,8 @@ components:
             sending:
               type: integer
             printed:
+              type: integer
+            spooled:
               type: integer
             sent_unknown:
               type: integer
@@ -1857,15 +1868,25 @@ components:
           description: What the client sent, when CPS converted it (e.g. pdf for a receipt sent as escpos).
         state:
           type: string
-          enum: [queued, sending, printed, sent_unknown, failed, cancelled]
+          enum: [queued, sending, printed, spooled, sent_unknown, failed, cancelled]
           description: |
             Lifecycle position of the dispatch job:
             - `queued`: Accepted by CPS, placed in per-printer FIFO queue.
             - `sending`: Worker dialed printer TCP socket and is actively transmitting bytes.
-            - `printed`: Confirmed physical print. All payload bytes reached socket AND printer status query (^HS) confirmed physical completion and return to idle.
-            - `sent_unknown`: Unconfirmed physical outcome. Bytes were written to socket, but confirmation timed out, connection dropped, or service restarted. Terminal for auto-retry to prevent duplicate physical labels on packages. Resolved manually by operator physical inspection.
-            - `failed`: Job failed before transmission or partial socket write. Zero bytes confirmed on printer; safe to retry.
+            - `printed`: The printer reported job completion, CPS observed printing followed by idle, or an operator verified the output. Idle alone never confirms a job.
+            - `spooled`: Windows accepted the complete RAW job. Physical output remains unknown. Windows spooler jobs never reach `printed`.
+            - `sent_unknown`: Physical outcome unknown after dispatch or interruption. Includes missing status and idle-only replies. Never retry automatically. An operator must check the output before resolving.
+            - `failed`: Submission failed. If submission_uncertain or partial_write is true, check the queue and output before resubmitting.
             - `cancelled`: Cancelled by operator while waiting in queue before transmission started.
+        windows_spooler:
+          type: boolean
+          description: True for a Windows spooler job.
+        spooler_job_id:
+          type: integer
+          description: Queue-local Windows job ID when known. This alone does not confirm submission or physical output.
+        submission_uncertain:
+          type: boolean
+          description: The Windows job may have reached the queue despite a failure. Never retry automatically.
         state_detail:
           type: string
           description: Detailed explanation of current state guarantees and safety rules

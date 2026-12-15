@@ -67,7 +67,7 @@ curl -s -H "Authorization: Bearer $TOKEN" "$CPS/api/v1/jobs/$JOB_ID" | jq .state
 
 ## What the console shows
 
-- Orders with per-line job state: `queued → printed`, or `sent_unknown` / `failed` when
+- Orders with per-line job state: `queued → printed`, `spooled` for Windows queue acceptance, or `sent_unknown` / `failed` when
   the printer misbehaved — shown honestly rather than smoothed over.
 - **Resend** re-submits an entire wave unchanged. Every line must come back
   `replayed: true` and **zero extra labels** appear on the printer. That is the property

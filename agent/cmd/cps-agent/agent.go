@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -27,11 +28,12 @@ type agent struct {
 	log     *slog.Logger
 	cli     *http.Client
 
-	mu       sync.RWMutex
-	printers map[string]*localPrinter // printer_id -> printer with its listener
-	nextPort int
-	ctx      context.Context
-	status   agentStatus
+	mu         sync.RWMutex
+	printers   map[string]*localPrinter // printer_id -> printer with its listener
+	nextPort   int
+	ctx        context.Context
+	status     agentStatus
+	registered bool // current credential was accepted by the server
 
 	acceptWG sync.WaitGroup
 	connMu   sync.Mutex
@@ -84,6 +86,9 @@ func (a *agent) Snapshot() agentStatus {
 func (a *agent) setStatus(phase string, err error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if phase == phaseAuthError {
+		a.registered = false
+	}
 	a.status.Phase = phase
 	a.status.LastError = ""
 	if err != nil {
@@ -167,7 +172,7 @@ func (a *agent) Run(ctx context.Context) {
 	a.nextPort = a.cfg.BasePort
 	a.mu.Unlock()
 
-	backends, err := openBackends(ctx, a.log)
+	backends, err := a.initialBackends(ctx)
 	if err != nil {
 		a.log.Warn("no usable printer backends; will rescan periodically", "err", err, "interval", usbRescanInterval)
 		a.setStatus(phaseNoPrinters, err)
@@ -343,6 +348,9 @@ func (a *agent) untrackConn(c net.Conn) {
 
 func (a *agent) acceptLoop(ctx context.Context, p *localPrinter) {
 	defer a.acceptWG.Done()
+	// Limit unauthenticated handshakes and active sockets per printer. A
+	// stalled peer on one port must not occupy another printer's slots.
+	slots := make(chan struct{}, 8)
 	for {
 		conn, err := p.ln.Accept()
 		if err != nil {
@@ -352,20 +360,46 @@ func (a *agent) acceptLoop(ctx context.Context, p *localPrinter) {
 			a.log.Warn("accept failed", "printer_id", p.PrinterID, "err", err)
 			continue
 		}
+		select {
+		case slots <- struct{}{}:
+		default:
+			_ = conn.Close()
+			continue
+		}
+		if b, ok := p.backend.(*spoolBackend); ok && !b.reserve() {
+			<-slots
+			_ = conn.Close()
+			continue
+		}
 		a.trackConn(conn)
 		a.connsWG.Add(1)
 		go func() {
 			defer a.connsWG.Done()
+			defer func() { <-slots }()
 			a.serveConn(ctx, p, conn)
 		}()
 	}
 }
 
-func (a *agent) serveConn(ctx context.Context, p *localPrinter, conn net.Conn) {
+func (a *agent) serveConn(ctx context.Context, p *localPrinter, raw net.Conn) {
 	defer func() {
-		a.untrackConn(conn)
-		_ = conn.Close()
+		a.untrackConn(raw)
+		_ = raw.Close()
 	}()
+	if b, ok := p.backend.(*spoolBackend); ok {
+		a.serveSpool(ctx, p, b, raw)
+		return
+	}
+	token := a.dispatchToken()
+	if token == "" {
+		return
+	}
+	_ = raw.SetDeadline(time.Now().Add(5 * time.Second))
+	conn, err := agentapi.NewDirectConn(raw, agentapi.DirectKey(token, p.PrinterID), true)
+	if err != nil {
+		return
+	}
+	_ = conn.SetDeadline(time.Time{})
 	var label labelState
 	// The server sends each job on a connection of its own; when it closes, the job is
 	// over. Pass that on: an office printer prints a PDF or PostScript job when its
@@ -402,7 +436,7 @@ func (a *agent) serveConn(ctx context.Context, p *localPrinter, conn net.Conn) {
 		_ = conn.SetReadDeadline(time.Now().Add(wait))
 		n, err := conn.Read(buf)
 		if n > 0 {
-			if !a.handle(ctx, p, conn, buf[:n], &label, &doc, remote) {
+			if a.dispatchToken() != token || !a.handle(ctx, p, conn, buf[:n], &label, &doc, remote) {
 				return
 			}
 		}
@@ -432,8 +466,7 @@ type printConnState struct {
 //
 // The agent must be *transparent in both directions*: the server's driver asks the
 // printer for its status (~HS, DLE EOT, @PJL INFO) on its status socket and expects a
-// reply. A write-only forwarder would leave every job stuck in `sending`, because
-// confirmation could never observe a non-printing state.
+// reply. Without status evidence, the server cannot confirm physical printing.
 func (a *agent) handle(ctx context.Context, p *localPrinter, conn net.Conn, chunk []byte, label *labelState, doc *printConnState, remote string) bool {
 	trimmed := strings.TrimLeft(string(chunk), " \r\n\t")
 	switch {
@@ -576,7 +609,7 @@ func (a *agent) registerAndHeartbeat(ctx context.Context) {
 
 	var scan <-chan []Backend
 	var rescanC <-chan time.Time
-	if usbRescanInterval > 0 {
+	if usbRescanInterval > 0 && a.cfg.WindowsBackend != "spooler" {
 		rt := time.NewTicker(usbRescanInterval)
 		defer rt.Stop()
 		rescanC = rt.C
@@ -638,7 +671,7 @@ func (a *agent) register(ctx context.Context) error {
 	if err := a.post(ctx, agentapi.PathRegister, payload, &out); err != nil {
 		if isUnauthorized(err) {
 			a.setStatus(phaseAuthError, err)
-			a.log.Error("server rejected agent credential (401); re-enroll with a new token", "err", err)
+			a.log.Error("server rejected agent credential; re-enroll with a new token", "err", err)
 		} else {
 			a.setStatus(phaseError, err)
 		}
@@ -656,6 +689,7 @@ func (a *agent) register(ctx context.Context) error {
 	}
 	now := time.Now()
 	a.mu.Lock()
+	a.registered = true
 	a.status.Phase, a.status.LastError, a.status.LastRegister = phaseConnected, "", &now
 	a.mu.Unlock()
 	a.log.Info("registered with server", "agent_id", a.cfg.AgentID, "printers", len(printers))
@@ -707,7 +741,7 @@ func (a *agent) heartbeat(ctx context.Context) {
 	payload := agentapi.HeartbeatRequest{AgentID: a.cfg.AgentID, Status: statuses}
 	if err := a.post(ctx, agentapi.PathHeartbeat, payload, nil); err != nil {
 		if isUnauthorized(err) {
-			a.log.Error("heartbeat rejected (401); re-enroll with a new token", "err", err)
+			a.log.Error("heartbeat rejected; re-enroll with a new token", "err", err)
 			a.setStatus(phaseAuthError, err)
 		} else {
 			a.log.Warn("heartbeat failed", "err", err)
@@ -719,6 +753,16 @@ func (a *agent) heartbeat(ctx context.Context) {
 	a.mu.Lock()
 	a.status.Phase, a.status.LastError, a.status.LastHeartbeat = phaseConnected, "", &now
 	a.mu.Unlock()
+}
+
+// Never use a pending enrollment token or a rejected credential on a listener.
+func (a *agent) dispatchToken() string {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if !a.registered {
+		return ""
+	}
+	return a.cfg.Token
 }
 
 func (a *agent) token() string {
@@ -738,6 +782,7 @@ func (a *agent) persistToken(tok string) error {
 		}
 	}
 	a.mu.Lock()
+	a.registered = false
 	a.cfg.Token = tok
 	a.mu.Unlock()
 	return nil
@@ -774,6 +819,12 @@ func (a *agent) maybeRefreshToken(ctx context.Context, renewBefore time.Duration
 	}
 	a.log.Info("agent credential auto-refreshed", "token_id", refreshed.TokenID, "expires_at", refreshed.ExpiresAt)
 
+	if a.printerCount() > 0 {
+		// Rotate the live dispatch keys along with the bearer token.
+		if err := a.register(ctx); err != nil {
+			a.log.Warn("dispatch key refresh deferred to next registration", "err", err)
+		}
+	}
 	if refreshed.OldTokenID != "" {
 		if err := a.post(ctx, agentapi.PathTokenAck, agentapi.TokenAckRequest{OldTokenID: refreshed.OldTokenID}, nil); err != nil {
 			a.log.Warn("could not retire previous agent token (new token is active)", "old_token_id", refreshed.OldTokenID, "err", err)
@@ -794,7 +845,7 @@ func (e *httpStatusError) Error() string {
 
 func isUnauthorized(err error) bool {
 	var he *httpStatusError
-	return errors.As(err, &he) && he.code == http.StatusUnauthorized
+	return errors.As(err, &he) && (he.code == http.StatusUnauthorized || he.code == http.StatusForbidden)
 }
 
 func (a *agent) get(ctx context.Context, path string, out any) error {
@@ -883,6 +934,9 @@ func (a *agent) shutdown() {
 
 func newAgent(cfg Config, cfgPath string, log *slog.Logger) (*agent, error) {
 	cfg.defaults()
+	if err := cfg.validateBackend(runtime.GOOS); err != nil {
+		return nil, err
+	}
 	if cfg.Token == "" {
 		return nil, errors.New("agent has no credential: re-run with -enroll <token>")
 	}

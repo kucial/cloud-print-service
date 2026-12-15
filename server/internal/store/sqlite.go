@@ -332,7 +332,7 @@ func (s *SQLiteStore) Attempts(ctx context.Context, jobID string) ([]domain.Atte
 }
 
 // RequeueUnfinished: a job left `sending` by a crash or restart may already be on the
-// label, so it becomes sent_unknown — never printed again. Queued jobs stay queued;
+// device, so it is never automatically replayed. Queued jobs stay queued;
 // the job service replays them (they were never sent).
 func (s *SQLiteStore) RequeueUnfinished(ctx context.Context) (int, error) {
 	jobs, err := s.ListJobs(ctx, Filter{State: string(domain.JobSending)})
@@ -342,9 +342,7 @@ func (s *SQLiteStore) RequeueUnfinished(ctx context.Context) (int, error) {
 	now := time.Now().UTC()
 	for i := range jobs {
 		j := &jobs[i]
-		j.State = domain.JobSentUnknown
-		j.LastError = "cps restarted while the job was in flight; printed state unknown"
-		j.FinishedAt = &now
+		closeInterruptedJob(j, now)
 		if err := s.UpdateJob(ctx, j); err != nil {
 			return i, err
 		}

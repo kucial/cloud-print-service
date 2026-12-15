@@ -70,7 +70,7 @@ func TestImageGoesToEveryKindOfPrinter(t *testing.T) {
 	if code != http.StatusAccepted {
 		t.Fatalf("receipt: %d %s", code, body)
 	}
-	j := waitJobState(t, ts, erpKey, jsonField(t, []byte(body), "job_id"), "printed")
+	j := waitJobState(t, ts, erpKey, jsonField(t, []byte(body), "job_id"), "sent_unknown")
 	if j["format"] != "escpos" || j["source_format"] != "png" {
 		t.Fatalf("receipt job: format %v from %v", j["format"], j["source_format"])
 	}

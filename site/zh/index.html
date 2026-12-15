@@ -64,13 +64,13 @@
 <section id="use-cases">
   <div class="wrap">
     <h2>适用场景</h2>
-    <p class="sub">打印<em>什么</em>由业务系统决定；打印到<em>哪里</em>、<em>怎么</em>打印、到底有没有打出来，交给云打印服务。</p>
+    <p class="sub">打印<em>什么</em>由业务系统决定；打印到<em>哪里</em>、<em>怎么</em>打印、以及打印机或队列确认了什么，由云打印服务反馈。</p>
     <p class="kicker">项目缘起</p>
     <div class="stories">
       <article class="story">
         <h3>业务系统从 C/S 改成 B/S 后，单据怎么打</h3>
         <p class="was"><strong>以前</strong> 桌面客户端（C/S）通过 Windows 驱动，直接打印到打包电脑上的打印机。业务系统改成浏览器访问（B/S）之后，网页碰不到这台打印机，只剩浏览器的打印对话框：每张都要点一次，页边距和缩放每台电脑都不一样，打没打出来也无从得知。要么就得在每台电脑上安装并维护打印控件（如 C-Lodop）。</p>
-        <p class="now"><strong>现在</strong> 业务系统的服务端带上打印机 ID 调一个 HTTP 接口即可，没有对话框，浏览器里什么都不用装。网络打印机直接打印；插在电脑 USB 口上的打印机，通过 <code>cps-agent</code> 接入。每个任务都会回报是否打印成功，同一个订单号永远不会打两次。</p>
+        <p class="now"><strong>现在</strong> 业务系统的服务端带上打印机 ID 调一个 HTTP 接口即可，没有对话框，浏览器里什么都不用装。网络打印机直接打印；插在电脑 USB 口上的打印机，通过 <code>cps-agent</code> 接入。CPS 会区分已确认打印、已进入 Windows 队列和结果未知。复用订单号可防止重复提交。</p>
       </article>
       <article class="story">
         <h3>标签打印清晰度：ZPL 与 PDF</h3>
@@ -219,8 +219,9 @@
       <div class="step"><b>结果</b>
         <span class="end">
           <span><span class="pill ok">printed</span> 打印机确认已打印</span>
+          <span><span class="pill warn">spooled</span> Windows 已接收任务，实际出纸情况未知</span>
           <span><span class="pill warn">sent_unknown</span> 已发出但未获确认，由人工判断，杜绝重复打印</span>
-          <span><span class="pill bad">failed</span> 未打印，并附上原因</span>
+          <span><span class="pill bad">failed</span> 请查看失败原因，核实后再决定是否重发</span>
         </span>
       </div>
     </div>
@@ -334,7 +335,7 @@ CPS_AGENT_SERVER=http://&lt;服务器&gt;:8080 cps-agent -enroll &lt;令牌&gt; 
         <tr><th>来源</th><th>目标</th><th>端口</th><th>用途</th></tr>
         <tr><td>业务系统、浏览器</td><td>服务端</td><td><code>8080</code></td><td>API 和运维面板</td></tr>
         <tr><td>服务端</td><td>网络打印机</td><td><code>9100</code> / <code>631</code></td><td>打印数据与状态（RAW / IPP）</td></tr>
-        <tr><td>服务端</td><td>代理电脑</td><td><code>19100+</code></td><td>每台 USB 打印机一个端口，需在防火墙放行</td></tr>
+        <tr><td>服务端</td><td>代理电脑</td><td><code>19100+</code></td><td>每台代理打印机一个端口，连接经过认证和加密。请在防火墙中允许服务端访问</td></tr>
         <tr><td>代理电脑</td><td>服务端</td><td><code>8080</code></td><td>注册和心跳</td></tr>
         <tr><td>服务端</td><td>局域网组播</td><td><code>5353/udp</code></td><td>可选的 mDNS 自动发现</td></tr>
       </table>

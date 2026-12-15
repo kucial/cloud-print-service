@@ -20,6 +20,17 @@ import (
 	"github.com/kucial/cloud-print-service/pkg/printer"
 )
 
+func directClient(t *testing.T, c net.Conn, p *localPrinter) net.Conn {
+	t.Helper()
+	_ = c.SetDeadline(time.Now().Add(2 * time.Second))
+	secure, err := agentapi.NewDirectConn(c, agentapi.DirectKey("test-token", p.PrinterID), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = secure.SetDeadline(time.Time{})
+	return secure
+}
+
 // servedUSB runs serveConn for a fake USB printer and returns a dialer for new
 // connections to it, as the server's print and status connections would be.
 func servedUSB(t *testing.T) (*fakePrinter, func() net.Conn) {
@@ -27,12 +38,13 @@ func servedUSB(t *testing.T) (*fakePrinter, func() net.Conn) {
 	fp := withFakeUSB(t)
 	u := &usbPrinter{dev: usbDevice{Path: "fake"}}
 	p := &localPrinter{backend: u, sink: &usbSink{u: u}}
-	a := &agent{log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	a := &agent{registered: true, cfg: Config{Token: "test-token"}, log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	return fp, func() net.Conn {
 		client, agentEnd := net.Pipe()
 		go a.serveConn(ctx, p, agentEnd)
+		client = directClient(t, client, p)
 		t.Cleanup(func() { client.Close() })
 		return client
 	}
@@ -185,13 +197,14 @@ func TestConcurrentEndJobDoesNotCloseActiveTCPStream(t *testing.T) {
 	defer sink.Close()
 
 	p := &localPrinter{profile: zebraProfile, backend: share, sink: sink}
-	a := &agent{log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	a := &agent{registered: true, cfg: Config{Token: "test-token"}, log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
 	dial := func() net.Conn {
 		client, agentEnd := net.Pipe()
 		go a.serveConn(ctx, p, agentEnd)
+		client = directClient(t, client, p)
 		t.Cleanup(func() { client.Close() })
 		return client
 	}
@@ -423,8 +436,10 @@ func TestAgentShutdownWaitsForServeConnBeforeClosingSink(t *testing.T) {
 	sink := &orderSink{inWrite: make(chan struct{}), release: make(chan struct{})}
 	p := &localPrinter{Printer: agentapi.Printer{PrinterID: "p1"}, sink: sink, ln: ln}
 	a := &agent{
-		log:      slog.New(slog.NewTextHandler(io.Discard, nil)),
-		printers: map[string]*localPrinter{"p1": p},
+		registered: true,
+		cfg:        Config{Token: "test-token"},
+		log:        slog.New(slog.NewTextHandler(io.Discard, nil)),
+		printers:   map[string]*localPrinter{"p1": p},
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -437,6 +452,7 @@ func TestAgentShutdownWaitsForServeConnBeforeClosingSink(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.Close()
+	c = directClient(t, c, p)
 	if _, err := c.Write([]byte("^XA^FDhi^FS^XZ")); err != nil {
 		t.Fatal(err)
 	}
@@ -499,7 +515,7 @@ func TestServeConnLogsPrintJobForwarded(t *testing.T) {
 	lvl.Set(slog.LevelInfo)
 	log := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: lvl}))
 
-	a := &agent{log: log}
+	a := &agent{registered: true, cfg: Config{Token: "test-token"}, log: log}
 	sink := &orderSink{inWrite: make(chan struct{}), release: make(chan struct{})}
 	close(sink.release)
 	p := &localPrinter{
@@ -515,6 +531,7 @@ func TestServeConnLogsPrintJobForwarded(t *testing.T) {
 		a.serveConn(context.Background(), p, srv)
 	}()
 
+	cli = directClient(t, cli, p)
 	payload := []byte("^XA^FDhello^FS^XZ")
 	if _, err := cli.Write(payload); err != nil {
 		t.Fatal(err)
@@ -550,5 +567,57 @@ func TestTCPStatusCancellationInterruptsRead(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("cancel did not interrupt control read")
+	}
+}
+
+func TestDirectListenerRejectsUnauthorizedTraffic(t *testing.T) {
+	fp := withFakeUSB(t)
+	u := &usbPrinter{dev: usbDevice{Path: "fake"}}
+	p := &localPrinter{Printer: agentapi.Printer{PrinterID: "usb-1"}, backend: u, sink: &usbSink{u: u}}
+	for _, mode := range []string{"raw", "wrong key", "wrong printer", "rotated", "plaintext after handshake"} {
+		t.Run(mode, func(t *testing.T) {
+			a := &agent{registered: true, cfg: Config{Token: "test-token"}, log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+			client, srv := net.Pipe()
+			defer client.Close()
+			_ = client.SetDeadline(time.Now().Add(2 * time.Second))
+			done := make(chan struct{})
+			go func() { defer close(done); a.serveConn(context.Background(), p, srv) }()
+			const payload = "^XA^FDunauthorized^FS^XZ~HS"
+			switch mode {
+			case "raw":
+				if _, err := client.Read(make([]byte, 64)); err != nil {
+					t.Fatal(err)
+				}
+				_, _ = io.WriteString(client, payload)
+			case "wrong key", "wrong printer":
+				key := agentapi.DirectKey("wrong", p.PrinterID)
+				if mode == "wrong printer" {
+					key = agentapi.DirectKey("test-token", "usb-2")
+				}
+				if _, err := agentapi.NewDirectConn(client, key, false); err == nil {
+					t.Fatal("accepted incorrect credential")
+				}
+			case "rotated", "plaintext after handshake":
+				secure := directClient(t, client, p)
+				_ = client.SetDeadline(time.Now().Add(2 * time.Second))
+				if mode == "rotated" {
+					if err := a.persistToken("new-token"); err != nil {
+						t.Fatal(err)
+					}
+					_, _ = io.WriteString(secure, payload)
+				} else {
+					_, _ = io.WriteString(client, payload)
+				}
+			}
+			client.Close()
+			select {
+			case <-done:
+			case <-time.After(2 * time.Second):
+				t.Fatal("listener blocked")
+			}
+			if fp.wireString() != "" {
+				t.Fatal("unauthorized bytes reached the printer")
+			}
+		})
 	}
 }

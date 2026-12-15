@@ -432,7 +432,7 @@ func (a *app) reconcile(ctx context.Context) {
 	var pending [][2]any
 	for _, o := range a.ords {
 		for i := range o.Lines {
-			if o.Lines[i].JobID != "" && o.Lines[i].Status.State != "printed" {
+			if o.Lines[i].JobID != "" && o.Lines[i].Status.State != "printed" && o.Lines[i].Status.State != "spooled" {
 				pending = append(pending, [2]any{o.ID, i})
 			}
 		}

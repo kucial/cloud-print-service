@@ -47,7 +47,7 @@ By default a job for a printer that is not usable is still accepted and sent: CP
 | `external_id` | yes | your business document id; the idempotency key (or send header `Idempotency-Key`) |
 | `zpl` | one of | ZPL as text |
 | `payload_base64` | one of | any format, base64 |
-| `format` | no | `zpl` (default), `escpos`, `pdf`, `png`, `jpeg`, `pcl`, `postscript`, `pwg`, `urf`, `escpr` |
+| `format` | no | `zpl` (default), `epl`, `escpos`, `pdf`, `png`, `jpeg`, `pcl`, `postscript`, `pwg`, `urf`, `escpr` |
 | `copies` | no | 1..`max_copies` (default limit 1000). ZPL: applied as `^PQ`; IPP: job attribute; others: sent that many times |
 | `page_copies` | no | ZPL only: per-label copy counts, e.g. `[4, 1]` |
 | `priority` | no | `normal` (default) or `high` |
@@ -73,17 +73,18 @@ Payload limit: `max_payload_bytes`, 32 MB by default.
 
 ```
 queued → sending → printed        printer confirmed it
-                 → sent_unknown   bytes reached the printer, no confirmation
-                 → failed         did not print (error before any byte was sent, or the printer reported the job failed)
+                 → sent_unknown   physical outcome unknown after dispatch
+                 → spooled        Windows accepted the complete job, physical output unknown
+                 → failed         dispatch failed or Windows acceptance could not be verified
 queued → cancelled                POST /api/v1/jobs/{job_id}/cancel, only before sending
 ```
 
 Rules an integration must follow:
 
 1. Retrying the same request with the same `external_id` is always safe; it never prints twice.
-2. `failed`: safe to resubmit (a new `external_id`, or fix the cause first). `last_error` and `status_message` say why.
+2. For `failed`, inspect `last_error`, `submission_uncertain` and `partial_write`. If either flag is true, verify the queue and physical output before considering a new request. Never automatically retry an uncertain result.
 3. `sent_unknown`: do not resubmit automatically. CPS cannot tell "printed, ack lost" from "did not print". Surface it to a person; after they look at the printer, `POST /api/v1/jobs/{job_id}/resolve` with `{"resolution":"printed"}` or `{"resolution":"failed"}`.
-4. `printed` with `status_message` "Sent; the printer cannot confirm printing": the printer has no status channel (e.g. Epson ESC/P-R inkjets); all bytes were delivered and the printer stayed reachable.
+4. Automatic `printed` requires a completed printer job record or an observed `printing` → `idle` transition after dispatch. This transition is device-wide. Silence, steady idle and reachability alone give `sent_unknown`. ESC/POS and ESC/P-R lack completion status.
 
 Read state: `GET /api/v1/jobs/{job_id}` (fields include `state`, `state_detail`, `status_message`, `attempts`, `last_error`, `created_at`, `sent_at`, `finished_at`). Bulk: `GET /api/v1/jobs/status`. List: `GET /api/v1/jobs?printer_id=&state=&external_id=&limit=&cursor=`.
 
@@ -114,6 +115,7 @@ Envelope: `{"error":{"code":"…","reason":"…","message":"…","details":{…}
 | office printer with IPP | `ipp` | 631 | IPP printer and job state | what the printer reports (PDF, JPEG, URF, PWG…) |
 | office printer on JetDirect | `pdl9100` | 9100 | PJL | PCL, PostScript |
 | Epson inkjet without IPP (EcoTank L-series) | `escpr9100` | 9100 | reachability only | ESC/P-R (A4, 360 dpi) |
+| Windows RAW queue | `winspool` (agent only) | 19100+ | physical state unknown | configured native language |
 | any of the above on USB | via `cps-agent` | agent dials 19100+ | as above | as above |
 
 Not supported: host-based printers that need the maker's PC driver (Canon CAPT LBP lasers, GDI-only models).
@@ -151,7 +153,11 @@ alias cpsctl='docker exec -e CPSCTL_URL=http://127.0.0.1:8080 -e CPSCTL_ADMIN_KE
 - HTTPS: put a reverse proxy in front; it must not buffer `/api/v1/events` (Caddy `flush_interval -1`, nginx `proxy_buffering off`).
 - Network: clients → server 8080; server → printers 9100/631; server → agents 19100+; agents → server 8080; mDNS 5353/udp.
 
-USB printers: download `cps-agent-<version>-<os>-<arch>` (Windows zip, Linux tar.gz) or the ASUS router packages (`cps-agent-<version>-asuswrt.tar.gz`, or `cpsagent-<version>-koolshare.tar.gz` for the koolshare software center) from the release. On the server `cpsctl agent enroll --id pc7 --site wh1 --ttl 24h`, or the panel's Agents → Enroll agent (one-time token); on the PC `CPS_AGENT_SERVER=http://<server>:8080 cps-agent -enroll <token> -id pc7 -site wh1` (Windows: add `-install` for a service, or use `cps-agent-gui.exe`). Enrolled agents auto-refresh their credential before expiry (`POST /api/v1/agents/token/refresh` + atomic save + `/ack`). ASUS routers: koolshare plugin or the `/jffs` package (see INSTALL.md §5).
+Upgrade the server and all agents together after draining jobs. Agent print, control and status sockets require authenticated encryption with a key derived from the saved credential and printer ID. Older peers are incompatible. Use HTTPS for all agent HTTP requests, including enrollment and token rotation. Ordinary LAN printers retain their native protocols.
+
+Windows agent backend selection in `agent.json` or desktop Settings uses `windows_backend`. Omitted or `auto` keeps local TCP and USB discovery. `usb` uses only direct USB. `spooler` disables both forms of direct discovery and requires `windows_queues`, for example `[{"name":"Packing Zebra","format":"zpl"}]`. Upgrade the server first. Queue names must be installed for the agent account. Choose a native RAW language (zpl, epl, escpos, pcl, postscript or pdf). The spooler worker timeout defaults to 5 seconds (`spool_timeout_seconds`, 1–60). One document up to 32 MiB becomes one Windows job. Use the reported printer ID. A complete Windows acknowledgement returns `spooled` with `spooler_job_id`. Rejection or missing confirmation returns `failed`. When `submission_uncertain` is true, check the queue and output before resubmitting. This backend never reports `printed`. No physical confirmation, device probes or automatic fallback. Use HTTPS for agent registration and trusted clients for RAW printing.
+
+USB printers: download `cps-agent-<version>-<os>-<arch>` (Windows zip, Linux tar.gz) or the ASUS router packages (`cps-agent-<version>-asuswrt.tar.gz`, or `cpsagent-<version>-koolshare.tar.gz` for the koolshare software center) from the release. On the server `cpsctl agent enroll --id pc7 --site wh1 --ttl 24h`, or the panel's Agents → Enroll agent (one-time token); on the PC `CPS_AGENT_SERVER=https://<server> cps-agent -enroll <token> -id pc7 -site wh1` (Windows: add `-install` for a service, or use `cps-agent-gui.exe`). Enrolled agents auto-refresh their credential before expiry (`POST /api/v1/agents/token/refresh` + atomic save + `/ack`). ASUS routers: koolshare plugin or the `/jffs` package (see INSTALL.md §5).
 
 Checks: `cpsctl status`, `cpsctl printers` (each printer, usable or why not), `cpsctl enable|disable <printer_id>`, `cpsctl diag <printer_id>`, `cpsctl test <printer_id>`, `cpsctl support [--metrics]` (redacted diagnostics snapshot via `GET /api/v1/admin/debug/summary`). Logging: `-log-level` / `CPS_LOG_LEVEL` / `log_level` (`debug|info|warn|error`), `-log-file` / `CPS_LOG_FILE` / `log_file`.
 

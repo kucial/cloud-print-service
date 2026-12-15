@@ -99,7 +99,8 @@ POST /api/v1/jobs
 worker(printer_id)
   → job.state=sending
   → driver.Send(zpl)  ── connect/write error ─→ backoff retry (nothing printed yet)
-  → job.state=printed   (confirmed: printer returned to ready, no error)
+  → job.state=printed   (printer job completed or printing → idle)
+     or job.state=spooled (Windows accepted the complete RAW submission)
      or job.state=sent_unknown (bytes written, no confirmation → human check)
      or job.state=failed  (error before any byte flushed)
 ```
@@ -142,11 +143,20 @@ Both default from the driver and are learned from the printer where it can say.
 
 | driver | kind | transport | status | confirmation |
 |---|---|---|---|---|
-| `zebra9100` | label | raw 9100, two sockets | `~HS` | busy → idle after the send |
-| `escpos9100` | receipt | raw 9100, two sockets | `DLE EOT 1/2/4` | idle after a settle window (ESC/POS has no "printing" bit) |
-| `pdl9100` | document | raw 9100, two sockets | `@PJL INFO STATUS` | busy → idle, or settle when the printer has no PJL |
-| `escpr9100` | document | raw 9100 | none: only whether the port opens (an Epson inkjet answers nothing there, and may print what it does not understand) | settle window |
+| `zebra9100` | label | raw 9100, two sockets | `~HS` | printing → idle after the send |
+| `escpos9100` | receipt | raw 9100, two sockets | `DLE EOT 1/2/4` | `sent_unknown` (ESC/POS has no "printing" bit) |
+| `pdl9100` | document | raw 9100, two sockets | `@PJL INFO STATUS` | printing → idle, otherwise `sent_unknown` |
+| `escpr9100` | document | raw 9100 | none: only whether the port opens (an Epson inkjet answers nothing there, and may print what it does not understand) | `sent_unknown` |
+| `winspool` | configured queue | Windows RAW via agent | physical status unknown | `spooled` or `failed` |
 | `ipp` | document | IPP over HTTP (631) | `printer-state` + `-reasons` | **the printer's own job record** (`job-state` completed / aborted / canceled) |
+
+The agent authenticates each printer connection before accepting commands or data.
+Both peers derive a key from the enrolled credential, printer ID and transport.
+The agent greets first. Each side supplies fresh randomness and proves possession of
+the key. AES-GCM binds each record to the session and direction. Direct streams
+also bind the sequence number. Windows submissions carry a single complete job
+and a single acknowledgement. Printer connections outside the agent keep their
+native protocols.
 
 The core `Driver` interface above is what every printer has. What only some have is an optional
 interface, found by type assertion:
@@ -208,22 +218,24 @@ one function so it can be tuned per model without touching the service.
                     │
   queued ──► sending ──► printed       (dispatched + physically confirmed via ^HS)
      │           │   ├─► sent_unknown  (bytes sent, confirmation missing → needs human check)
-     │           │   └─► failed        (error BEFORE any byte reached printer socket)
+     │           │   ├─► spooled       (Windows accepted the complete document)
+     │           │   └─► failed        (includes uncertain Windows submission)
      │           └─── retryable error ──► back to sending (attempt n+1, bounded)
      └──► failed (queue TTL / superseded / validation)
 ```
 
 #### Meaning of states: is `printed` "confirmed" or "bytes on wire"?
 
-- **`printed` means physically confirmed by the printer.**
-  It is **not** merely "all bytes reached the socket". CPS maintains a dedicated secondary status socket to each printer. After the full byte stream is flushed on the print socket, CPS probes the printer (`^HS`) and verifies that the printer transitioned into physical printing and returned to normal/idle without an error state. Only upon this confirmation is the job marked `printed`.
+- **`printed` requires evidence.**
+  CPS accepts a completed IPP job record or a fresh `printing` → `idle` transition after sending. The latter is device-level evidence and cannot identify an individual document on shared hardware. Generic busy, constant idle, missing replies and a reachable socket cannot confirm printing. An operator can also resolve a job after inspecting the output.
 - **`sent_unknown`: what is it, when does it happen, and is it ever resolved?**
   - **What it is**: Bytes reached the printer socket, but CPS could not obtain hardware confirmation that the label printed (e.g. status probe timed out, printer severed connection immediately after write, or CPS was restarted while the job was in-flight).
   - **Why automated retries halt**: In warehouse operations, blindly re-sending an unconfirmed job causes duplicate labels on physical cartons or pallets. To prevent split shipments and inventory corruption, CPS refuses to auto-retry ambiguous outcomes.
   - **How it is resolved**: A warehouse operator performs visual verification at the printer tray. Once verified, the operator resolves the job via `POST /api/v1/jobs/{job_id}/resolve` (or directly in the Web UI):
     - `resolution: "printed"`: Operator confirms the physical label is on the tray.
     - `resolution: "failed"`: Operator confirms the label never emerged, safely releasing the ERP/WMS or operator to dispatch a reprint.
-- **`failed`**: The job encountered an error **before** any byte was written to the printer socket (e.g. unreachable host, DNS failure, or exceeded queue TTL). It is provably safe to retry.
+- **`spooled`** records full Windows queue acceptance and a queue-local `spooler_job_id`. This is terminal. A `winspool` job has no physical confirmation channel and never reaches `printed`.
+- **`failed`** includes rejection, incomplete writes and uncertain Windows submissions. A missing acknowledgement or a restart during submission sets `submission_uncertain`. Verify output before any new request when this flag or `partial_write` is true.
 - **`cancelled`**: The job was cancelled by an admin while still waiting in the FIFO queue before transmission.
 
 **The one rule that matters:** *after a byte is flushed to the printer, we never auto-retry.*
@@ -514,7 +526,7 @@ create table jobs (
   client_id      text not null,
   external_id    text not null,
   printer_id     text not null,
-  state          text not null,             -- queued|sending|printed|sent_unknown|failed|cancelled
+  state          text not null,             -- queued|sending|printed|spooled|sent_unknown|failed|cancelled
   payload        text not null,             -- MVP: inline. Later: uri to object storage
   payload_bytes  int  not null,
   payload_sha256 text not null,

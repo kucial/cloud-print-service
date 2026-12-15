@@ -71,7 +71,7 @@ func waitState(t *testing.T, svc *Service, id string, want domain.JobState) *dom
 	return nil
 }
 
-func TestSubmitDispatchesAndConfirms(t *testing.T) {
+func TestSubmitRecordsDispatch(t *testing.T) {
 	h := newHarness(t, mockPrinter("p1", &domain.MockCfg{State: "idle"}))
 	j, replayed, err := h.svc.Submit(context.Background(), SubmitRequest{
 		ClientID: "erp", PrinterID: "p1", ExternalID: "ok-1", ZPL: "^XA^FDhi^FS^XZ",
@@ -79,7 +79,7 @@ func TestSubmitDispatchesAndConfirms(t *testing.T) {
 	if err != nil || replayed {
 		t.Fatalf("submit: err=%v replayed=%v", err, replayed)
 	}
-	got := waitState(t, h.svc, j.ID, domain.JobPrinted)
+	got := waitState(t, h.svc, j.ID, domain.JobSentUnknown)
 	if got.Bytes == 0 || got.PayloadSHA == "" {
 		t.Fatalf("payload metadata missing: %+v", got)
 	}
@@ -88,13 +88,12 @@ func TestSubmitDispatchesAndConfirms(t *testing.T) {
 	}
 }
 
-// A printer that reports no state at all is still taken as printed after the settle
-// window, but the job says it could not be confirmed instead of claiming it was.
+// Neither a silent printer nor one that only reports idle confirms a job.
 func TestPrinterWithoutStatusIsNotCalledConfirmed(t *testing.T) {
 	h := newHarness(t, mockPrinter("blind", &domain.MockCfg{State: "unknown"}), mockPrinter("seen", &domain.MockCfg{State: "idle"}))
 	for _, c := range []struct{ printer, want string }{
-		{"blind", "Sent; the printer cannot confirm printing"},
-		{"seen", "Printed and physically confirmed"},
+		{"blind", "status unavailable"},
+		{"seen", "No printing activity"},
 	} {
 		j, _, err := h.svc.Submit(context.Background(), SubmitRequest{
 			ClientID: "erp", PrinterID: c.printer, ExternalID: "msg-" + c.printer, ZPL: "^XA^FDhi^FS^XZ",
@@ -102,8 +101,8 @@ func TestPrinterWithoutStatusIsNotCalledConfirmed(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := waitState(t, h.svc, j.ID, domain.JobPrinted); got.StatusMessage != c.want {
-			t.Errorf("%s: status message %q, want %q", c.printer, got.StatusMessage, c.want)
+		if got := waitState(t, h.svc, j.ID, domain.JobSentUnknown); !strings.Contains(got.StateDetail, c.want) || !strings.Contains(got.StatusMessage, c.want) || got.Attempts != 1 {
+			t.Errorf("%s: unexpected outcome: %+v", c.printer, got)
 		}
 	}
 }
@@ -157,7 +156,7 @@ func TestRetryOnZeroByteFailure(t *testing.T) {
 	if err != nil {
 		t.Fatalf("submit: %v", err)
 	}
-	got := waitState(t, h.svc, j.ID, domain.JobPrinted)
+	got := waitState(t, h.svc, j.ID, domain.JobSentUnknown)
 	if got.Attempts != 2 {
 		t.Fatalf("attempts = %d, want 2", got.Attempts)
 	}
@@ -260,9 +259,9 @@ func TestCancelTerminalJobConflicts(t *testing.T) {
 	j, _, _ := h.svc.Submit(context.Background(), SubmitRequest{
 		ClientID: "erp", PrinterID: "p1", ExternalID: "done", ZPL: "^XA^FDa^FS^XZ",
 	})
-	waitState(t, h.svc, j.ID, domain.JobPrinted)
+	waitState(t, h.svc, j.ID, domain.JobSentUnknown)
 	if _, err := h.svc.Cancel(context.Background(), "erp", j.ID); !errors.Is(err, ErrNotCancellable) {
-		t.Fatalf("expected ErrNotCancellable for a printed job, got %v", err)
+		t.Fatalf("expected ErrNotCancellable for a terminal job, got %v", err)
 	}
 }
 
@@ -302,7 +301,7 @@ func TestFIFOOrderPerPrinter(t *testing.T) {
 		ids = append(ids, j.ID)
 	}
 	for _, id := range ids {
-		waitState(t, h.svc, id, domain.JobPrinted)
+		waitState(t, h.svc, id, domain.JobSentUnknown)
 	}
 	jobs, err := h.st.ListJobs(context.Background(), store.Filter{PrinterID: "p1"})
 	if err != nil {
@@ -331,7 +330,7 @@ func TestPerPrinterOrderDoesNotBlockOtherPrinters(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	waitState(t, h.svc, fast.ID, domain.JobPrinted)
+	waitState(t, h.svc, fast.ID, domain.JobSentUnknown)
 	if j, _ := h.svc.Get(ctx, "", slow.ID); j.State != domain.JobSending {
 		t.Fatalf("blocked printer job state = %s, want sending (independent workers)", j.State)
 	}
@@ -418,7 +417,7 @@ func TestConcurrentIdenticalSubmitsCreateOneJob(t *testing.T) {
 }
 
 func TestJobStateTerminal(t *testing.T) {
-	for _, s := range []domain.JobState{domain.JobPrinted, domain.JobSentUnknown, domain.JobFailed, domain.JobCancelled} {
+	for _, s := range []domain.JobState{domain.JobPrinted, domain.JobSpooled, domain.JobSentUnknown, domain.JobFailed, domain.JobCancelled} {
 		if !s.Terminal() {
 			t.Errorf("%s should be terminal", s)
 		}
@@ -554,7 +553,7 @@ func TestRestartOnSQLiteReplaysQueuedInOrder(t *testing.T) {
 
 	var started []time.Time
 	for _, j := range []*domain.Job{a, b, c} {
-		waitState(t, svc, j.ID, domain.JobPrinted)
+		waitState(t, svc, j.ID, domain.JobSentUnknown)
 		as, _ := st.Attempts(ctx, j.ID)
 		if len(as) != 1 {
 			t.Fatalf("%s: %d attempts", j.ExternalID, len(as))

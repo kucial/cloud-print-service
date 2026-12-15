@@ -63,19 +63,8 @@ func (s *Server) agentRegister(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	agent, err := s.agents.Register(p)
-	if err != nil {
-		writeErr(w, http.StatusUnprocessableEntity, "invalid_request", err.Error())
-		return
-	}
-	// Newly registered printers need live drivers; Sync is idempotent for existing ones.
-	if err := s.mgr.Sync(r.Context()); err != nil {
-		writeErr(w, http.StatusInternalServerError, "sync_failed", err.Error())
-		return
-	}
-
+	_, credential, _ := strings.Cut(r.Header.Get("Authorization"), " ")
 	out := map[string]any{
-		"agent":    agent,
 		"printers": len(p.Printers),
 		"note":     "your printers are now dispatchable; the server will connect to agent_addr",
 	}
@@ -93,11 +82,24 @@ func (s *Server) agentRegister(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusInternalServerError, "token_failed", err.Error())
 			return
 		}
+		credential = secret
 		out["token"] = secret
 		out["token_id"] = t.ID
 		out["expires"] = t.ExpiresAt
 		s.log.Info("agent credential exchanged", "agent_id", p.AgentID, "token_id", t.ID)
 	}
+	agent, err := s.agents.Register(p, strings.TrimSpace(credential))
+	if err != nil {
+		writeErr(w, http.StatusUnprocessableEntity, "invalid_request", err.Error())
+		return
+	}
+	// Newly registered printers need live drivers; Sync is idempotent for existing ones.
+	if err := s.mgr.Sync(r.Context()); err != nil {
+		writeErr(w, http.StatusInternalServerError, "sync_failed", err.Error())
+		return
+	}
+
+	out["agent"] = agent
 	writeJSON(w, http.StatusOK, out)
 }
 

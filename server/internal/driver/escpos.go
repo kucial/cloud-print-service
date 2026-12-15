@@ -19,7 +19,7 @@ func init() {
 //
 // Status comes from the real-time requests (DLE EOT 1, 2, 4), which a printer answers
 // with one byte each even while it is offline or printing. There is no "printing" bit,
-// so a job is confirmed when the printer is still ready once the document is in.
+// so a ready receipt printer cannot confirm an individual job.
 type ESCPOS struct {
 	link *tcpLink
 }

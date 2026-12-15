@@ -5,7 +5,7 @@
 Key facts for an agent integrating with or deploying CPS:
 
 - Submit: `POST /api/v1/jobs` with `printer_id`, `external_id` and either `zpl` (text) or `payload_base64` + `format` (`zpl|escpos|pdf|png|jpeg|pcl|postscript|pwg|urf|escpr`). 202 = queued, 200 = replay of the same `external_id`. CPS converts PDF/PNG/JPEG to the printer's language.
-- Never resubmit a job in `sent_unknown` under a new `external_id`: bytes reached the printer but printing was not confirmed. A human resolves it with `POST /api/v1/jobs/{job_id}/resolve` (`printed` or `failed`). `failed` means nothing printed and it is safe to resubmit.
+- Never resubmit a job in `sent_unknown` under a new `external_id`: bytes reached the printer but printing was not confirmed. A human resolves it with `POST /api/v1/jobs/{job_id}/resolve` (`printed` or `failed`). Windows spooler jobs end in `spooled` (Windows accepted the job, physical output unknown) or `failed`. If `submission_uncertain` or `partial_write` is true, check output before resubmitting.
 - Check `GET /api/v1/printers/status` (`usable: true|false`) before choosing a printer.
 - On the server you are talking to, the live contract is at `/openapi.yaml` (and `/openapi.json`); interactive docs at `/docs/`.
 

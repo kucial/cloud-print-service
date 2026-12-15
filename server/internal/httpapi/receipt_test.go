@@ -71,7 +71,7 @@ func TestReceiptPrinterEndToEnd(t *testing.T) {
 		t.Fatalf("raw escpos: %d %s", res.StatusCode, raw)
 	}
 	id := jsonField(t, raw, "job_id")
-	j := waitJobState(t, ts, erpKey, id, "printed")
+	j := waitJobState(t, ts, erpKey, id, "sent_unknown")
 	if j["format"] != "escpos" || j["copies"] != 2.0 {
 		t.Fatalf("job: format %v copies %v", j["format"], j["copies"])
 	}
@@ -86,7 +86,7 @@ func TestReceiptPrinterEndToEnd(t *testing.T) {
 	if res2.StatusCode != http.StatusAccepted {
 		t.Fatalf("json escpos: %v", body)
 	}
-	waitJobState(t, ts, erpKey, body["job_id"].(string), "printed")
+	waitJobState(t, ts, erpKey, body["job_id"].(string), "sent_unknown")
 
 	// ZPL is not something a receipt printer can print; page_copies are a ZPL feature.
 	for _, c := range []struct{ body, reason string }{
@@ -106,7 +106,7 @@ func TestReceiptPrinterEndToEnd(t *testing.T) {
 	if res3.StatusCode != http.StatusAccepted || body["label"].(map[string]any)["columns"] != 32.0 {
 		t.Fatalf("test page: %d %v", res3.StatusCode, body)
 	}
-	waitJobState(t, ts, opsKey, body["job_id"].(string), "printed")
+	waitJobState(t, ts, opsKey, body["job_id"].(string), "sent_unknown")
 	page := vp.Labels()
 	if len(page) != 1 || !strings.Contains(page[0].Text, "CPS TEST") || !strings.Contains(page[0].Text, "中文测试") ||
 		page[0].Images != 2 {

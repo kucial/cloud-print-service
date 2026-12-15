@@ -79,8 +79,7 @@ type Config struct {
 	ConfirmTimeout time.Duration
 	QueueTTL       time.Duration
 	BaseBackoff    time.Duration
-	// SettleFor is how long a printer that never shows "printing" has before idle is
-	// accepted as confirmation. Default 1s.
+	// SettleFor bounds the wait for printing to start. Idle alone never confirms a job.
 	SettleFor time.Duration
 	// TrackTimeout is how long CPS follows a job on a printer that keeps its own jobs
 	// (IPP) before calling it sent_unknown. Office printers queue and warm up, so it
@@ -161,7 +160,7 @@ func (s *Service) Start(ctx context.Context) error {
 		return fmt.Errorf("requeue unfinished jobs: %w", err)
 	}
 	if n > 0 {
-		s.log.Warn("jobs marked sent_unknown after restart (bytes may have reached printers)", "count", n)
+		s.log.Warn("interrupted jobs closed without replay after restart", "count", n)
 	}
 	s.replayQueued(ctx)
 	return nil
@@ -377,6 +376,7 @@ func (s *Service) Submit(ctx context.Context, req SubmitRequest) (*domain.Job, b
 		ClientID:       req.ClientID,
 		ExternalID:     externalID,
 		PrinterID:      req.PrinterID,
+		WindowsSpooler: p.Spec().Driver == printer.DriverWinSpool,
 		State:          domain.JobQueued,
 		StateDetail:    "Job accepted and queued in per-printer FIFO queue",
 		StatusMessage:  "Queued for dispatch",
@@ -602,6 +602,10 @@ func (s *Service) execute(ctx context.Context, printerID, jobID string) {
 		return
 	}
 
+	if j.WindowsSpooler != (p.Spec().Driver == printer.DriverWinSpool) {
+		s.failQueued(loadCtx, j, "printer backend changed while queued")
+		return
+	}
 	j.State = domain.JobSending
 	j.StateDetail = "Worker is transmitting the document to the printer"
 	j.StatusMessage = "Transmitting to printer"
@@ -622,7 +626,6 @@ func (s *Service) execute(ctx context.Context, printerID, jobID string) {
 		doc.Copies = j.Copies // otherwise the copies are already in the payload (or ^PQ)
 	}
 	var lastErr string
-	var bytesSent int
 	var sent driver.Sent
 	sendOK := false
 
@@ -643,6 +646,12 @@ func (s *Service) execute(ctx context.Context, printerID, jobID string) {
 		switch {
 		case sendErr == nil:
 			at.Result = "ok"
+			if res.SpoolError != "" {
+				at.Result = "unconfirmed"
+				at.Error = res.SpoolError
+			} else if res.SpoolerJobID != 0 {
+				at.Result = "spooled"
+			}
 			pctx, pcancel := persistCtx(ctx)
 			_ = s.st.AddAttempt(pctx, at)
 			pcancel()
@@ -706,31 +715,41 @@ func (s *Service) execute(ctx context.Context, printerID, jobID string) {
 		pcancel()
 		return
 	}
-	bytesSent = len(payload)
 
 	now := time.Now().UTC()
 	j.SentAt = &now
 	s.met.Observe("cps_dispatch_seconds", time.Since(j.QueuedAt).Seconds(), "printer_id", printerID)
 
+	if j.WindowsSpooler || sent.SpoolerJobID != 0 || sent.SpoolError != "" {
+		pctx, pcancel := persistCtx(ctx)
+		defer pcancel()
+		j.SpoolerJobID = sent.SpoolerJobID
+		if sent.SpoolError != "" || sent.SpoolerJobID == 0 {
+			j.SubmissionUncertain = true
+			j.LastError = sent.SpoolError
+			if j.LastError == "" {
+				j.LastError = "Missing Windows job ID"
+			}
+			s.finishWith(pctx, j, domain.JobFailed, j.LastError, "Submission unconfirmed. Check the Windows queue and output before retrying.")
+			return
+		}
+		s.finishWith(pctx, j, domain.JobSpooled, fmt.Sprintf("Windows spooler accepted job %d (%d bytes). Physical output is unknown.", sent.SpoolerJobID, sent.Bytes), "Accepted by Windows Print Spooler")
+		return
+	}
 	// Bytes are on the wire. From here on CPS must not create a second label.
 	confirmStart := time.Now()
 	confirmed, failure, tracked := s.track(ctx, j, p, sent)
-	blind := false
+	unconfirmed := ""
 	if !tracked {
-		confirmed, blind = s.confirm(ctx, p)
+		confirmed, unconfirmed = s.confirm(ctx, p)
 	}
 	s.met.Observe("cps_confirm_seconds", time.Since(confirmStart).Seconds(), "printer_id", printerID)
 	if confirmed {
-		detail, message := "", ""
+		detail := "Printer status changed from printing to idle after dispatch"
+		message := "Printer reported printing followed by idle"
 		if tracked {
 			detail = "Confirmed by the printer's own job record: " + strings.TrimPrefix(j.StateDetail, "Printer reports ")
-		}
-		if blind {
-			// Nothing to go on but a printer that kept its port open: say so, rather
-			// than claim a confirmation that never happened.
-			detail = "All bytes delivered; the printer reports no status, so printing could not be confirmed (" +
-				"it stayed reachable for the settle window)"
-			message = "Sent; the printer cannot confirm printing"
+			message = "Printer reported job completion"
 		}
 		pctx, pcancel := persistCtx(ctx)
 		s.finishWith(pctx, j, domain.JobPrinted, detail, message)
@@ -746,18 +765,15 @@ func (s *Service) execute(ctx context.Context, printerID, jobID string) {
 		pcancel()
 		return
 	}
-	j.LastError = "bytes sent but no confirmation observed within " + s.cfg.ConfirmTimeout.String()
+	j.LastError = unconfirmed
 	if tracked {
-		j.LastError = "the printer still had the job after " + s.cfg.TrackTimeout.String()
+		j.LastError = "printer job completion could not be verified"
 	}
 	pctx, pcancel := persistCtx(ctx)
-	_ = s.st.AddAttempt(pctx, &domain.Attempt{
-		JobID: j.ID, AttemptNo: j.Attempts, StartedAt: now, FinishedAt: &now,
-		Result: "unconfirmed", BytesSent: bytesSent,
-	})
+	// The send attempt was recorded at dispatch. Missing confirmation is a job outcome.
 	s.met.Inc("cps_sent_unknown_total", "printer_id", printerID)
-	s.log.Error("job sent but unconfirmed — needs human check", "job_id", j.ID, "printer_id", printerID, "bytes", bytesSent)
-	s.finish(pctx, j, domain.JobSentUnknown)
+	s.log.Error("job sent but unconfirmed — needs human check", "job_id", j.ID, "printer_id", printerID, "bytes", sent.Bytes)
+	s.finishWith(pctx, j, domain.JobSentUnknown, j.LastError+". Check output before resubmitting.", "Sent. "+j.LastError+". Manual check required.")
 	pcancel()
 }
 
@@ -799,59 +815,48 @@ func (s *Service) track(ctx context.Context, j *domain.Job, p *fleet.Printer, se
 	}
 }
 
-// confirm decides whether the label printed. It is evidence, not proof: absence of a
-// reply is reported as `sent_unknown`, never silently as success.
-//
-// The subtlety: a printer takes a moment to engage after the bytes land, so an immediate
-// `idle` is ambiguous - it might be "not started yet". To avoid declaring printed on a
-// label that never began, confirmation waits briefly for the printer to show busy before
-// accepting idle as "finished". A printer that never shows busy within the settle window
-// gets idle-as-printed only after the settle time has passed.
-//
-// blind reports a confirmation with no evidence in it: the printer never gave a state
-// at all (only that it was reachable), as an inkjet or a printer without PJL does.
-func (s *Service) confirm(ctx context.Context, p *fleet.Printer) (confirmed, blind bool) {
-	deadline := time.Now().Add(s.cfg.ConfirmTimeout)
-	// The settle window must land strictly inside the deadline, or the "accept idle after
-	// settle" branch can never fire before the loop gives up.
-	settle := time.Now().Add(s.cfg.SettleFor)
-	if limit := time.Now().Add(s.cfg.ConfirmTimeout / 3); settle.After(limit) {
-		settle = limit
+// A fresh printing -> idle transition is evidence for a raw printer. Generic
+// busy (e.g. warming up), reachability and idle alone are not confirmation.
+func (s *Service) confirm(ctx context.Context, p *fleet.Printer) (bool, string) {
+	switch p.Spec().Driver {
+	case printer.DriverESCPOS, printer.DriverESCPR:
+		return false, "This protocol has no print completion status"
+	case printer.DriverIPP:
+		return false, "No printer job record available"
 	}
-	sawBusy, sawState := false, false
-	// Poll faster than the settle window, or a short confirm timeout can never observe
-	// a fast printer before it elapses.
-	pollEvery := 100 * time.Millisecond
-	if s.cfg.SettleFor < pollEvery {
-		pollEvery = s.cfg.SettleFor / 2
-	}
-	if pollEvery <= 0 {
-		pollEvery = 50 * time.Millisecond
-	}
-	for {
+	ctx, cancel := context.WithTimeout(ctx, s.cfg.ConfirmTimeout)
+	defer cancel()
+	settle := time.Now().Add(min(s.cfg.SettleFor, s.cfg.ConfirmTimeout/3))
+	printing := false
+	for probe := 0; ctx.Err() == nil; probe++ {
 		st, err := p.Status(ctx)
-		if err == nil {
-			sawState = sawState || st.State != domain.StateUnknown
-			switch {
-			case st.State.Busy():
-				sawBusy = true
-			case st.State.BlocksUse():
-				return false, false // consumable-out or an error is never a confirmation
-			default:
-				// idle/unknown: confident once the printer has been seen busy, or after
-				// the settle window for printers that report no busy state.
-				if sawBusy || time.Now().After(settle) {
-					return true, !sawState
-				}
+		if err != nil || ctx.Err() != nil || st.State == domain.StateUnknown {
+			return false, "Printer status unavailable after dispatch"
+		}
+		switch {
+		case st.State == domain.StatePrinting:
+			printing = true
+		case st.State == domain.StateIdle && printing:
+			return true, ""
+		case st.State.BlocksUse():
+			return false, "Printer reported " + string(st.State) + " after dispatch"
+		}
+		if !printing && !time.Now().Before(settle) {
+			return false, "No printing activity observed after dispatch"
+		}
+		// Catch short labels even when the first status request overtakes the job.
+		delay := min(100*time.Millisecond, max(5*time.Millisecond, s.cfg.ConfirmTimeout/5))
+		if !printing {
+			if probe < 2 {
+				delay = 10 * time.Millisecond
 			}
+			delay = min(delay, time.Until(settle))
 		}
-		if time.Now().After(deadline) {
-			return false, false
-		}
-		if !sleepCtx(ctx, pollEvery) {
-			return false, false
+		if !sleepCtx(ctx, delay) {
+			break
 		}
 	}
+	return false, "Printer did not confirm completion before the deadline"
 }
 
 func backoff(base time.Duration, attempt int) time.Duration {
@@ -898,9 +903,6 @@ func (s *Service) finishWith(ctx context.Context, j *domain.Job, state domain.Jo
 		j.FinishedAt = &now
 	}
 	switch state {
-	case domain.JobPrinted:
-		j.StateDetail = "All bytes delivered to printer and physical execution confirmed via status socket"
-		j.StatusMessage = "Printed and physically confirmed"
 	case domain.JobSentUnknown:
 		j.StateDetail = "Bytes delivered to printer socket but physical confirmation was not received; manual check required to prevent duplicate labels"
 		j.StatusMessage = "Unconfirmed physical outcome; manual check required"
@@ -1006,6 +1008,9 @@ func (s *Service) Cancel(ctx context.Context, clientID, id string) (*domain.Job,
 		s.transition(j, domain.JobCancelled, "")
 		return j, nil
 	case domain.JobSending:
+		if j.WindowsSpooler {
+			return j, fmt.Errorf("%w: Windows submission already started", ErrNotCancellable)
+		}
 		// Best effort: ask the printer to abort, then let the worker settle the state.
 		if p, ok := s.mgr.Get(j.PrinterID); ok {
 			cctx, cancel := context.WithTimeout(ctx, 3*time.Second)

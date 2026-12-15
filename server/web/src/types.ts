@@ -87,6 +87,7 @@ export interface BulkJobStatusResponse {
     queued: number;
     sending: number;
     printed: number;
+    spooled: number;
     sent_unknown: number;
     failed: number;
     cancelled: number;
@@ -98,7 +99,10 @@ export interface Job {
   client_id: string;
   external_id: string;
   printer_id: string;
-  state: 'queued' | 'sending' | 'printed' | 'sent_unknown' | 'failed' | 'cancelled';
+  state: 'queued' | 'sending' | 'printed' | 'spooled' | 'sent_unknown' | 'failed' | 'cancelled';
+  windows_spooler?: boolean;
+  spooler_job_id?: number;
+  submission_uncertain?: boolean;
   state_detail?: string;
   status_message?: string;
   payload_bytes: number;

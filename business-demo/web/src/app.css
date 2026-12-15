@@ -541,7 +541,7 @@ body {
   border-color: color-mix(in srgb, var(--ok) 35%, var(--line));
   background: color-mix(in srgb, var(--ok) 12%, transparent);
 }
-.s-queued, .s-sending {
+.s-spooled, .s-queued, .s-sending {
   color: var(--accent);
   border-color: color-mix(in srgb, var(--accent) 35%, var(--line));
   background: color-mix(in srgb, var(--accent) 12%, transparent);

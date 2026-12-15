@@ -347,17 +347,18 @@ const (
 	// JobSending: Worker opened TCP socket to printer (:9100) and is actively transmitting ZPL bytes.
 	JobSending JobState = "sending"
 
-	// JobPrinted: All payload bytes were delivered to the socket AND the printer's status
-	// channel (^HS) confirmed physical execution and return to idle.
+	// JobSpooled means Windows accepted a complete document. Physical output is unknown.
+	JobSpooled JobState = "spooled"
+
+	// JobPrinted requires a completed printer job record, a printing-to-idle
+	// status transition, or manual verification by an operator.
 	JobPrinted JobState = "printed"
 
-	// JobSentUnknown: Bytes were transmitted to the printer socket, but physical execution
-	// confirmation timed out or connection dropped. Terminal for automatic retries to prevent
-	// duplicate physical labels on packages. Resolved by operator inspection via API/panel.
+	// JobSentUnknown means print completion is unverified, including printers
+	// with no status channel. Only an operator may resolve it. Never auto-retry.
 	JobSentUnknown JobState = "sent_unknown"
 
-	// JobFailed: Failed before transmission or failed with partial socket write. Zero bytes
-	// confirmed printed; safe to retry.
+	// JobFailed includes uncertain submissions. Never infer that a retry is safe from state alone.
 	JobFailed JobState = "failed"
 
 	// JobCancelled: Cancelled by operator while waiting in queue before transmission started.
@@ -367,7 +368,7 @@ const (
 // Terminal reports whether the job will not change state again on its own.
 func (s JobState) Terminal() bool {
 	switch s {
-	case JobPrinted, JobSentUnknown, JobFailed, JobCancelled:
+	case JobSpooled, JobPrinted, JobSentUnknown, JobFailed, JobCancelled:
 		return true
 	}
 	return false
@@ -375,23 +376,26 @@ func (s JobState) Terminal() bool {
 
 // Job is one dispatch of one payload to one printer.
 type Job struct {
-	ID            string            `json:"job_id"`
-	ClientID      string            `json:"client_id"`
-	ExternalID    string            `json:"external_id"`
-	PrinterID     string            `json:"printer_id"`
-	State         JobState          `json:"state"`
-	StateDetail   string            `json:"state_detail,omitempty"`   // detailed explanation of state guarantees and safety rules
-	StatusMessage string            `json:"status_message,omitempty"` // short summary suitable for business UI
-	Payload       string            `json:"-"`                        // never serialized by default; see docs/DESIGN.md §12
-	Bytes         int               `json:"payload_bytes"`
-	PayloadSHA    string            `json:"payload_sha256"`
-	Format        printer.Format    `json:"format,omitempty"`        // what is sent: zpl, escpos, pdf, …
-	SourceFormat  printer.Format    `json:"source_format,omitempty"` // what the client sent, when CPS converted it
-	Copies        int               `json:"copies"`
-	PageCopies    []int             `json:"page_copies,omitempty"`
-	Priority      string            `json:"priority"`
-	BizRef        string            `json:"biz_ref"`
-	Meta          map[string]string `json:"meta,omitempty"`
+	ID                  string            `json:"job_id"`
+	ClientID            string            `json:"client_id"`
+	ExternalID          string            `json:"external_id"`
+	PrinterID           string            `json:"printer_id"`
+	State               JobState          `json:"state"`
+	WindowsSpooler      bool              `json:"windows_spooler,omitempty"`
+	SpoolerJobID        uint32            `json:"spooler_job_id,omitempty"`
+	SubmissionUncertain bool              `json:"submission_uncertain,omitempty"`
+	StateDetail         string            `json:"state_detail,omitempty"`   // detailed explanation of state guarantees and safety rules
+	StatusMessage       string            `json:"status_message,omitempty"` // short summary suitable for business UI
+	Payload             string            `json:"-"`                        // never serialized by default; see docs/DESIGN.md §12
+	Bytes               int               `json:"payload_bytes"`
+	PayloadSHA          string            `json:"payload_sha256"`
+	Format              printer.Format    `json:"format,omitempty"`        // what is sent: zpl, escpos, pdf, …
+	SourceFormat        printer.Format    `json:"source_format,omitempty"` // what the client sent, when CPS converted it
+	Copies              int               `json:"copies"`
+	PageCopies          []int             `json:"page_copies,omitempty"`
+	Priority            string            `json:"priority"`
+	BizRef              string            `json:"biz_ref"`
+	Meta                map[string]string `json:"meta,omitempty"`
 
 	Attempts       int        `json:"attempts"`
 	LastError      string     `json:"last_error,omitempty"`

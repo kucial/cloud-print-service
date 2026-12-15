@@ -46,12 +46,20 @@ func (m *Manager) Registry() *Registry { return m.reg }
 // this is how an agent's USB printers appear without a server restart. New printers
 // are polled for the manager's lifetime, whatever ctx is.
 func (m *Manager) Sync(ctx context.Context) error {
-	wanted := m.reg.List(Filter{})
-	seen := make(map[string]bool, len(wanted))
-
 	var toggled []*Printer
+	// Closing a replaced driver can wait on a pending query. Never hold the
+	// fleet lock across that I/O when an agent rotates its credential.
+	var retired []driver.Driver
+	defer func() {
+		for _, d := range retired {
+			_ = d.Close()
+		}
+	}()
 	m.mu.Lock()
-	for _, spec := range wanted {
+	wanted := m.reg.winners()
+	seen := make(map[string]bool, len(wanted))
+	for _, c := range wanted {
+		spec := c.printer
 		seen[spec.PrinterID] = true
 		existing, ok := m.printers[spec.PrinterID]
 		if ok {
@@ -60,13 +68,14 @@ func (m *Manager) Sync(ctx context.Context) error {
 			// A moved endpoint or a changed driver needs a fresh driver; the old one
 			// would keep writing to the previous address.
 			if existing.spec.Host != spec.Host || existing.spec.Port != spec.Port || existing.spec.Driver != spec.Driver ||
-				existing.spec.Path != spec.Path {
-				d, err := m.build(spec)
+				existing.spec.Path != spec.Path || existing.agentKey != c.agentKey || existing.agentManaged != (c.source == SourceAgent) {
+				d, err := m.build(c)
 				if err == nil {
 					old := existing.drv
 					existing.drv = d.drv
+					existing.agentKey, existing.agentManaged = d.agentKey, d.agentManaged
 					existing.spec = spec
-					_ = old.Close()
+					retired = append(retired, old)
 				} else {
 					m.log.Error("cannot rebuild driver after the endpoint moved", "printer_id", spec.PrinterID, "err", err)
 				}
@@ -79,7 +88,7 @@ func (m *Manager) Sync(ctx context.Context) error {
 			existing.mu.Unlock()
 			continue
 		}
-		p, err := m.build(spec)
+		p, err := m.build(c)
 		if err != nil {
 			m.mu.Unlock()
 			return err
@@ -94,7 +103,7 @@ func (m *Manager) Sync(ctx context.Context) error {
 			if p.pollCancel != nil {
 				p.pollCancel()
 			}
-			p.Close()
+			retired = append(retired, p.driver())
 			delete(m.printers, id)
 			m.log.Info("printer removed from fleet", "printer_id", id)
 		}
@@ -134,9 +143,11 @@ func (m *Manager) ApplyStatus(printerID string, st domain.Status) {
 
 // Printer is one managed device: declared spec + driver + cached status.
 type Printer struct {
-	spec domain.Printer
-	drv  driver.Driver
-	mgr  *Manager
+	agentKey     [32]byte
+	agentManaged bool
+	spec         domain.Printer
+	drv          driver.Driver
+	mgr          *Manager
 
 	queueDepth atomic.Int64
 
@@ -197,7 +208,8 @@ func NewManagerWithRegistry(reg *Registry, log *observ.Log, b *observ.Bus, o Man
 	return m, nil
 }
 
-func (m *Manager) build(spec domain.Printer) (*Printer, error) {
+func (m *Manager) build(c claim) (*Printer, error) {
+	spec := c.printer
 	// Kind and formats always have a value in the fleet, whichever way the printer came
 	// in (config, agent, discovery), so nothing downstream guesses from the driver.
 	if spec.Kind == "" {
@@ -206,11 +218,11 @@ func (m *Manager) build(spec domain.Printer) (*Printer, error) {
 	if len(spec.Formats) == 0 {
 		spec.Formats = printer.DefaultFormats(spec.Driver)
 	}
-	drv, err := driver.New(spec, driver.Options{DialTimeout: m.dialTimeout, WriteTimeout: m.writeTimeout, ReadTimeout: m.readTimeout})
+	drv, err := driver.New(spec, driver.Options{Agent: c.source == SourceAgent, AgentKey: c.agentKey, DialTimeout: m.dialTimeout, WriteTimeout: m.writeTimeout, ReadTimeout: m.readTimeout})
 	if err != nil {
 		return nil, err
 	}
-	p := &Printer{spec: spec, drv: drv, mgr: m}
+	p := &Printer{agentManaged: c.source == SourceAgent, agentKey: c.agentKey, spec: spec, drv: drv, mgr: m}
 	p.status = domain.Status{State: domain.StateUnknown, Detail: "not polled yet"}
 	return p, nil
 }
@@ -359,6 +371,10 @@ func (p *Printer) Identify(ctx context.Context) (map[string]string, error) {
 // TakesCopies reports whether the printer takes copies as a job attribute (IPP)
 // rather than as repeated bytes.
 func (p *Printer) TakesCopies() bool {
+	// RAW spooler submissions require copies encoded in the document.
+	if p.Spec().Driver == printer.DriverWinSpool {
+		return false
+	}
 	_, ok := p.driver().(driver.DocumentSender)
 	return ok
 }

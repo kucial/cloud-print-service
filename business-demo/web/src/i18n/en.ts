@@ -68,6 +68,7 @@ export const en = {
   // Statuses
   state_queued: 'Queued',
   state_sending: 'Sending',
+  state_spooled: 'Spooled',
   state_printed: 'Printed',
   state_sent_unknown: 'Sent Unknown',
   state_failed: 'Failed',

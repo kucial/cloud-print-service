@@ -670,7 +670,7 @@ func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) {
 	res := map[string]any{"items": items, "count": len(items)}
 	if len(f.IDs) > 0 {
 		summary := map[string]int{
-			"queued": 0, "sending": 0, "printed": 0, "sent_unknown": 0, "failed": 0, "cancelled": 0,
+			"queued": 0, "sending": 0, "printed": 0, "spooled": 0, "sent_unknown": 0, "failed": 0, "cancelled": 0,
 		}
 		for _, j := range items {
 			summary[string(j.State)]++
@@ -711,7 +711,7 @@ func (s *Server) bulkJobStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	summary := map[string]int{
-		"queued": 0, "sending": 0, "printed": 0, "sent_unknown": 0, "failed": 0, "cancelled": 0,
+		"queued": 0, "sending": 0, "printed": 0, "spooled": 0, "sent_unknown": 0, "failed": 0, "cancelled": 0,
 	}
 	for _, j := range items {
 		summary[string(j.State)]++
@@ -869,7 +869,7 @@ func (s *Server) refreshGauges(items []domain.Printer) {
 // ----------------------------------------------------------------- helpers
 
 func jobAccepted(j *domain.Job, replayed bool) map[string]any {
-	return map[string]any{
+	out := map[string]any{
 		"job_id":      j.ID,
 		"state":       j.State,
 		"printer_id":  j.PrinterID,
@@ -877,6 +877,16 @@ func jobAccepted(j *domain.Job, replayed bool) map[string]any {
 		"replayed":    replayed,
 		"links":       map[string]string{"self": "/api/v1/jobs/" + j.ID},
 	}
+	if j.WindowsSpooler {
+		out["windows_spooler"] = true
+		if j.SpoolerJobID != 0 {
+			out["spooler_job_id"] = j.SpoolerJobID
+		}
+		if j.SubmissionUncertain {
+			out["submission_uncertain"] = true
+		}
+	}
+	return out
 }
 
 func (s *Server) writeJobErr(w http.ResponseWriter, err error) {

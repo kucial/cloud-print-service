@@ -70,6 +70,7 @@ export const zh: Record<TranslationKey, string> = {
   // 状态
   state_queued: '排队中',
   state_sending: '传输中',
+  state_spooled: '已提交至 Windows 队列',
   state_printed: '已打印 (已确认)',
   state_sent_unknown: '状态未明',
   state_failed: '失败',

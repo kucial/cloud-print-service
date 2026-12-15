@@ -62,7 +62,7 @@ type Store interface {
 	AddAttempt(ctx context.Context, a *domain.Attempt) error
 	Attempts(ctx context.Context, jobID string) ([]domain.Attempt, error)
 	// RequeueUnfinished is called at boot: anything left `sending` cannot be proven
-	// unwritten, so it becomes `sent_unknown` rather than being printed again.
+	// unwritten, so it is closed without replay.
 	RequeueUnfinished(ctx context.Context) (int, error)
 	Ping(ctx context.Context) error
 	Stats(ctx context.Context) (Stats, error)
@@ -291,9 +291,7 @@ func (s *MemoryStore) RequeueUnfinished(ctx context.Context) (int, error) {
 		if j.State != domain.JobSending {
 			continue
 		}
-		j.State = domain.JobSentUnknown
-		j.LastError = "cps restarted while the job was in flight; printed state unknown"
-		j.FinishedAt = &now
+		closeInterruptedJob(j, now)
 		n++
 	}
 	return n, nil
@@ -341,3 +339,18 @@ func (s *MemoryStore) Stats(ctx context.Context) (Stats, error) {
 }
 
 func (s *MemoryStore) Close() error { return nil }
+
+// Recovery cannot reconstruct a lost acknowledgement, even if the queue is now idle.
+func closeInterruptedJob(j *domain.Job, now time.Time) {
+	j.FinishedAt = &now
+	if j.WindowsSpooler {
+		j.State = domain.JobFailed
+		j.SubmissionUncertain = true
+		j.LastError = "CPS restarted during Windows submission. Output may still occur."
+		j.StateDetail = j.LastError
+		j.StatusMessage = "Check the Windows queue and output before retrying."
+		return
+	}
+	j.State = domain.JobSentUnknown
+	j.LastError = "cps restarted while the job was in flight; printed state unknown"
+}

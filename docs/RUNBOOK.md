@@ -78,8 +78,10 @@ two.
 - The panel and the service ship together. After upgrading, hard-refresh the panel once
   (`Cache-Control: no-store` means a restart is enough, but a stale tab can hold an old
   app.js until it reloads).
-- Agents report their version in every heartbeat; the panel's Agents view shows it, so a
-  mixed-version rollout is visible, not a mystery.
+- Pause submissions and drain queues before upgrading the server and all agents.
+  The authenticated printer protocol is incompatible with older peers. Check agent
+  versions in the panel before resuming submissions. Protect agent HTTP requests
+  with HTTPS.
 - **Windows service agents:** `net stop cps-agent` → replace `cps-agent.exe` → `net start cps-agent`
   (or run `cps-agent.exe -install` as Administrator to update the binary path and restart in
   place without `-uninstall`). `agent.json` is kept, so no re-enrollment is needed. If
@@ -102,7 +104,7 @@ two.
 - Two labels for one document, **and** the job log shows no `replayed` → there is a bug in
   the dispatch path. Stop, keep the evidence (`GET /api/v1/jobs/{id}` and
   `/api/v1/jobs/{id}/attempts`), and open an issue.
-- `sent_unknown` that persists across several jobs on a healthy-looking printer → the
-  printer is not confirming, or the status socket is misaligned. Check the printer's
-  Link-OS "host status" setting (M0).
+- Expect `sent_unknown` on devices without completion status, including ESC/POS and
+  ESC/P-R. Check physical output before resolving. If a Zebra stops confirming,
+  check its Link-OS host status setting and the status socket.
 - An agent that cannot enroll → the bootstrap token is single-use. Issue a fresh one.
