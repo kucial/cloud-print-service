@@ -33,7 +33,11 @@ code=$(curl -sS -o /dev/null -w '%{http_code}' -X POST "$API/admin/tokens" \
 ok "client token cannot issue tokens (403)"
 
 AUTH=(-H "Authorization: Bearer $WMS_TOKEN")
-PRINTER=$(jq -r '.items[] | select(.usable) | .printer_id' <<<"$(curl -sS "${AUTH[@]}" "$API/printers/status")" | head -1)
+FLEET=$(curl -sS "${AUTH[@]}" "$API/printers/status")
+# Prefer a real or virtual (vprint) printer that reports printing->idle transitions;
+# mock printers report idle only and end in sent_unknown by design.
+PRINTER=$(jq -r '(.items[] | select(.usable and .driver != "mock") | .printer_id), (.items[] | select(.usable) | .printer_id)' <<<"$FLEET" | head -1)
+DRIVER=$(jq -r --arg id "$PRINTER" '.items[] | select(.printer_id == $id) | .driver' <<<"$FLEET" | head -1)
 [[ -n "$PRINTER" ]] || fail "no usable printer found"
 
 # ---------------------------------------------------------------- 2. fleet
@@ -58,8 +62,10 @@ for _ in $(seq 40); do
   [[ "$STATE" == printed || "$STATE" == failed || "$STATE" == sent_unknown ]] && break
   sleep 0.25
 done
-[[ "$STATE" == printed ]] || fail "job ended in $STATE"
-ok "job printed"
+WANT_STATE=printed
+[[ "$DRIVER" == mock ]] && WANT_STATE=sent_unknown
+[[ "$STATE" == "$WANT_STATE" ]] || fail "job ended in $STATE (want $WANT_STATE for driver=$DRIVER)"
+ok "job $STATE"
 
 # ---------------------------------------------------------------- 4. idempotency
 say "4. the ERP retries the same document 3 times"
