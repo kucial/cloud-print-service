@@ -93,6 +93,24 @@ func TestUSBReceiptPrinter(t *testing.T) {
 	}
 }
 
+func TestServerPJLQueriesSkipPCLOnlyUSB(t *testing.T) {
+	dp := &docPrinter{silent: true}
+	withUSBDevices(t, dp, usbDevice{Path: "x", Key: "S1", ID1284: "MFG:Brother;CMD:PCL,PCLXL;MDL:HL-1110;"})
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	u := usbBackends(ctx, quiet)[0].(*usbPrinter)
+	p := &localPrinter{profile: u.profile, backend: u, sink: &usbSink{u: u}}
+	a := &agent{log: quiet}
+	for _, cmd := range [][]byte{printer.CmdPJLStatus, printer.CmdPJLID, printer.CmdPJLConfig} {
+		if !a.handle(ctx, p, nil, cmd, &labelState{}, &printConnState{}, "") {
+			t.Fatal("unsupported query dropped the connection")
+		}
+	}
+	if dp.doc.Len() > 0 {
+		t.Fatalf("PJL reached a PCL-only printer: %q", dp.doc.Bytes())
+	}
+}
+
 func TestUSBOfficePrinter(t *testing.T) {
 	dp := &docPrinter{pjl: true}
 	withUSBDevices(t, dp, usbDevice{Path: "x", Key: "LJ01",

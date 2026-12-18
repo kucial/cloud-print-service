@@ -11,9 +11,11 @@ $ErrorActionPreference = 'Stop'
 $api = 'http://localhost:18080/api/v1'
 $ops = @{ Authorization = 'Bearer dev-key-ops-0123456789abcdef' }
 $wms = @{ Authorization = 'Bearer dev-key-wms-0123456789abcdef' }
-$cfg = Join-Path $env:ProgramData 'cps-agent\agent.json'
 $work = Join-Path $env:RUNNER_TEMP 'cps-smoke'
 New-Item -ItemType Directory -Force $work | Out-Null
+if (Get-Service cps-agent -ErrorAction SilentlyContinue) { throw 'refusing to replace an existing cps-agent service' }
+$cfg = Join-Path $work 'agent.json'
+$printer = 'ci-win-VPRTUSB1'
 
 function Wait-Until([scriptblock] $cond, [string] $what, [int] $seconds = 60) {
   for ($i = 0; $i -lt $seconds; $i++) {
@@ -29,7 +31,7 @@ $server.printers = @()
 $server.status_poll_interval = '1s'
 $server | ConvertTo-Json -Depth 10 | Set-Content "$work\cps.json"
 
-Start-Process "$Bin\vprint.exe" -ArgumentList '-id','usb1','-listen',':9200','-admin',':19290' `
+Start-Process "$Bin\vprint.exe" -ArgumentList '-id','usb1','-serial','VPRTUSB1','-listen',':9200','-admin',':19290' `
   -RedirectStandardOutput "$work\vprint.log" -RedirectStandardError "$work\vprint.err" -NoNewWindow
 Start-Process "$Bin\cps.exe" -ArgumentList '-config',"$work\cps.json" `
   -RedirectStandardOutput "$work\cps.log" -RedirectStandardError "$work\cps.err" -NoNewWindow
@@ -47,17 +49,15 @@ try {
   Write-Host 'config ACL:'; icacls $cfg
 
   Wait-Until { (Get-Service cps-agent).Status -eq 'Running' } 'service running'
-  $printer = $null
   Wait-Until {
     $p = (Invoke-RestMethod "$api/agents" -Headers $ops).items | Where-Object id -eq 'ci-win'
-    $script:printer = $p.printers | Select-Object -First 1
-    [bool] $script:printer
-  } 'agent registered a printer'
+    $p.printers -ccontains $printer
+  } 'agent registered the virtual printer'
   Write-Host "agent printer: $printer"
 
   Wait-Until {
-    $st = Invoke-RestMethod "$api/printers/status" -Headers $ops
-    ($st | ConvertTo-Json -Depth 10) -match '"usable":\s*true'
+    $st = Invoke-RestMethod "$api/printers/status?ids=$printer" -Headers $ops
+    $st.count -eq 1 -and $st.items[0].printer_id -ceq $printer -and $st.items[0].usable
   } 'printer usable via heartbeat'
 
   $body = @{ printer_id = $printer; external_id = 'win-smoke-1'; zpl = '^XA^FO50,50^A0N,40,40^FDwindows^FS^XZ' } | ConvertTo-Json

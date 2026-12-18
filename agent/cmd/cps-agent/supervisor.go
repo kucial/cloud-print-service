@@ -40,8 +40,8 @@ type supervisor struct {
 	blocked func() string
 
 	wake chan struct{}
-	// applying is held while Apply swaps the config, so a restarting loop cannot read
-	// the file halfway through.
+	// Serialize config changes with loading and publishing a new runner.
+	// Apply and Reset must see the runner they need to stop.
 	applying sync.Mutex
 
 	mu      sync.Mutex
@@ -97,9 +97,9 @@ func (s *supervisor) Run(ctx context.Context) {
 		}
 		s.applying.Lock()
 		cfg, err := loadConfig(s.path)
-		s.applying.Unlock()
 		if err != nil || cfg.Token == "" {
 			s.set(phaseNeedsSetup, "")
+			s.applying.Unlock()
 			s.sleep(ctx, 0) // until the panel saves a config
 			continue
 		}
@@ -112,6 +112,7 @@ func (s *supervisor) Run(ctx context.Context) {
 		r, err := s.newRunner(cfg)
 		if err != nil {
 			s.set(phaseError, err.Error())
+			s.applying.Unlock()
 			s.sleep(ctx, 0)
 			continue
 		}
@@ -121,6 +122,7 @@ func (s *supervisor) Run(ctx context.Context) {
 		s.mu.Lock()
 		s.current, s.stop, s.done, s.note = r, cancel, done, ""
 		s.mu.Unlock()
+		s.applying.Unlock()
 		r.Run(runCtx)
 		cancel()
 		snap := r.Snapshot()

@@ -82,7 +82,7 @@ func runGUI(configPath string) int {
 
 	open := func() {
 		if err := openBrowser(panelURL); err != nil {
-			log.Warn("cannot open the browser", "err", err, "url", panelURL)
+			log.Warn("cannot open the browser", "err", err)
 		}
 	}
 	systray.Run(func() { trayReady(ctx, sup, open, configPath) }, cancel)

@@ -48,6 +48,17 @@ type Stream struct {
 // Both endpoints supply fresh randomness so replaying a previous agent greeting
 // and its recorded responses cannot forge a status or job acknowledgement.
 func NewStream(rw io.ReadWriter, key [32]byte, agent bool) (*Stream, error) {
+	return newStream(rw, key, agent, nil)
+}
+
+// AcceptSpoolStream calls admit after authenticating the server and before
+// sending "ready". A refusal ends the handshake before any job can be sent.
+// The caller owns any reservation even if sending "ready" subsequently fails.
+func AcceptSpoolStream(rw io.ReadWriter, key [32]byte, admit func() bool) (*Stream, error) {
+	return newStream(rw, key, true, admit)
+}
+
+func newStream(rw io.ReadWriter, key [32]byte, agent bool, admit func() bool) (*Stream, error) {
 	s, err := greet(rw, key, agent)
 	if err != nil {
 		return nil, err
@@ -57,6 +68,9 @@ func NewStream(rw io.ReadWriter, key [32]byte, agent bool) (*Stream, error) {
 		challenge, err = s.ReadFrame("authenticate", len(challenge))
 		if err != nil || len(challenge) != 16 {
 			return nil, errors.New("invalid server proof")
+		}
+		if admit != nil && !admit() {
+			return nil, errors.New("agent busy")
 		}
 	} else {
 		rand.Read(challenge)

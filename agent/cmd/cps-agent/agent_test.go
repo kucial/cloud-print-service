@@ -33,11 +33,11 @@ func directClient(t *testing.T, c net.Conn, p *localPrinter) net.Conn {
 
 // servedUSB runs serveConn for a fake USB printer and returns a dialer for new
 // connections to it, as the server's print and status connections would be.
-func servedUSB(t *testing.T) (*fakePrinter, func() net.Conn) {
+func servedUSB(t *testing.T, profile printer.Profile) (*fakePrinter, func() net.Conn) {
 	t.Helper()
 	fp := withFakeUSB(t)
-	u := &usbPrinter{dev: usbDevice{Path: "fake"}}
-	p := &localPrinter{backend: u, sink: &usbSink{u: u}}
+	u := &usbPrinter{dev: usbDevice{Path: "fake"}, profile: profile}
+	p := &localPrinter{backend: u, sink: &usbSink{u: u}, profile: profile}
 	a := &agent{registered: true, cfg: Config{Token: "test-token"}, log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
@@ -83,7 +83,7 @@ func queryAsync(conn net.Conn) <-chan string {
 // printer after the whole label: inside a ^GF graphic it makes the printer drop the
 // label without an error.
 func TestHostQueryWaitsForTheLabelToEnd(t *testing.T) {
-	fp, dial := servedUSB(t)
+	fp, dial := servedUSB(t, zebraProfile)
 	jobConn, statusConn := dial(), dial()
 
 	part1 := "^XA^FO0,0^GFA,4,4,1,FF00"
@@ -95,7 +95,7 @@ func TestHostQueryWaitsForTheLabelToEnd(t *testing.T) {
 	waitFor(t, "first piece", func() bool { return fp.wireString() == part1 })
 
 	reply := queryAsync(statusConn)
-	time.Sleep(50 * time.Millisecond)
+	time.Sleep(650 * time.Millisecond) // exceed the old 500 ms idle release
 	if strings.Contains(fp.wireString(), printer.CmdHostStatus) {
 		t.Fatalf("query reached the printer inside the label: %q", fp.wireString())
 	}
@@ -113,29 +113,27 @@ func TestHostQueryWaitsForTheLabelToEnd(t *testing.T) {
 	}
 }
 
-// Data with no ^XZ (receipt and office printers) must not hold the printer once the
-// sender pauses: the server keeps its print connection open between jobs.
-func TestPausedNonZPLDataReleasesThePrinter(t *testing.T) {
-	prev := labelIdle
-	labelIdle = 50 * time.Millisecond
-	t.Cleanup(func() { labelIdle = prev })
-
-	fp, dial := servedUSB(t)
-	jobConn, statusConn := dial(), dial()
-	receipt := "\x1b@hello receipt\n\x1dV\x00"
-	if _, err := jobConn.Write([]byte(receipt)); err != nil {
+// Receipt and office jobs end on EOF, even when binary data contains ^XZ.
+func TestNonZPLJobReleasesPrinterOnClose(t *testing.T) {
+	fp, dial := servedUSB(t, printer.Profile{Driver: printer.DriverESCPOS})
+	first, second := dial(), dial()
+	const part = "\x1b@receipt^XZ"
+	if _, err := io.WriteString(first, part); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "receipt", func() bool { return fp.wireString() == receipt })
-
-	select {
-	case r := <-queryAsync(statusConn):
-		if r != realHS {
-			t.Fatalf("status reply %q", r)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("query never answered: the printer stayed held after the sender paused")
+	waitFor(t, "receipt", func() bool { return fp.wireString() == part })
+	if _, err := io.WriteString(second, "next"); err != nil {
+		t.Fatal(err)
 	}
+	time.Sleep(650 * time.Millisecond)
+	if got := fp.wireString(); got != part {
+		t.Fatalf("interleaved receipt: %q", got)
+	}
+	if _, err := io.WriteString(first, "end"); err != nil {
+		t.Fatal(err)
+	}
+	first.Close()
+	waitFor(t, "next job after EOF", func() bool { return fp.wireString() == part+"endnext" })
 }
 
 func TestLabelEndDetection(t *testing.T) {

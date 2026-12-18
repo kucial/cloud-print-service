@@ -258,13 +258,18 @@ func (a *agent) addBackend(ctx context.Context, b Backend) bool {
 		return false
 	}
 
-	a.mu.Lock()
-	if a.nextPort == 0 {
-		a.nextPort = a.cfg.BasePort
+	var port int
+	if spool, ok := b.(*spoolBackend); ok {
+		port = spool.port
+	} else {
+		a.mu.Lock()
+		if a.nextPort == 0 {
+			a.nextPort = a.cfg.BasePort
+		}
+		port = a.nextPort
+		a.nextPort++
+		a.mu.Unlock()
 	}
-	port := a.nextPort
-	a.nextPort++
-	a.mu.Unlock()
 
 	ln, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
 	if err != nil {
@@ -366,11 +371,6 @@ func (a *agent) acceptLoop(ctx context.Context, p *localPrinter) {
 			_ = conn.Close()
 			continue
 		}
-		if b, ok := p.backend.(*spoolBackend); ok && !b.reserve() {
-			<-slots
-			_ = conn.Close()
-			continue
-		}
 		a.trackConn(conn)
 		a.connsWG.Add(1)
 		go func() {
@@ -431,23 +431,21 @@ func (a *agent) serveConn(ctx context.Context, p *localPrinter, raw net.Conn) {
 	for {
 		wait := 5 * time.Minute
 		if label.held {
-			wait = labelIdle
+			// A pause is not a document boundary. Abandon a stalled
+			// connection before letting a query or another job through.
+			wait = 30 * time.Second
 		}
 		_ = conn.SetReadDeadline(time.Now().Add(wait))
 		n, err := conn.Read(buf)
 		if n > 0 {
 			if a.dispatchToken() != token || !a.handle(ctx, p, conn, buf[:n], &label, &doc, remote) {
+				doc.failed = true
 				return
 			}
 		}
 		if err != nil {
-			var ne net.Error
-			if label.held && errors.As(err, &ne) && ne.Timeout() {
-				// The sender paused inside what looked like a label: not ZPL, or no ^XZ.
-				label.release(p)
-				continue
-			}
-			if !errors.Is(err, io.EOF) && ctx.Err() == nil {
+			if !errors.Is(err, io.EOF) {
+				doc.failed = true
 				a.log.Debug("connection closed", "printer_id", p.PrinterID, "remote", remote, "err", err)
 			}
 			return
@@ -470,18 +468,14 @@ type printConnState struct {
 func (a *agent) handle(ctx context.Context, p *localPrinter, conn net.Conn, chunk []byte, label *labelState, doc *printConnState, remote string) bool {
 	trimmed := strings.TrimLeft(string(chunk), " \r\n\t")
 	switch {
-	case isServerQuery(p.profile, chunk):
+	case !doc.wrote && isServerQuery(p.profile, chunk):
 		// The server asks for status on its own connection right after sending a job,
 		// while the agent may still be passing the document on in pieces. A query between
 		// two pieces lands inside the document (in a ^GF graphic, the printer then drops
 		// the whole label without an error), so it waits for the document to end.
-		if !label.held {
-			p.lockJob()
-		}
+		p.lockJob()
 		reply, err := p.query(ctx, string(chunk))
-		if !label.held {
-			p.job.Unlock()
-		}
+		p.job.Unlock()
 		if err != nil {
 			if p.profile.Driver != printer.DriverZebra {
 				// A receipt or office printer that cannot answer (write-only, no PJL)
@@ -500,7 +494,7 @@ func (a *agent) handle(ctx context.Context, p *localPrinter, conn net.Conn, chun
 		a.log.Debug("host query answered", "printer_id", p.PrinterID, "bytes", len(reply), "remote", remote)
 		return true
 
-	case p.profile.Driver == printer.DriverZebra && strings.HasPrefix(trimmed, "~JA"):
+	case !doc.wrote && p.profile.Driver == printer.DriverZebra && strings.HasPrefix(trimmed, "~JA"):
 		wctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		_, err := p.sink.Write(wctx, []byte(chunk))
 		cancel()
@@ -542,17 +536,12 @@ func (a *agent) handle(ctx context.Context, p *localPrinter, conn net.Conn, chun
 				"err", err)
 			return false
 		}
-		if label.ended(chunk) {
+		if p.profile.Driver == printer.DriverZebra && label.ended(chunk) {
 			label.release(p)
 		}
 		return true
 	}
 }
-
-// labelIdle releases a printer held for a label the sender stopped sending: data that
-// is not ZPL (receipt and office printers) has no ^XZ to end on, and the server keeps
-// its print connection open between jobs.
-var labelIdle = 500 * time.Millisecond
 
 // labelState is one connection's place in its stream of label data.
 type labelState struct {
@@ -593,12 +582,12 @@ var usbRescanInterval = 30 * time.Second
 
 // registerAndHeartbeat tells the server what we serve, then keeps it informed.
 func (a *agent) registerAndHeartbeat(ctx context.Context) {
-	if a.printerCount() > 0 {
-		if err := a.register(ctx); err != nil {
-			a.log.Error("registration failed (will retry)", "err", err)
-		} else if err := a.maybeRefreshToken(ctx, tokenRenewBefore); err != nil {
-			a.log.Warn("token refresh check failed", "err", err)
-		}
+	// Even an empty inventory must exchange the expiring bootstrap token
+	// and withdraw any stale printers from the previous run.
+	if err := a.register(ctx); err != nil {
+		a.log.Error("registration failed (will retry)", "err", err)
+	} else if err := a.maybeRefreshToken(ctx, tokenRenewBefore); err != nil {
+		a.log.Warn("token refresh check failed", "err", err)
 	}
 	interval := time.Duration(a.cfg.PollSecs) * time.Second
 	if interval <= 0 {
@@ -635,11 +624,14 @@ func (a *agent) registerAndHeartbeat(ctx context.Context) {
 				}
 			}
 		case <-t.C:
-			if a.printerCount() == 0 {
-				continue
+			if a.cfg.WindowsBackend == "spooler" && a.printerCount() < len(a.cfg.WindowsQueues) {
+				// Retry missing listeners only. Existing queues keep their
+				// sockets and reservations, and USB discovery stays disabled.
+				a.addDiscovered(ctx, a.spoolBackends())
 			}
 			if err := a.register(ctx); err != nil {
 				a.log.Warn("re-registration failed", "err", err)
+				continue
 			}
 			a.heartbeat(ctx)
 			if time.Since(lastTokenCheck) >= tokenCheckInterval {
@@ -659,9 +651,6 @@ func (a *agent) register(ctx context.Context) error {
 		printers = append(printers, p.Printer)
 	}
 	a.mu.RUnlock()
-	if len(printers) == 0 {
-		return errors.New("no printers to register")
-	}
 
 	payload := agentapi.RegisterRequest{
 		AgentID: a.cfg.AgentID, Site: a.cfg.Site, Hostname: hostname(),
@@ -690,10 +679,19 @@ func (a *agent) register(ctx context.Context) error {
 	now := time.Now()
 	a.mu.Lock()
 	a.registered = true
-	a.status.Phase, a.status.LastError, a.status.LastRegister = phaseConnected, "", &now
+	a.status.LastRegister = &now
+	a.connectedLocked()
 	a.mu.Unlock()
 	a.log.Info("registered with server", "agent_id", a.cfg.AgentID, "printers", len(printers))
 	return nil
+}
+
+// A successful server request does not mean a local printer is available.
+func (a *agent) connectedLocked() {
+	a.status.Phase, a.status.LastError = phaseConnected, ""
+	if len(a.printers) == 0 {
+		a.status.Phase = phaseNoPrinters
+	}
 }
 
 func (a *agent) heartbeat(ctx context.Context) {
@@ -751,7 +749,8 @@ func (a *agent) heartbeat(ctx context.Context) {
 	}
 	now := time.Now()
 	a.mu.Lock()
-	a.status.Phase, a.status.LastError, a.status.LastHeartbeat = phaseConnected, "", &now
+	a.status.LastHeartbeat = &now
+	a.connectedLocked()
 	a.mu.Unlock()
 }
 
@@ -819,11 +818,9 @@ func (a *agent) maybeRefreshToken(ctx context.Context, renewBefore time.Duration
 	}
 	a.log.Info("agent credential auto-refreshed", "token_id", refreshed.TokenID, "expires_at", refreshed.ExpiresAt)
 
-	if a.printerCount() > 0 {
-		// Rotate the live dispatch keys along with the bearer token.
-		if err := a.register(ctx); err != nil {
-			a.log.Warn("dispatch key refresh deferred to next registration", "err", err)
-		}
+	// Rotate the live dispatch keys along with the bearer token.
+	if err := a.register(ctx); err != nil {
+		a.log.Warn("dispatch key refresh deferred to next registration", "err", err)
 	}
 	if refreshed.OldTokenID != "" {
 		if err := a.post(ctx, agentapi.PathTokenAck, agentapi.TokenAckRequest{OldTokenID: refreshed.OldTokenID}, nil); err != nil {

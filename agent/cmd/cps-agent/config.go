@@ -119,7 +119,8 @@ func (c *Config) save(path string) error {
 	return nil
 }
 
-// enrollWith exchanges a one-time bootstrap token for a long-lived agent credential.
+// enrollWith obtains the bootstrap token exchanged for a durable credential
+// on the first registration, including when the printer inventory is empty.
 func (c *Config) enrollWith(ctx context.Context, token string, log *slog.Logger) error {
 	c.defaults()
 	body, _ := json.Marshal(map[string]string{

@@ -27,6 +27,42 @@ func jsonResp(status int, body any) *http.Response {
 	}
 }
 
+func TestRegistrationWithoutPrintersExchangesBootstrapAndHeartbeats(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	path := filepath.Join(t.TempDir(), "agent.json")
+	a := &agent{
+		cfgPath: path, log: quiet,
+		cfg: Config{ServerURL: "http://localhost", AgentID: "pc", Token: "bootstrap", PollSecs: 1},
+		cli: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Path == agentapi.PathRegister {
+				var req agentapi.RegisterRequest
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Printers == nil || len(req.Printers) != 0 {
+					t.Fatalf("expected an empty inventory: %+v, %v", req, err)
+				}
+				if r.Header.Get("Authorization") == "Bearer bootstrap" {
+					return jsonResp(http.StatusOK, agentapi.RegisterResponse{Token: "durable"}), nil
+				}
+			}
+			if r.Header.Get("Authorization") != "Bearer durable" {
+				t.Fatal("credential was not exchanged")
+			}
+			if r.URL.Path == agentapi.PathHeartbeat {
+				cancel()
+			}
+			return jsonResp(http.StatusOK, struct{}{}), nil
+		})},
+	}
+	a.registerAndHeartbeat(ctx)
+	cfg, err := loadConfig(path)
+	if err != nil || cfg.Token != "durable" {
+		t.Fatalf("durable credential not persisted: %v", err)
+	}
+	if st := a.Snapshot(); st.LastHeartbeat == nil || st.Phase != phaseNoPrinters {
+		t.Fatalf("unexpected state: %+v", st)
+	}
+}
+
 func TestAgentMaybeRefreshToken(t *testing.T) {
 	cfgPath := filepath.Join(t.TempDir(), "agent.json")
 	cfg := Config{

@@ -113,6 +113,11 @@ func (u *usbPrinter) query(ctx context.Context, cmd string) (string, error) {
 	if u.dev.WriteOnly {
 		return "", errWriteOnly
 	}
+	// Server-initiated queries bypass statusFor. A PCL-only printer can
+	// render PJL commands as text, so reject them before opening the port.
+	if !u.profile.PJL && printer.IsPJLQuery([]byte(cmd)) {
+		return "", errors.New("USB printer does not advertise PJL")
+	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	port, err := u.open(ctx)

@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"testing"
 	"time"
 
@@ -43,6 +44,65 @@ func TestWindowsBackendSelection(t *testing.T) {
 	}
 }
 
+func TestSpoolListenerRecoversAndReservesOnlyAfterAuthentication(t *testing.T) {
+	busy, err := net.Listen("tcp", ":0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy.Close()
+	port := busy.Addr().(*net.TCPAddr).Port
+	old := submitWindows
+	submitWindows = func(context.Context, string, string, []byte) agentapi.SpoolResult {
+		t.Error("handshake submitted a job")
+		return agentapi.SpoolResult{}
+	}
+	defer func() { submitWindows = old }()
+	a := &agent{
+		cfg: Config{ServerURL: "http://localhost", AgentID: "pc", Token: "token", PollSecs: 1,
+			BasePort: port, WindowsBackend: "spooler", WindowsQueues: []windowsQueue{{Name: "Test"}}},
+		log: quiet,
+		cli: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			return jsonResp(http.StatusOK, struct{}{}), nil
+		})},
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); a.Run(ctx) }()
+	defer func() { cancel(); <-done }()
+	waitFor(t, "empty registration", func() bool { return a.Snapshot().LastRegister != nil })
+	if a.Snapshot().Phase != phaseNoPrinters {
+		t.Fatal("agent reported a printer while the port was busy")
+	}
+	busy.Close()
+	waitFor(t, "queue recovery", func() bool { return a.Snapshot().Phase == phaseConnected })
+	p := a.Snapshot().Printers[0]
+	if p.Port != port {
+		t.Fatalf("queue moved from port %d to %d", port, p.Port)
+	}
+	dial := func() net.Conn {
+		t.Helper()
+		c, err := net.DialTimeout("tcp", (&net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port}).String(), time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.Close() })
+		_ = c.SetDeadline(time.Now().Add(2 * time.Second))
+		return c
+	}
+	// Leave a peer waiting for authentication while the real server connects.
+	idle := dial()
+	if _, err := io.ReadFull(idle, make([]byte, 1)); err != nil {
+		t.Fatal(err)
+	}
+	key := agentapi.SpoolKey("token", p.ID)
+	if _, err := agentapi.NewStream(dial(), key, false); err != nil {
+		t.Fatalf("unauthenticated connection blocked the queue: %v", err)
+	}
+	if _, err := agentapi.NewStream(dial(), key, false); err == nil {
+		t.Fatal("busy queue acknowledged a second job")
+	}
+}
+
 func TestSpoolWholeJob(t *testing.T) {
 	a := &agent{registered: true, cfg: Config{Token: "secret"}, log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	p := &localPrinter{Printer: agentapi.Printer{PrinterID: "pc-win-a"}}
@@ -62,9 +122,6 @@ func TestSpoolWholeJob(t *testing.T) {
 	}{
 		{"wrong", raw, true}, {"secret", []byte("^XA~JA^XZ"), true}, {"secret", raw, false},
 	} {
-		if !b.reserve() || b.reserve() {
-			t.Fatal("worker admission failed")
-		}
 		client, server := net.Pipe()
 		done := make(chan struct{})
 		go func() { defer close(done); defer server.Close(); a.serveSpool(context.Background(), p, b, server) }()
@@ -77,6 +134,9 @@ func TestSpoolWholeJob(t *testing.T) {
 		} else {
 			if err != nil {
 				t.Fatal(err)
+			}
+			if b.reserve() {
+				t.Fatal("queue was not reserved before ready")
 			}
 			if err = s.WriteFrame("job", append([]byte("req-1\nzpl\n"), tc.data...)); err != nil {
 				t.Fatal(err)

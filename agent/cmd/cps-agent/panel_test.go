@@ -164,6 +164,45 @@ func TestApplyStopsTheOldAgentFirst(t *testing.T) {
 	}
 }
 
+func TestApplyDuringRunnerStartup(t *testing.T) {
+	s := newSupervisor(filepath.Join(t.TempDir(), "agent.json"), quietLog(), nil)
+	cfg := Config{Token: "token", WindowsBackend: "usb"}
+	if err := cfg.save(s.path); err != nil {
+		t.Fatal(err)
+	}
+	rl := &runnerLog{}
+	starting, resume := make(chan struct{}), make(chan struct{})
+	s.newRunner = func(cfg Config) (runner, error) {
+		if cfg.WindowsBackend == "usb" {
+			close(starting)
+			<-resume
+		}
+		return rl.newRunner(cfg)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); s.Run(ctx) }()
+	defer func() { cancel(); <-done }()
+	<-starting
+	cfg.WindowsBackend = "spooler"
+	cfg.WindowsQueues = []windowsQueue{{Name: "Test"}}
+	applied := make(chan error, 1)
+	go func() { applied <- s.Apply(cfg) }()
+	select {
+	case err := <-applied:
+		close(resume)
+		t.Fatalf("Apply returned before runner publication: %v", err)
+	case <-time.After(50 * time.Millisecond):
+		close(resume)
+	}
+	if err := <-applied; err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "spooler runner", func() bool {
+		return rl.count() == 2 && rl.last().cfg.WindowsBackend == "spooler" && rl.running.Load() == 1
+	})
+}
+
 func TestSupervisorBlockedByService(t *testing.T) {
 	s, rl, _ := testSupervisor(t)
 	_ = s.Apply(Config{ServerURL: "http://cps:8080", AgentID: "pc7", Token: "agt_x"})

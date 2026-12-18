@@ -85,16 +85,24 @@ func (a *agent) initialBackends(ctx context.Context) ([]Backend, error) {
 	case "usb":
 		return usbBackends(ctx, a.log), nil
 	case "spooler":
-		var out []Backend
-		for _, q := range a.cfg.WindowsQueues {
-			out = append(out, &spoolBackend{q: q, timeout: time.Duration(a.cfg.SpoolTimeoutSeconds) * time.Second, slot: make(chan struct{}, 1), submit: submitWindows})
-		}
-		return out, nil
+		return a.spoolBackends(), nil
 	case "", "auto":
 		return openBackends(ctx, a.log)
 	default:
 		return nil, errors.New("invalid Windows backend")
 	}
+}
+
+func (a *agent) spoolBackends() []Backend {
+	out := make([]Backend, 0, len(a.cfg.WindowsQueues))
+	for i, q := range a.cfg.WindowsQueues {
+		out = append(out, &spoolBackend{
+			q: q, port: a.cfg.BasePort + i,
+			timeout: time.Duration(a.cfg.SpoolTimeoutSeconds) * time.Second,
+			slot:    make(chan struct{}, 1), submit: submitWindows,
+		})
+	}
+	return out
 }
 
 // Windows assigns this at process initialization. Keep the common path testable
@@ -106,6 +114,7 @@ var spoolWorkers = make(chan struct{}, 4)
 
 type spoolBackend struct {
 	q       windowsQueue
+	port    int // fixed by queue order, including retries after a failed bind
 	timeout time.Duration
 	slot    chan struct{}
 	submit  spoolSubmit
@@ -133,7 +142,7 @@ func (*spoolBackend) Status(context.Context) (agentapi.Status, error) {
 }
 
 // Bound memory and worker processes before reading any job body. The server
-// owns the FIFO. Closing before the greeting is safe to retry.
+// owns the FIFO. Closing before "ready" is safe to retry.
 func (b *spoolBackend) reserve() bool {
 	select {
 	case b.slot <- struct{}{}:
@@ -151,13 +160,19 @@ func (b *spoolBackend) reserve() bool {
 func (b *spoolBackend) release() { <-spoolWorkers; <-b.slot }
 
 func (a *agent) serveSpool(ctx context.Context, p *localPrinter, b *spoolBackend, c net.Conn) {
-	defer b.release()
 	_ = c.SetDeadline(time.Now().Add(10 * time.Second))
 	token := a.dispatchToken()
 	if token == "" {
 		return
 	}
-	stream, err := agentapi.NewStream(c, agentapi.SpoolKey(token, p.PrinterID), true)
+	reserved := false
+	stream, err := agentapi.AcceptSpoolStream(c, agentapi.SpoolKey(token, p.PrinterID), func() bool {
+		reserved = a.dispatchToken() == token && b.reserve()
+		return reserved
+	})
+	if reserved {
+		defer b.release()
+	}
 	if err != nil {
 		return
 	}
