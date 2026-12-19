@@ -1,174 +1,94 @@
 import React from 'react';
+import { Languages, LogOut, Moon, Printer, RefreshCw, Sun } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useI18n } from '../i18n/context';
-import {
-  Printer,
-  Radio,
-  RefreshCw,
-  Sun,
-  Moon,
-  LogOut,
-  LayoutDashboard,
-  FileText,
-  Key,
-  Eye,
-  Activity,
-  Cpu,
-  Languages,
-  BookOpen,
-  Wrench,
-} from 'lucide-react';
-import { TranslationKey } from '../i18n/en';
+import { sections, type NavTab } from '../navigation';
 
-export type NavTab =
-  | 'overview'
-  | 'printers'
-  | 'agents'
-  | 'discovery'
-  | 'jobs'
-  | 'tokens'
-  | 'preview'
-  | 'ops'
-  | 'setup'
-  | 'guide';
-
-interface HeaderProps {
-  currentTab: NavTab;
-  setTab: (tab: NavTab) => void;
-}
-
-export const Header: React.FC<HeaderProps> = ({ currentTab, setTab }) => {
+export const Header: React.FC<{ currentTab: NavTab }> = ({ currentTab }) => {
   const {
-    theme,
-    toggleTheme,
-    logout,
-    autoRefresh,
-    setAutoRefresh,
-    sseConnected,
-    refreshAll,
-    loading,
-    fleetStats,
+    theme, toggleTheme, logout, autoRefresh, setAutoRefresh,
+    sseConnected, refreshAll, loading, fleetStats,
   } = useApp();
-
   const { t, locale, toggleLocale } = useI18n();
-
-  const navItems: { id: NavTab; labelKey: TranslationKey; icon: React.ReactNode }[] = [
-    { id: 'overview', labelKey: 'nav_overview', icon: <LayoutDashboard size={15} /> },
-    { id: 'printers', labelKey: 'nav_printers', icon: <Printer size={15} /> },
-    { id: 'agents', labelKey: 'nav_agents', icon: <Cpu size={15} /> },
-    { id: 'discovery', labelKey: 'nav_discovery', icon: <Radio size={15} /> },
-    { id: 'jobs', labelKey: 'nav_jobs', icon: <FileText size={15} /> },
-    { id: 'tokens', labelKey: 'nav_tokens', icon: <Key size={15} /> },
-    { id: 'preview', labelKey: 'nav_preview', icon: <Eye size={15} /> },
-    { id: 'ops', labelKey: 'nav_ops', icon: <Activity size={15} /> },
-    { id: 'setup', labelKey: 'nav_setup', icon: <Wrench size={15} /> },
-    { id: 'guide', labelKey: 'nav_guide', icon: <BookOpen size={15} /> },
-  ];
+  const active = sections.find(({ pages }) => pages.some(({ id }) => id === currentTab))!;
+  const status = !autoRefresh ? 'paused' : sseConnected ? 'live' : 'polling';
+  const fleetLabel = fleetStats.notUsable > 0
+    ? t('section_needs_attention', { count: fleetStats.notUsable })
+    : t(fleetStats.usable > 0 ? 'stat_all_healthy' : 'stat_none_registered');
 
   return (
     <header className="topbar">
-      <div className="brand" onClick={() => setTab('overview')} style={{ cursor: 'pointer' }}>
-        <span
-          className={`dot ${fleetStats.notUsable > 0 ? 'bad' : fleetStats.usable > 0 ? 'ok' : ''}`}
-        />
-        <span className="brand-text">{t('brand_title')}</span>
-      </div>
-
-      <nav className="nav-tabs">
-        {navItems.map((item) => (
-          <button
-            key={item.id}
-            className={`nav-tab ${currentTab === item.id ? 'active' : ''}`}
-            onClick={() => setTab(item.id)}
-          >
-            {item.icon}
-            <span>{t(item.labelKey)}</span>
-          </button>
-        ))}
-      </nav>
-
-      <div className="spacer" />
-
-      <div className="topbar-actions">
-        {/* Live / Polling / Paused Toggle Pill */}
-        <button
-          type="button"
-          className={`pill pill-btn ${!autoRefresh ? 'pill-paused' : sseConnected ? 'pill-live' : 'pill-poll'}`}
-          onClick={() => {
-            const next = !autoRefresh;
-            setAutoRefresh(next);
-            if (next) refreshAll();
-          }}
-          title={
-            !autoRefresh
-              ? t('status_paused_tip')
-              : sseConnected
-                ? t('status_live_tip')
-                : t('status_polling_tip')
-          }
-        >
-          <span className="pulse-dot" />
-          <span>
-            {!autoRefresh
-              ? t('status_paused')
-              : sseConnected
-                ? t('status_live')
-                : t('status_polling')}
+      <div className="topbar-row">
+        <a className="brand" href="#overview" aria-label={t('brand_title')} title={fleetLabel}>
+          <span className="brand-mark">
+            <Printer size={19} aria-hidden="true" />
+            <span className={`dot ${fleetStats.notUsable > 0 ? 'bad' : fleetStats.usable > 0 ? 'ok' : ''}`} />
           </span>
-        </button>
+          <span className="brand-text">{t('brand_title')}</span>
+          <span className="brand-short" aria-hidden="true">CPS</span>
+        </a>
 
-        {/* Manual Refresh Button */}
-        <button
-          className="btn btn-sm btn-icon"
-          onClick={() => refreshAll()}
-          disabled={loading}
-          title={t('refresh_now')}
-        >
-          <RefreshCw size={14} className={loading ? 'spinning' : ''} />
-        </button>
+        <nav className="nav-sections" aria-label={t('nav_primary')}>
+          {sections.map(({ label, icon: Icon, pages }) => (
+            <a
+              key={label}
+              className="nav-section"
+              href={`#${pages[0].id}`}
+              aria-current={label === active.label ? (pages.length === 1 ? 'page' : 'true') : undefined}
+            >
+              <Icon size={17} aria-hidden="true" />
+              {t(label)}
+            </a>
+          ))}
+        </nav>
 
-        {/* Language Switcher */}
-        <button
-          className="btn btn-sm btn-lang"
-          onClick={toggleLocale}
-          title={t('lang_switch')}
-        >
-          <Languages size={14} />
-          <span className="lang-text">{locale === 'zh-Hans' ? '简中' : 'EN'}</span>
-        </button>
-
-        {/* Theme Toggle */}
-        <button
-          className="btn btn-sm btn-icon"
-          onClick={toggleTheme}
-          title={theme === 'dark' ? t('theme_dark') : t('theme_light')}
-        >
-          {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
-        </button>
-
-        {/* Logout */}
-        <button
-          className="btn btn-sm btn-icon btn-danger-hover"
-          onClick={logout}
-          title={t('sign_out')}
-        >
-          <LogOut size={15} />
-        </button>
+        <div className="topbar-actions">
+          <button
+            type="button"
+            className={`pill pill-btn pill-${status === 'polling' ? 'poll' : status}`}
+            onClick={() => {
+              setAutoRefresh(!autoRefresh);
+              if (!autoRefresh) refreshAll();
+            }}
+            title={t(`status_${status}_tip`)}
+            aria-pressed={autoRefresh}
+          >
+            <span className="pulse-dot" />
+            {t(`status_${status}`)}
+          </button>
+          <button type="button" className="btn btn-icon" onClick={() => refreshAll()}
+            disabled={loading} title={t('refresh_now')} aria-label={t('refresh_now')}>
+            <RefreshCw size={16} className={loading ? 'spinning' : ''} />
+          </button>
+          <span className="action-divider" />
+          <button type="button" className="btn btn-lang" onClick={toggleLocale}
+            title={t('lang_switch')} aria-label={t('lang_switch')}>
+            <Languages size={16} />
+            <span className="lang-text">{locale === 'zh-Hans' ? '简中' : 'EN'}</span>
+          </button>
+          <button type="button" className="btn btn-icon" onClick={toggleTheme}
+            title={t(theme === 'dark' ? 'theme_dark' : 'theme_light')}
+            aria-label={t(theme === 'dark' ? 'theme_dark' : 'theme_light')}>
+            {theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}
+          </button>
+          <button type="button" className="btn btn-icon btn-danger-hover" onClick={logout}
+            title={t('sign_out')} aria-label={t('sign_out')}>
+            <LogOut size={16} />
+          </button>
+        </div>
       </div>
 
-      {/* Mobile Bottom Navigation Bar (iOS Glass Island style) */}
-      <nav className="mobile-bottom-bar ios-glass-island">
-        {navItems.map((item) => (
-          <button
-            key={item.id}
-            className={`mobile-tab-btn ${currentTab === item.id ? 'active' : ''}`}
-            onClick={() => setTab(item.id)}
-          >
-            <span className="mobile-tab-icon">{item.icon}</span>
-            <span className="mobile-tab-label">{t(item.labelKey)}</span>
-          </button>
-        ))}
-      </nav>
+      {active.pages.length > 1 && (
+        <nav className="nav-pages" aria-label={t(active.label)}>
+          {active.pages.map(({ id, icon: Icon }) => (
+            <a key={id} className="nav-page" href={`#${id}`}
+              aria-current={currentTab === id ? 'page' : undefined}>
+              <Icon size={15} aria-hidden="true" />
+              {t(`nav_${id}`)}
+            </a>
+          ))}
+        </nav>
+      )}
     </header>
   );
 };

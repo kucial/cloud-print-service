@@ -181,7 +181,7 @@ export const PreviewView: React.FC = () => {
               </div>
             </div>
 
-            <div className="flex items-center justify-between mt-4 pt-3 border-t border-line">
+            <div className="flex items-center justify-between flex-wrap gap-2 mt-4 pt-3 border-t border-line">
               <div className="flex items-center gap-4 text-xs text-muted">
                 <label className="checkbox-label">
                   <input

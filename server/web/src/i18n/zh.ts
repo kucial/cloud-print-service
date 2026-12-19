@@ -2,6 +2,11 @@ import { TranslationKey } from './en';
 
 export const zh: Record<TranslationKey, string> = {
   // 导航
+  nav_primary: '主导航',
+  nav_printing: '打印',
+  nav_devices: '设备',
+  nav_system: '系统',
+  nav_guides: '指南',
   nav_overview: '概览',
   nav_printers: '打印机',
   nav_agents: '边缘节点',

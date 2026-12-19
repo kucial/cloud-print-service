@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { useApp } from '../context/AppContext';
 import { useI18n } from '../i18n/context';
 import { useToast } from '../components/Toast';
-import { NavTab } from '../components/Header';
+import type { NavTab } from '../navigation';
 import {
   BookOpen,
   ExternalLink,
@@ -296,7 +296,7 @@ curl -sS -X POST "$CPS/api/v1/jobs/<job_id>/resolve" \\
       {/* Common Errors */}
       <div className="card">
         <h2 className="card-title mb-3">{t('guide_errors_title')}</h2>
-        <div className="table-wrap">
+        <div className="table-responsive">
           <table className="data-table">
             <thead>
               <tr>

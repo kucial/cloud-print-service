@@ -2,7 +2,7 @@ import React from 'react';
 import { useApp } from '../context/AppContext';
 import { useI18n } from '../i18n/context';
 import { Printer } from '../types';
-import { NavTab } from '../components/Header';
+import type { NavTab } from '../navigation';
 import { RelativeTime } from '../components/RelativeTime';
 import {
   Printer as PrinterIcon,

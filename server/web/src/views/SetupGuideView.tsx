@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useI18n } from '../i18n/context';
 import { CopyButton } from '../components/CopyButton';
-import { NavTab } from '../components/Header';
+import type { NavTab } from '../navigation';
 import { Cpu, Radio, Eye, ShieldAlert } from 'lucide-react';
 
 interface SetupGuideViewProps {

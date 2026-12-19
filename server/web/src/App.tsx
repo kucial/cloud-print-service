@@ -2,7 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { useApp } from './context/AppContext';
 import { useI18n } from './i18n/context';
 import { api } from './api';
-import { Header, NavTab } from './components/Header';
+import { Header } from './components/Header';
+import { currentPage, type NavTab } from './navigation';
 import { ExternalLink } from 'lucide-react';
 import { Login } from './components/Login';
 import { OverviewView } from './views/OverviewView';
@@ -19,24 +20,7 @@ import { SetupGuideView } from './views/SetupGuideView';
 export const AppContent: React.FC = () => {
   const { isAuthenticated } = useApp();
 
-  const getInitialTab = (): NavTab => {
-    const hash = window.location.hash.replace('#', '') as NavTab;
-    const validTabs: NavTab[] = [
-      'overview',
-      'printers',
-      'agents',
-      'discovery',
-      'jobs',
-      'tokens',
-      'preview',
-      'ops',
-      'setup',
-      'guide',
-    ];
-    return validTabs.includes(hash) ? hash : 'overview';
-  };
-
-  const [currentTab, setCurrentTab] = useState<NavTab>(getInitialTab);
+  const [currentTab, setCurrentTab] = useState(currentPage);
   const [selectedPrinterId, setSelectedPrinterId] = useState<string | null>(null);
   const [serverVersion, setServerVersion] = useState<string>('');
   const { t } = useI18n();
@@ -50,33 +34,23 @@ export const AppContent: React.FC = () => {
       .catch(() => {});
   }, []);
 
-  // Sync hash with tab
   useEffect(() => {
-    const onHashChange = () => {
-      const hash = window.location.hash.replace('#', '') as NavTab;
-      const validTabs: NavTab[] = [
-        'overview',
-        'printers',
-        'agents',
-        'discovery',
-        'jobs',
-        'tokens',
-        'preview',
-        'ops',
-        'setup',
-        'guide',
-      ];
-      if (validTabs.includes(hash)) {
-        setCurrentTab(hash);
-      }
-    };
-
+    const onHashChange = () => setCurrentTab(currentPage());
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
 
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [currentTab]);
+
+  useEffect(() => {
+    document.title = isAuthenticated
+      ? `${t(`nav_${currentTab}`)} · ${t('brand_title')}`
+      : t('brand_title');
+  }, [currentTab, isAuthenticated, t]);
+
   const handleTabChange = (tab: NavTab) => {
-    setCurrentTab(tab);
     window.location.hash = tab;
   };
 
@@ -93,7 +67,7 @@ export const AppContent: React.FC = () => {
 
   return (
     <div className="app-layout">
-      <Header currentTab={currentTab} setTab={handleTabChange} />
+      <Header currentTab={currentTab} />
 
       <main className="main-content">
         {currentTab === 'overview' && (

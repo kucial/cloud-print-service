@@ -36,8 +36,7 @@ async function run() {
   console.log('✓ Current brand title:', brandZh);
 
   // Navigate to Printers View (works with either Chinese or English label)
-  const printersTab = page.locator('.nav-tab:has-text("打印机"), .nav-tab:has-text("Printers")');
-  await printersTab.click();
+  await page.click('.nav-section[href="#printers"]');
   await page.waitForSelector('.data-table');
   console.log('✓ Navigated to Printers view');
 
@@ -65,7 +64,8 @@ async function run() {
   }
 
   // Go to Preview View
-  await page.click('.nav-tab:has-text("模板预览"), .nav-tab:has-text("Preview")');
+  await page.click('.nav-section[href="#jobs"]');
+  await page.click('.nav-page[href="#preview"]');
   await page.waitForSelector('.zpl-textarea');
 
   // Type custom text in Preview editor
@@ -107,11 +107,11 @@ async function run() {
   });
 
   await mobilePage.goto('http://localhost:8080/ui/#overview');
-  await mobilePage.waitForSelector('.mobile-bottom-bar');
-  console.log('✓ Mobile bottom navigation island rendered');
+  await mobilePage.waitForSelector('.nav-sections');
+  console.log('✓ Mobile bottom navigation rendered');
 
   // Test mobile bottom bar navigation to Printers
-  await mobilePage.click('.mobile-tab-btn:has-text("打印机"), .mobile-tab-btn:has-text("Printers")');
+  await mobilePage.click('.nav-section[href="#printers"]');
   await mobilePage.waitForSelector('.mobile-card');
   console.log('✓ Mobile touch-friendly card list rendered for printers');
 

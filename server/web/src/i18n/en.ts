@@ -1,15 +1,20 @@
 export const en = {
   // Navigation
+  nav_primary: 'Main navigation',
+  nav_printing: 'Printing',
+  nav_devices: 'Devices',
+  nav_system: 'System',
+  nav_guides: 'Guides',
   nav_overview: 'Overview',
   nav_printers: 'Printers',
-  nav_agents: 'Agents',
-  nav_discovery: 'Discovery',
-  nav_jobs: 'Jobs',
-  nav_tokens: 'Tokens',
-  nav_preview: 'Preview',
-  nav_ops: 'Ops',
-  nav_setup: 'Setup',
-  nav_guide: 'Integration',
+  nav_agents: 'Edge agents',
+  nav_discovery: 'Network discovery',
+  nav_jobs: 'Print jobs',
+  nav_tokens: 'API tokens',
+  nav_preview: 'ZPL preview',
+  nav_ops: 'Operations',
+  nav_setup: 'Setup guide',
+  nav_guide: 'Integration guide',
 
   // Topbar
   brand_title: 'Cloud Print Service',

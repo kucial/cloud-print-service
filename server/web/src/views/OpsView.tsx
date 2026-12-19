@@ -143,22 +143,22 @@ export const OpsView: React.FC = () => {
 
       {/* Metrics Explorer */}
       <div className="card">
-        <div className="flex items-center justify-between mb-4">
+        <div className="flex items-center justify-between flex-wrap gap-2 mb-4">
           <div className="flex items-center gap-2">
             <Activity size={16} className="text-accent" />
             <h2 className="card-title">{t('metrics_explorer_title')}</h2>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center flex-wrap gap-2">
             {filteredMetrics && <CopyButton text={filteredMetrics} label={t('copy')} />}
-            <div className="search-input-wrap w-64">
-            <Search size={14} className="search-icon" />
-            <input
-              type="text"
-              placeholder={t('filter_metrics_placeholder')}
-              value={metricFilter}
-              onChange={(e) => setMetricFilter(e.target.value)}
-            />
-          </div>
+            <div className="search-input-wrap">
+              <Search size={14} className="search-icon" />
+              <input
+                type="text"
+                placeholder={t('filter_metrics_placeholder')}
+                value={metricFilter}
+                onChange={(e) => setMetricFilter(e.target.value)}
+              />
+            </div>
           </div>
         </div>
 
