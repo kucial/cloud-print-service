@@ -24,4 +24,14 @@ func runAsService(ctx context.Context, a *agent, log *slog.Logger) error {
 	return errStopped
 }
 
-func restrictToOwner(path string) error { return os.Chmod(path, 0o600) }
+func restrictToOwner(path string) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	mode := os.FileMode(0o600)
+	if info.IsDir() {
+		mode = 0o700
+	}
+	return os.Chmod(path, mode)
+}
