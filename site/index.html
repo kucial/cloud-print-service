@@ -145,7 +145,7 @@
       <p class="hint">Scroll sideways to see the whole chart →</p>
       <svg viewBox="0 0 980 516" role="img" aria-labelledby="infra-title infra-desc">
         <title id="infra-title">Cloud Print Service infrastructure</title>
-        <desc id="infra-desc">Business systems and operators call the cps server over HTTP. The server prints to network printers on port 9100 or 631 and finds them over mDNS. A cps-agent on a packing PC or router registers with the server; the server dials the agent to reach its USB printers.</desc>
+        <desc id="infra-desc">Business systems and operators call the cps server over HTTP. The server prints to network printers on port 9100 or 631 and finds them over mDNS. A cps-agent on a packing PC or router registers with the server: Windows agents queue jobs locally, pull them over an outbound connection and dispatch them through Windows Print Spooler queues or direct USB, while Linux and router agents listen for direct connections from the server.</desc>
         <defs>
           <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="head"/></marker>
         </defs>
@@ -214,9 +214,9 @@
         <text class="lbl" x="715" y="292" text-anchor="middle">mDNS discovery · 5353/udp</text>
 
         <path class="edge" d="M500 344 V396" marker-end="url(#ah)"/>
-        <text class="lbl" x="492" y="376" text-anchor="end">dials :19100+</text>
+        <text class="lbl" x="492" y="376" text-anchor="end">Linux · dials :19100+</text>
         <path class="edge" d="M600 400 V348" marker-end="url(#ah)"/>
-        <text class="lbl" x="608" y="376">registers · heartbeat :8080</text>
+        <text class="lbl" x="608" y="376">registers · sync :8080</text>
 
         <path class="edge" d="M680 448 H756" marker-end="url(#ah)"/>
         <text class="lbl" x="718" y="440" text-anchor="middle">USB</text>
@@ -231,7 +231,7 @@
       <div class="step"><b>Result</b>
         <span class="end">
           <span><span class="pill ok">printed</span> the printer confirmed it</span>
-          <span><span class="pill warn">spooled</span> Windows accepted the job. Physical output is unknown.</span>
+          <span><span class="pill warn">spooled</span> Windows Print Spooler accepted the job. Physical output is unknown.</span>
           <span><span class="pill warn">sent_unknown</span> sent, not confirmed: a person decides, so nothing prints twice</span>
           <span><span class="pill bad">failed</span> check the failure details before resubmitting</span>
         </span>
@@ -327,10 +327,9 @@ curl -H "Authorization: Bearer $WMS_TOKEN" http://&lt;server&gt;:8080/api/v1/job
         <h3>Add USB printers (optional)</h3>
         <p>Make a one-time enrollment token, then start the agent on the PC or router with that printer. The printer appears in the panel within about 30 seconds. In the panel, <b>Agents → Enroll agent</b> makes the token and shows the exact command for each kind of host. From a shell:</p>
 <pre><code>cpsctl agent enroll --id pc7 --site wh1 --ttl 24h</code></pre>
-        <p>Download the agent for that machine from the <a href="https://github.com/kucial/cloud-print-service/releases/latest">latest release</a>: <code>cps-agent-&lt;version&gt;-windows-amd64.zip</code>, <code>…-linux-amd64.tar.gz</code> (also arm64), or for ASUS routers <code>cps-agent-&lt;version&gt;-asuswrt.tar.gz</code> or, for the koolshare software center, <code>cpsagent-&lt;version&gt;-koolshare.tar.gz</code>. On Windows, run <code>cps-agent-gui.exe</code> (enter the server address and token) or install the service:</p>
-<pre><code><span class="c">:: Windows, Administrator command prompt</span>
-set CPS_AGENT_SERVER=http://&lt;server&gt;:8080
-cps-agent.exe -enroll &lt;token&gt; -id pc7 -site wh1 -install
+        <p>Download the agent for that machine from the <a href="https://github.com/kucial/cloud-print-service/releases/latest">latest release</a>: <code>cps-agent-&lt;version&gt;-windows-amd64.zip</code>, <code>…-linux-amd64.tar.gz</code> (also arm64), or for ASUS routers <code>cps-agent-&lt;version&gt;-asuswrt.tar.gz</code> or, for the koolshare software center, <code>cpsagent-&lt;version&gt;-koolshare.tar.gz</code>. On Windows, run <code>cps-agent-gui.exe</code> (enter the server address, token and backend) or install the service. Windows agents always queue locally, then dispatch through <code>windows_backend</code>: <code>spooler</code> (named Windows Print Spooler queues) or <code>direct_usb</code> (write directly to the USB printer). Create <code>%ProgramData%\cps-agent\agent.json</code> from <code>examples/agent-windows.example.json</code> for the spooler backend or <code>examples/agent-windows-direct-usb.example.json</code> for direct USB (or use the Setup Guide) before enrolling:</p>
+<pre><code><span class="c">:: Windows, Administrator command prompt — configure windows_backend first (spooler needs windows_queues)</span>
+cps-agent.exe -enroll "&lt;token&gt;" -id pc7 -site wh1 -install
 
 <span class="c"># Linux</span>
 CPS_AGENT_SERVER=http://&lt;server&gt;:8080 cps-agent -enroll &lt;token&gt; -id pc7 -site wh1 \
@@ -347,8 +346,8 @@ CPS_AGENT_SERVER=http://&lt;server&gt;:8080 cps-agent -enroll &lt;token&gt; -id 
         <tr><th>From</th><th>To</th><th>Port</th><th>Why</th></tr>
         <tr><td>business systems, browsers</td><td>server</td><td><code>8080</code></td><td>API and panel</td></tr>
         <tr><td>server</td><td>network printers</td><td><code>9100</code> / <code>631</code></td><td>print data and status (raw / IPP)</td></tr>
-        <tr><td>server</td><td>agent PCs</td><td><code>19100+</code></td><td>one authenticated, encrypted port per agent printer. Allow access from the CPS server</td></tr>
-        <tr><td>agent PCs</td><td>server</td><td><code>8080</code></td><td>registration and heartbeats</td></tr>
+        <tr><td>server</td><td>non-Windows agent PCs</td><td><code>19100+</code></td><td>one authenticated, encrypted port per agent printer. Allow access from the CPS server; Windows agents need no inbound port</td></tr>
+        <tr><td>agent PCs</td><td>server</td><td><code>8080</code></td><td>registration, heartbeats and local-queue synchronization</td></tr>
         <tr><td>server</td><td>LAN multicast</td><td><code>5353/udp</code></td><td>optional mDNS discovery</td></tr>
       </table>
     </div>

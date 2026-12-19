@@ -46,13 +46,29 @@ func (q windowsQueue) profile() printer.Profile {
 	return printer.Profile{Kind: kind, Driver: printer.DriverWinSpool, Formats: []printer.Format{q.Format}}
 }
 
-// On Windows every printer is a named spooler queue with durable local storage.
-// Missing queue names must never trigger direct USB or TCP discovery.
+// On Windows every job goes through the persistent local queue first. The selected
+// backend only decides how the dispatcher hands a stored document to the printer.
 func (c *Config) validateBackend(platform string) error {
 	if platform != "windows" {
-		if len(c.WindowsQueues) > 0 {
-			return errors.New("Windows Print Spooler requires Windows")
+		if c.WindowsBackend != "" || len(c.WindowsQueues) > 0 {
+			return errors.New("Windows printing configuration requires Windows")
 		}
+		return nil
+	}
+	c.WindowsBackend = strings.ToLower(strings.TrimSpace(c.WindowsBackend))
+	switch c.WindowsBackend {
+	case "":
+		if len(c.WindowsQueues) > 0 {
+			c.WindowsBackend = "spooler"
+		} else {
+			return errors.New("select windows_backend spooler (with windows_queues) or direct_usb")
+		}
+	case "spooler", "direct_usb":
+	default:
+		return errors.New("windows_backend must be spooler or direct_usb")
+	}
+	if c.WindowsBackend == "direct_usb" {
+		// Queues may remain in the file while direct USB is selected; they are unused.
 		return nil
 	}
 	if len(c.WindowsQueues) == 0 || len(c.WindowsQueues) > 32 {
@@ -95,7 +111,10 @@ func (c *Config) validateBackend(platform string) error {
 }
 
 func (a *agent) initialBackends(ctx context.Context) ([]Backend, error) {
-	if runtime.GOOS == "windows" || len(a.cfg.WindowsQueues) > 0 {
+	if runtime.GOOS == "windows" || a.cfg.WindowsBackend != "" || len(a.cfg.WindowsQueues) > 0 {
+		if a.cfg.WindowsBackend == "direct_usb" {
+			return usbBackends(ctx, a.log), nil
+		}
 		return a.spoolBackends(), nil
 	}
 	return openBackends(ctx, a.log)
@@ -170,6 +189,34 @@ func (b *spoolBackend) reserve() bool {
 	}
 }
 func (b *spoolBackend) release() { <-spoolWorkers; <-b.slot }
+
+// queuedBackend implementation: the local queue persists the document first, then the
+// spooler hands the complete RAW job to the configured Windows queue.
+func (b *spoolBackend) acceptsFormat(format string) bool { return b.q.accepts(format) }
+
+func (b *spoolBackend) acceptsDocument(format string, data []byte) bool {
+	return b.q.accepts(format) && !(format == string(printer.FormatZPL) && unsafeSharedZPL(data))
+}
+
+func (b *spoolBackend) available(ctx context.Context) bool {
+	return b.ready != nil && b.ready(ctx, b.q.Name)
+}
+
+func (b *spoolBackend) submitQueued(ctx context.Context, _ *localPrinter, id, _ string, data []byte) queueOutcome {
+	if b.submit == nil {
+		return queueOutcome{State: "failed"}
+	}
+	sub, cancel := context.WithTimeout(ctx, b.timeout)
+	defer cancel()
+	r := b.submit(sub, b.q.Name, id, data)
+	out := queueOutcome{State: "sent_unknown", WinID: r.JobID}
+	if r.Rejected && r.JobID == 0 && r.Bytes == 0 {
+		out = queueOutcome{State: "failed"}
+	} else if !r.Rejected && r.Error == "" && r.JobID != 0 && r.Bytes == len(data) {
+		out = queueOutcome{State: "spooled", WinID: r.JobID}
+	}
+	return out
+}
 
 func (a *agent) serveSpool(ctx context.Context, p *localPrinter, b *spoolBackend, c net.Conn) {
 	_ = c.SetDeadline(time.Now().Add(5 * time.Second))

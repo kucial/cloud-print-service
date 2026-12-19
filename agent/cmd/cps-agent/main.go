@@ -1,15 +1,8 @@
 // Command cps-agent is the edge agent for label printers that are not on the network.
 //
-// It runs on a packing PC and does four things, no more:
-//
-//  1. Enumerate locally attached printers (USB, or a driver-provided local TCP share)
-//  2. Listen on one TCP port per printer so the server can push ZPL exactly as it would
-//     to a network printer — the server needs no USB code at all
-//  3. Register itself and its printers with the server, then heartbeat
-//  4. Push printer status changes
-//
-// Everything else — queueing, retries, idempotency, label policy — stays on the server,
-// where it is testable without hardware.
+// Windows pulls documents into a durable queue and dispatches them through
+// the configured spooler or direct USB backend. Other platforms serve
+// printers on authenticated listeners. All agents register and heartbeat.
 //
 //	cpsctl agent enroll --site wh1 --id pc7-pack01        # → one-time token
 //	cps-agent -config agent.json -enroll <token>
@@ -18,9 +11,9 @@
 // double-click it, and a tray icon opens a local page that asks for the server and the
 // token, then shows the agent's status.
 //
-// On Windows, enroll and install as a service in one step (elevated prompt):
+// On Windows, configure windows_backend in agent.json before installing:
 //
-//	cps-agent.exe -enroll <token> -site wh1 -install
+//	cps-agent.exe -enroll "<token>" -id pc7-pack01 -site wh1 -install
 //	cps-agent.exe -uninstall
 package main
 
@@ -170,12 +163,12 @@ func main() {
 		}
 		log.Info("enrolled", "agent_id", cfg.AgentID, "config", *configPath)
 	}
-	if *install {
-		exit(runServiceCommand(log, true, *configPath))
-	}
 	if cfg.Token == "" {
 		log.Error("no credential: re-run with -enroll <token>")
 		exit(2)
+	}
+	if *install {
+		exit(runServiceCommand(log, true, *configPath))
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

@@ -8,12 +8,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kucial/cloud-print-service/pkg/printer"
 	"github.com/kucial/cloud-print-service/server/internal/domain"
 	"github.com/kucial/cloud-print-service/server/internal/store"
 )
 
 func TestQueueCancellationRace(t *testing.T) {
-	h := newHarness(t, mockPrinter("p", nil))
+	h := newHarness(t, domain.Printer{PrinterID: "p", Driver: printer.DriverZebra, QueueAgent: "agent", Enabled: true})
 	ctx := context.Background()
 	s := h.svc
 	for range 100 {
@@ -41,7 +42,7 @@ func TestQueueCancellationRace(t *testing.T) {
 	}
 }
 func TestHundredPausedJobsCancelOne(t *testing.T) {
-	h := newHarness(t, mockPrinter("p", nil))
+	h := newHarness(t, domain.Printer{PrinterID: "p", Driver: printer.DriverWinSpool, QueueAgent: "pc", Enabled: true})
 	ctx := context.Background()
 	s := h.svc
 	if err := s.PauseLocal(ctx, "pc", true); err != nil {
@@ -49,7 +50,7 @@ func TestHundredPausedJobsCancelOne(t *testing.T) {
 	}
 	ids := []string{}
 	for i := 0; i < 100; i++ {
-		j := &domain.Job{ClientID: "erp", PrinterID: "p", QueueAgent: "pc", State: domain.JobQueued, QueuedAt: time.Now().Add(time.Duration(i) * time.Millisecond)}
+		j := &domain.Job{ClientID: "erp", PrinterID: "p", QueueAgent: "pc", WindowsSpooler: true, State: domain.JobQueued, QueuedAt: time.Now().Add(time.Duration(i) * time.Millisecond)}
 		if err := s.st.CreateJob(ctx, j); err != nil {
 			t.Fatal(err)
 		}
@@ -95,7 +96,7 @@ func TestHundredPausedJobsCancelOne(t *testing.T) {
 }
 
 func TestQueuePauseRecovery(t *testing.T) {
-	h := newHarness(t, mockPrinter("p", nil))
+	h := newHarness(t, domain.Printer{PrinterID: "p", Driver: printer.DriverZebra, QueueAgent: "agent", Enabled: true})
 	ctx := context.Background()
 	s := h.svc
 	file := filepath.Join(t.TempDir(), "server.db")
@@ -138,5 +139,54 @@ func TestQueuePauseRecovery(t *testing.T) {
 	got, err := s.LocalJob(ctx, "agent", j.ID)
 	if err != nil || got.State != domain.JobCancelled || got.CancelActor != "admin" {
 		t.Fatal(got, err)
+	}
+}
+
+func TestLocalReceiptBackendAndLostAck(t *testing.T) {
+	h := newHarness(t, mockPrinter("p", nil))
+	ctx := t.Context()
+	for _, tc := range []struct {
+		name    string
+		spool   bool
+		format  printer.Format
+		invalid domain.JobState
+		winID   uint32
+	}{
+		{"spooler cannot confirm output", true, "zpl", domain.JobPrinted, 0},
+		{"spooler needs job ID", true, "zpl", domain.JobSpooled, 0},
+		{"USB cannot spool", false, "zpl", domain.JobSpooled, 123},
+		{"USB cannot claim Windows ID", false, "zpl", domain.JobSentUnknown, 42},
+		{"receipt protocol", false, "escpos", domain.JobPrinted, 0},
+		{"inkjet protocol", false, "escpr", domain.JobPrinted, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			j := &domain.Job{ClientID: "erp", ExternalID: tc.name, PrinterID: "p", QueueAgent: "pc", State: domain.JobDispatching, WindowsSpooler: tc.spool, Format: tc.format}
+			if err := h.st.CreateJob(ctx, j); err != nil {
+				t.Fatal(err)
+			}
+			report := func(state domain.JobState, win uint32) error {
+				return h.svc.LocalReceipt(ctx, "pc", "p", j.ID, state, win)
+			}
+			if err := report(tc.invalid, tc.winID); !errors.Is(err, store.ErrStateMismatch) {
+				t.Fatalf("accepted incompatible receipt: %v", err)
+			}
+			var win uint32
+			if tc.spool {
+				win = 33
+			}
+			if err := report(domain.JobSentUnknown, win); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := h.svc.Resolve(ctx, "erp", j.ID, domain.JobFailed, "verified"); err != nil {
+				t.Fatal(err)
+			}
+			if err := report(domain.JobSentUnknown, win); err != nil {
+				t.Fatal(err)
+			}
+			got, err := h.st.GetJob(ctx, j.ID)
+			if err != nil || got.State != domain.JobFailed || got.Meta["resolution_note"] != "verified" {
+				t.Fatal(got, err)
+			}
+		})
 	}
 }

@@ -19,7 +19,13 @@ import (
 )
 
 func TestWindowsBackendSelection(t *testing.T) {
-	for _, cfg := range []Config{{}, {WindowsQueues: []windowsQueue{{Name: "A"}, {Name: "a"}}}, {WindowsQueues: []windowsQueue{{Name: "A", Format: "invalid"}}}} {
+	for _, cfg := range []Config{
+		{},
+		{WindowsBackend: "usb"},
+		{WindowsBackend: "spooler"},
+		{WindowsQueues: []windowsQueue{{Name: "A"}, {Name: "a"}}},
+		{WindowsQueues: []windowsQueue{{Name: "A", Format: "invalid"}}},
+	} {
 		if cfg.validateBackend("windows") == nil {
 			t.Fatalf("invalid selection accepted: %+v", cfg)
 		}
@@ -28,8 +34,8 @@ func TestWindowsBackendSelection(t *testing.T) {
 	if cfg.validateBackend("linux") == nil {
 		t.Fatal("unexpected platform fallback")
 	}
-	if err := cfg.validateBackend("windows"); err != nil {
-		t.Fatal(err)
+	if err := cfg.validateBackend("windows"); err != nil || cfg.WindowsBackend != "spooler" {
+		t.Fatalf("default backend: %v %q", err, cfg.WindowsBackend)
 	}
 	old := listUSB
 	defer func() { listUSB = old }()
@@ -40,21 +46,31 @@ func TestWindowsBackendSelection(t *testing.T) {
 	if err != nil || len(bs) != 2 || scanned || profileOf(bs[0]).Driver != printer.DriverWinSpool || profileOf(bs[0]).Formats[0] != printer.FormatZPL || profileOf(bs[1]).Formats[0] != printer.FormatEPL {
 		t.Fatalf("unexpected backends: %v, %v", bs, err)
 	}
+	direct := Config{WindowsBackend: "direct_usb", WindowsQueues: cfg.WindowsQueues}
+	if err := direct.validateBackend("windows"); err != nil {
+		t.Fatal(err)
+	}
+	a.cfg = direct
+	scanned = false
+	bs, err = a.initialBackends(context.Background())
+	if err != nil || len(bs) != 0 || !scanned {
+		t.Fatalf("direct USB should scan USB, not build spool queues: %v scanned=%v %v", bs, scanned, err)
+	}
 }
 func TestMandatoryWindowsQueue(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("Windows queue")
 	}
 	var cfg Config
-	if err := json.Unmarshal([]byte(`{"windows_backend":"usb","local_queue":false,"windows_queues":[{"name":"Test"}]}`), &cfg); err != nil {
+	if err := json.Unmarshal([]byte(`{"local_queue":false,"windows_queues":[{"name":"Test"}]}`), &cfg); err != nil {
 		t.Fatal(err)
 	}
-	if err := cfg.validateBackend("windows"); err != nil {
-		t.Fatal(err)
+	if err := cfg.validateBackend("windows"); err != nil || cfg.WindowsBackend != "spooler" {
+		t.Fatalf("legacy config: %v %q", err, cfg.WindowsBackend)
 	}
 	saved, _ := json.Marshal(cfg)
-	if bytes.Contains(saved, []byte("local_queue")) || bytes.Contains(saved, []byte("windows_backend")) {
-		t.Fatal("legacy flags persisted")
+	if bytes.Contains(saved, []byte("local_queue")) {
+		t.Fatal("legacy local_queue flag persisted")
 	}
 
 	busy, err := net.Listen("tcp", ":0")

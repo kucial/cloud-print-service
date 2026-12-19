@@ -62,23 +62,11 @@ GOROOT="$GOROOT_WIN7" GOTOOLCHAIN=local GOOS=windows GOARCH=amd64 CGO_ENABLED=0 
 	-ldflags="-H=windowsgui -s -w -X main.version=${version}" \
 	-o "$stage/cps-agent-gui.exe" ./agent/cmd/cps-agent
 
-cat > "$stage/README.txt" <<EOF
-cps-agent ${version} (windows/amd64 — Windows 7 SP1 / Server 2008 R2 / Windows 8 / 10 / 11)
-
-Desktop (no command line):
-  Double-click cps-agent-gui.exe, enter the server address and one-time token in the page
-  that opens. Right-click the tray icon for Start at login. Use either this or the service
-  below, not both.
-
-Windows Service (elevated Administrator prompt):
-  1. On the server:  cpsctl agent enroll --site <site> --id <pc-name>
-  2. On this PC:
-       set CPS_AGENT_SERVER=http://<server>:8080
-       cps-agent.exe -enroll <token> -site <site> -install
-     Config: %ProgramData%\cps-agent\agent.json
-     Log:    %ProgramData%\cps-agent\agent.log
-  3. Remove:         cps-agent.exe -uninstall
-EOF
+cp "$root"/examples/agent-windows*.example.json "$stage/"
+{
+	echo "cps-agent ${version} (windows/amd64 — Windows 7 SP1 / Server 2008 R2 / Windows 8 / 10 / 11)"
+	cat "$root/packaging/windows-agent.txt"
+} > "$stage/README.txt"
 
 (cd "$root/dist" && zip -qr "${name}.zip" "$name")
 rm -rf "$stage"

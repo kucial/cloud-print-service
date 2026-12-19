@@ -44,33 +44,21 @@ for target in windows/amd64 windows/arm64 linux/amd64 linux/arm64; do
 	GOOS=$goos GOARCH=$goarch CGO_ENABLED=0 go build -C "$root" -trimpath \
 		-ldflags="-s -w -X main.version=${version}" \
 		-o "$dist/$name/cps-agent${ext}" ./agent/cmd/cps-agent
-	gui=()
 	if [[ "$goos" == windows ]]; then
 		# Desktop build: tray icon and a local page for the server address and token.
 		GOOS=$goos GOARCH=$goarch CGO_ENABLED=0 go build -C "$root" -trimpath -tags gui \
 			-ldflags="-H=windowsgui -s -w -X main.version=${version}" \
 			-o "$dist/$name/cps-agent-gui.exe" ./agent/cmd/cps-agent
-		gui=(
-			"Desktop (no command line): double-click cps-agent-gui.exe, enter the server" \
-			"address and a one-time token in the page that opens. A tray icon shows the" \
-			"status; right-click it for Start at login. Use either this or the service below," \
-			"not both." \
-			"" \
-			"Service:"
-		)
+		cp "$root"/examples/agent-windows*.example.json "$dist/$name/"
+		{
+			echo "cps-agent ${version} (${goos}/${goarch})"
+			cat "$root/packaging/windows-agent.txt"
+		} > "$dist/$name/README.txt"
+	else
+		printf '%s\n' "cps-agent ${version} (${goos}/${goarch})" \
+			"See docs/INSTALL.md section 5 for Linux USB permissions and service setup." \
+			> "$dist/$name/README.txt"
 	fi
-	printf '%s\n' \
-		"cps-agent ${version} (${goos}/${goarch})" \
-		"" \
-		${gui[@]+"${gui[@]}"} \
-		"1. On the server:  cpsctl agent enroll --site <site> --id <pc-name>   -> one-time token" \
-		"2. On this PC, from an elevated prompt:" \
-		"     set CPS_AGENT_SERVER=http://<server>:8080" \
-		"     cps-agent.exe -enroll <token> -site <site> -install" \
-		"   Config and credential: %ProgramData%\\cps-agent\\agent.json" \
-		"   Log:                   %ProgramData%\\cps-agent\\agent.log" \
-		"3. Remove:         cps-agent.exe -uninstall" \
-		> "$dist/$name/README.txt"
 	archive "$name" "$goos"
 done
 

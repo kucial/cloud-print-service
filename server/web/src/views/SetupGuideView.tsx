@@ -50,13 +50,23 @@ export const SetupGuideView: React.FC<SetupGuideViewProps> = ({ setTab }) => {
   };
 
   const spoolerSnippet = `{
+  "server_url": "${baseUrl}",
+  "agent_id": "win7-pack01",
+  "site": "wh1",
   "windows_backend": "spooler",
   "windows_queues": [
-    { "name": "ZDesigner 105SL 300DPI", "format": "zpl" },
+    { "name": "ZDesigner 105SL 300DPI", "format": "zpl+epl", "media_width_mm": 60, "media_height_mm": 40, "dpi": 203 },
     { "name": "Legacy Labels", "format": "epl" }
   ],
   "spool_timeout_seconds": 5,
   "spool_transfer_timeout_seconds": 60
+}`;
+
+  const directUSBSnippet = `{
+  "server_url": "${baseUrl}",
+  "agent_id": "win7-pack01",
+  "site": "wh1",
+  "windows_backend": "direct_usb"
 }`;
 
   const previewFontsSnippet = `{
@@ -149,7 +159,7 @@ export const SetupGuideView: React.FC<SetupGuideViewProps> = ({ setTab }) => {
         <CodeBlock key={agentTab} code={agentSnippets[agentTab]} />
       </div>
 
-      {/* Step 3: Windows Print Spooler */}
+      {/* Step 3: Windows Local Queue & Backend */}
       <div className="card mb-6">
         <h2 className="card-title mb-2">{t('setup_step3_title')}</h2>
         <p className="text-sm text-muted mb-3">{t('setup_step3_desc')}</p>
@@ -158,7 +168,10 @@ export const SetupGuideView: React.FC<SetupGuideViewProps> = ({ setTab }) => {
           <li>{t('setup_spooler_rule2')}</li>
           <li>{t('setup_spooler_rule3')}</li>
         </ul>
+        <p className="text-sm mb-2">{t('setup_spooler_example')}</p>
         <CodeBlock code={spoolerSnippet} />
+        <p className="text-sm mt-3 mb-2">{t('setup_direct_usb_example')}</p>
+        <CodeBlock code={directUSBSnippet} />
       </div>
 
       {/* Step 4: Preview Fonts */}

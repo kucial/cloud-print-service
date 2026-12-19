@@ -66,9 +66,6 @@ func (ar *AgentRegistry) Register(p agentapi.RegisterRequest, credential string)
 		}
 		pr := PrinterFromAgent(ap)
 		if ap.LocalQueue {
-			if pr.Driver != printer.DriverWinSpool {
-				return Agent{}, fmt.Errorf("local queue requires Windows spooler")
-			}
 			pr.QueueAgent = p.AgentID
 		}
 		pr.Enabled = true // an agent only reports printers it can serve
@@ -106,7 +103,7 @@ func (ar *AgentRegistry) Register(p agentapi.RegisterRequest, credential string)
 	a.ID, a.Site, a.Hostname, a.OS, a.Version, a.AgentAddr = p.AgentID, p.Site, p.Hostname, p.OS, p.Version, p.AgentAddr
 	a.LastSeen = time.Now().UTC()
 	sort.Strings(ids)
-	a.LocalQueue = false
+	a.LocalQueue = p.LocalQueue && len(printers) == 0
 	for _, pr := range printers {
 		if pr.QueueAgent != "" {
 			a.LocalQueue = true

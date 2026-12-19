@@ -92,13 +92,15 @@ type Status struct {
 
 // RegisterRequest is sent when an agent starts or re-attaches.
 type RegisterRequest struct {
-	AgentID   string    `json:"agent_id"`
-	Site      string    `json:"site"`
-	Hostname  string    `json:"hostname"`
-	OS        string    `json:"os"`
-	Version   string    `json:"version"`
-	AgentAddr string    `json:"agent_addr"` // where the server can reach the agent
-	Printers  []Printer `json:"printers"`
+	// Retain queue administration when no local printer is currently attached.
+	LocalQueue bool      `json:"local_queue,omitempty"`
+	AgentID    string    `json:"agent_id"`
+	Site       string    `json:"site"`
+	Hostname   string    `json:"hostname"`
+	OS         string    `json:"os"`
+	Version    string    `json:"version"`
+	AgentAddr  string    `json:"agent_addr"` // where the server can reach the agent
+	Printers   []Printer `json:"printers"`
 }
 
 // RegisterResponse carries a durable credential only on the first registration, when

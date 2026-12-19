@@ -21,6 +21,7 @@ import (
 
 // Config is the agent's on-disk state. Created on first enrollment.
 type Config struct {
+	WindowsBackend              string         `json:"windows_backend,omitempty"`
 	WindowsQueues               []windowsQueue `json:"windows_queues,omitempty"`
 	SpoolTimeoutSeconds         int            `json:"spool_timeout_seconds,omitempty"`
 	SpoolTransferTimeoutSeconds int            `json:"spool_transfer_timeout_seconds,omitempty"`

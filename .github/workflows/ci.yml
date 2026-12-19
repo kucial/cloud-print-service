@@ -120,7 +120,7 @@ jobs:
 
       - name: Windows queue and service unit tests
         shell: pwsh
-        run: go test -count=1 -run '^TestWindows(Queue|Service)' ./agent/cmd/cps-agent
+        run: go test -count=1 -run '^Test(Windows(Queue|Service|Backend)|MandatoryWindowsQueue|QueueOffline|DirectUSB|QueuedSpool|OutboundQueue|LocalRecovery|DualLabel)' ./agent/cmd/cps-agent
 
       # Installs the agent as a real service, prints through it to a virtual printer,
       # then uninstalls. The only place the Windows service code actually runs.

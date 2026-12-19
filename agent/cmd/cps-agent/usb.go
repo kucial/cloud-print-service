@@ -70,6 +70,8 @@ type usbPrinter struct {
 	// One pipe carries both label data and status replies, so every operation holds
 	// mu: a ~HS must never land in the middle of a label, nor a label eat a reply.
 	mu sync.Mutex
+	// queueSlot serializes local-queue dispatches for this printer.
+	queueSlot sync.Mutex
 }
 
 func (u *usbPrinter) Name() string             { return "usb/" + u.key }
@@ -175,22 +177,30 @@ func (u *usbPrinter) query(ctx context.Context, cmd string) (string, error) {
 type usbSink struct{ u *usbPrinter }
 
 func (s *usbSink) Write(ctx context.Context, p []byte) (int, error) {
-	s.u.mu.Lock()
-	defer s.u.mu.Unlock()
-	port, err := s.u.open(ctx)
+	n, _, err := s.u.writeDevice(ctx, p)
+	return n, err
+}
+
+// writeDevice reports whether the device was opened, so the local queue can tell a
+// definite pre-write failure from an uncertain transfer.
+func (u *usbPrinter) writeDevice(ctx context.Context, p []byte) (int, bool, error) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	port, err := u.open(ctx)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	defer port.Close()
 	timeout := 30 * time.Second
 	if d, ok := ctx.Deadline(); ok {
 		timeout = time.Until(d)
 		if timeout <= 0 {
-			return 0, errUSBTimeout
+			return 0, true, errUSBTimeout
 		}
 	}
 	// n>0 with an error is reported as is: the caller must not retry a partial label.
-	return port.Write(p, timeout)
+	n, err := port.Write(p, timeout)
+	return n, true, err
 }
 
 func (s *usbSink) Status(ctx context.Context) (agentapi.Status, error) {
@@ -206,6 +216,120 @@ func (s *usbSink) Status(ctx context.Context) (agentapi.Status, error) {
 }
 
 func (s *usbSink) Close() error { return nil }
+
+var (
+	usbQueueWriteTimeout   = 60 * time.Second
+	usbQueueConfirmTimeout = 10 * time.Second
+	usbQueueConfirmSettle  = time.Second
+)
+
+func (u *usbPrinter) acceptsFormat(format string) bool {
+	for _, f := range u.profile.Formats {
+		if string(f) == format {
+			return true
+		}
+	}
+	return false
+}
+
+func (u *usbPrinter) acceptsDocument(format string, _ []byte) bool {
+	return u.acceptsFormat(format)
+}
+
+func (u *usbPrinter) reserve() bool { return u.queueSlot.TryLock() }
+func (u *usbPrinter) release()      { u.queueSlot.Unlock() }
+
+// available checks that the USB device can be opened without writing anything.
+func (u *usbPrinter) available(ctx context.Context) bool {
+	if v, ok := activePorts.Load(strings.ToLower(u.dev.Path)); ok && !v.(time.Time).IsZero() {
+		return false
+	}
+	if !u.mu.TryLock() {
+		return false
+	}
+	defer u.mu.Unlock()
+	actx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	port, err := u.open(actx)
+	if err != nil {
+		return false
+	}
+	_ = port.Close()
+	return true
+}
+
+func (u *usbPrinter) submitQueued(ctx context.Context, lp *localPrinter, _, _ string, data []byte) queueOutcome {
+	if lp != nil {
+		lp.lockJob()
+		defer lp.job.Unlock()
+	}
+	wctx, cancel := context.WithTimeout(ctx, usbQueueWriteTimeout)
+	n, opened, err := u.writeDevice(wctx, data)
+	cancel()
+	if !opened {
+		return queueOutcome{State: "failed"}
+	}
+	if err != nil || n != len(data) {
+		return queueOutcome{State: "sent_unknown"}
+	}
+	if u.confirmPrinted(ctx) {
+		return queueOutcome{State: "printed"}
+	}
+	return queueOutcome{State: "sent_unknown"}
+}
+
+// confirmPrinted accepts only fresh printing -> idle evidence, the same rule the
+// server applies to direct printers. Idle alone, write-only devices and protocols
+// without completion status remain unconfirmed.
+func (u *usbPrinter) confirmPrinted(ctx context.Context) bool {
+	switch u.profile.Driver {
+	case printer.DriverESCPOS, printer.DriverESCPR:
+		return false
+	}
+	timeout := usbQueueConfirmTimeout
+	if timeout <= 0 {
+		return false
+	}
+	cctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	settle := time.Now().Add(min(usbQueueConfirmSettle, timeout/3))
+	printing := false
+	for probe := 0; cctx.Err() == nil; probe++ {
+		st, err := statusFor(cctx, u.profile, u.query)
+		if err != nil || cctx.Err() != nil || st.State == printer.StateUnknown {
+			return false
+		}
+		switch {
+		case st.State == printer.StatePrinting:
+			printing = true
+		case st.State == printer.StateIdle && printing:
+			return true
+		case st.State.BlocksUse():
+			return false
+		}
+		if !printing && !time.Now().Before(settle) {
+			return false
+		}
+		delay := min(100*time.Millisecond, max(5*time.Millisecond, timeout/5))
+		if !printing {
+			if probe < 2 {
+				delay = 10 * time.Millisecond
+			}
+			delay = min(delay, time.Until(settle))
+		}
+		if delay < 0 {
+			delay = 0
+		}
+		timer := time.NewTimer(delay)
+		select {
+		case <-cctx.Done():
+			timer.Stop()
+			return false
+		case <-timer.C:
+		}
+	}
+	return false
+}
 
 // usbBackends finds USB printers and works out what each is from its 1284 device id:
 // a Zebra is confirmed with ~HI, a receipt or office printer is asked its model in its

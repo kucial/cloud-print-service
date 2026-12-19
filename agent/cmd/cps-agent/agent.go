@@ -42,6 +42,9 @@ type agent struct {
 	connMu   sync.Mutex
 	conns    map[net.Conn]struct{}
 	connsWG  sync.WaitGroup
+
+	queueWG      sync.WaitGroup
+	queueStarted map[string]bool
 }
 
 // Agent phases, as the tray and the local panel show them.
@@ -178,6 +181,18 @@ func (a *agent) Run(ctx context.Context) {
 		}
 		a.local = q
 		defer q.db.Close()
+		// Resume receipts and cancellations even if a USB device is absent
+		// at startup. A later rescan attaches it to the same queue worker.
+		ids, err := q.unfinishedPrinters(ctx)
+		if err != nil {
+			a.setStatus(phaseError, err)
+			a.log.Error("read local queue", "err", err)
+			return
+		}
+		a.queueStarted = map[string]bool{}
+		for _, id := range ids {
+			a.startQueueWorker(ctx, id)
+		}
 	}
 	a.setStatus(phaseStarting, nil)
 	a.mu.Lock()
@@ -197,13 +212,11 @@ func (a *agent) Run(ctx context.Context) {
 		}
 	}
 
-	if a.local != nil {
-		waitWorkers := a.startQueueWorkers(ctx)
-		defer waitWorkers()
-	}
 	a.registerAndHeartbeat(ctx)
-
-	<-ctx.Done()
+	a.queueWG.Wait()
+	if a.cli != nil {
+		a.cli.CloseIdleConnections()
+	}
 	a.shutdown()
 }
 
@@ -269,6 +282,12 @@ func (a *agent) addBackend(ctx context.Context, b Backend) bool {
 		return false
 	}
 
+	if a.local != nil {
+		if _, ok := b.(queuedBackend); !ok {
+			a.log.Error("backend cannot use the local queue", "printer_id", id, "backend", b.Name())
+			return false
+		}
+	}
 	sink, err := b.Open(ctx)
 	if err != nil {
 		a.log.Warn("backend cannot open a printer", "backend", b.Name(), "err", err)
@@ -334,7 +353,7 @@ func (a *agent) addBackend(ctx context.Context, b Backend) bool {
 	a.printers[id] = p
 	a.mu.Unlock()
 	if a.local != nil {
-		a.log.Info("outbound queue ready", "printer_id", id, "formats", p.Formats, "width_mm", p.MediaWidthMM, "height_mm", p.MediaHeightMM, "dpi", p.DPI)
+		a.log.Info("outbound queue ready", "printer_id", id, "backend", b.Name(), "formats", p.Formats, "width_mm", p.MediaWidthMM, "height_mm", p.MediaHeightMM, "dpi", p.DPI)
 		return true
 	}
 	a.log.Info("serving printer", "printer_id", id, "backend", b.Name(), "kind", prof.Kind,
@@ -634,7 +653,7 @@ func (a *agent) registerAndHeartbeat(ctx context.Context) {
 
 	var scan <-chan []Backend
 	var rescanC <-chan time.Time
-	if usbRescanInterval > 0 && a.local == nil {
+	if usbRescanInterval > 0 && (a.local == nil || a.cfg.WindowsBackend == "direct_usb") {
 		rt := time.NewTicker(usbRescanInterval)
 		defer rt.Stop()
 		rescanC = rt.C
@@ -684,7 +703,8 @@ func (a *agent) register(ctx context.Context) error {
 	a.mu.RUnlock()
 
 	payload := agentapi.RegisterRequest{
-		AgentID: a.cfg.AgentID, Site: a.cfg.Site, Hostname: hostname(),
+		LocalQueue: a.local != nil && len(printers) == 0,
+		AgentID:    a.cfg.AgentID, Site: a.cfg.Site, Hostname: hostname(),
 		OS: goRuntime(), Version: version, AgentAddr: a.cfg.Host, Printers: printers,
 	}
 	var out agentapi.RegisterResponse // Token is present only on the first registration
@@ -713,6 +733,12 @@ func (a *agent) register(ctx context.Context) error {
 	a.status.LastRegister = &now
 	a.connectedLocked()
 	a.mu.Unlock()
+	// Hot-plugged printers must be registered before they request work.
+	if a.local != nil {
+		for _, p := range printers {
+			a.startQueueWorker(ctx, p.PrinterID)
+		}
+	}
 	a.log.Info("registered with server", "agent_id", a.cfg.AgentID, "printers", len(printers))
 	return nil
 }

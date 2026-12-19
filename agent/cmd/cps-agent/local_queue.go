@@ -8,15 +8,30 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sync"
 	"time"
 
 	"github.com/kucial/cloud-print-service/pkg/agentapi"
-	"github.com/kucial/cloud-print-service/pkg/printer"
 	_ "modernc.org/sqlite"
 )
 
 type localQueue struct{ db *sql.DB }
+
+type queueOutcome struct {
+	State string
+	WinID uint32
+}
+
+// queuedBackend receives complete documents from the local queue. The queue persists
+// the document before dispatch; the backend only decides how it reaches the printer.
+type queuedBackend interface {
+	Backend
+	acceptsFormat(format string) bool
+	acceptsDocument(format string, data []byte) bool
+	reserve() bool
+	release()
+	available(ctx context.Context) bool
+	submitQueued(ctx context.Context, lp *localPrinter, id, format string, data []byte) queueOutcome
+}
 
 const maxLocalBytes = 512 << 20
 const maxLocalJobs = 1000
@@ -96,9 +111,9 @@ func (q *localQueue) save(ctx context.Context, p string, d agentapi.Delivery) er
 	return tx.Commit()
 }
 
-// A transaction commits dispatching before any Windows API is invoked.
+// A transaction commits dispatching before any backend I/O is invoked.
 // An uncertain result is never put back on the FIFO.
-func (q *localQueue) dispatch(ctx context.Context, p, id string, b *spoolBackend) error {
+func (q *localQueue) dispatch(ctx context.Context, p, id string, b queuedBackend, lp *localPrinter) error {
 	tx, err := q.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -109,60 +124,85 @@ func (q *localQueue) dispatch(ctx context.Context, p, id string, b *spoolBackend
 	if err = tx.QueryRow("UPDATE queue SET state='dispatching' WHERE id=? AND printer=? AND state='waiting' RETURNING data,format", id, p).Scan(&data, &format); err != nil {
 		return err
 	}
-	if !b.q.accepts(format) || (format == string(printer.FormatZPL) && unsafeSharedZPL(data)) {
+	if !b.acceptsFormat(format) || !b.acceptsDocument(format, data) {
 		return errors.New("incompatible queued document")
 	}
 	if err = tx.Commit(); err != nil {
 		return err
 	}
-	sub, cancel := context.WithTimeout(ctx, b.timeout)
-	defer cancel()
-	r := b.submit(sub, b.q.Name, id, data)
-	state := "sent_unknown"
-	if r.Rejected && r.JobID == 0 && r.Bytes == 0 {
-		state = "failed"
-	} else if !r.Rejected && r.Error == "" && r.JobID != 0 && r.Bytes == len(data) {
-		state = "spooled"
+	outcome := b.submitQueued(ctx, lp, id, format, data)
+	if outcome.State == "" {
+		outcome.State = "sent_unknown"
 	}
-	_, err = q.db.Exec("UPDATE queue SET state=?,data=NULL,win=? WHERE id=? AND state='dispatching'", state, r.JobID, id)
+	_, err = q.db.Exec("UPDATE queue SET state=?,data=NULL,win=? WHERE id=? AND state='dispatching'", outcome.State, outcome.WinID, id)
 	return err
 }
 
-func (a *agent) startQueueWorkers(ctx context.Context) func() {
-	var wg sync.WaitGroup
-	for _, backend := range a.spoolBackends() {
-		b := backend.(*spoolBackend)
-		p := a.cfg.AgentID + "-" + b.Key()
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			delay := time.Duration(0)
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case <-time.After(delay):
-				}
-				delay = 500 * time.Millisecond
-				if a.dispatchToken() == "" {
-					continue
-				}
-				more, err := a.syncQueue(ctx, p, b)
-				if err != nil {
-					if ctx.Err() == nil {
-						a.log.Warn("queue sync failed", "printer_id", p, "err", err)
-					}
-					delay = 3 * time.Second
-				} else if more {
-					delay = 10 * time.Millisecond
-				}
-			}
-		}()
+func (q *localQueue) unfinishedPrinters(ctx context.Context) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, "SELECT DISTINCT printer FROM queue WHERE done=0")
+	if err != nil {
+		return nil, err
 	}
-	return func() { wg.Wait(); a.cli.CloseIdleConnections() }
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }
 
-func (a *agent) syncQueue(ctx context.Context, p string, b *spoolBackend) (bool, error) {
+// Only Run and its registration loop create workers. Each FIFO has one
+// dispatcher throughout discovery, registration and shutdown.
+func (a *agent) startQueueWorker(ctx context.Context, id string) {
+	if a.queueStarted == nil || a.queueStarted[id] {
+		return
+	}
+	a.queueStarted[id] = true
+	a.queueWG.Add(1)
+	go func() {
+		defer a.queueWG.Done()
+		a.runQueueWorker(ctx, id)
+	}()
+}
+
+func (a *agent) runQueueWorker(ctx context.Context, id string) {
+	delay := time.Duration(0)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(delay):
+		}
+		delay = 500 * time.Millisecond
+		if a.dispatchToken() == "" {
+			continue
+		}
+		a.mu.RLock()
+		lp := a.printers[id]
+		a.mu.RUnlock()
+		var b queuedBackend
+		if lp != nil {
+			b = lp.backend.(queuedBackend)
+		} else {
+			delay = 3 * time.Second
+		}
+		more, err := a.syncQueue(ctx, id, b, lp)
+		if err != nil {
+			if ctx.Err() == nil {
+				a.log.Warn("queue sync failed", "printer_id", id, "err", err)
+			}
+			delay = 3 * time.Second
+		} else if more {
+			delay = 10 * time.Millisecond
+		}
+	}
+}
+
+func (a *agent) syncQueue(ctx context.Context, p string, b queuedBackend, lp *localPrinter) (bool, error) {
 	q := a.local
 	db := q.db
 	in := agentapi.QueueSync{AgentID: a.cfg.AgentID, PrinterID: p}
@@ -170,7 +210,7 @@ func (a *agent) syncQueue(ctx context.Context, p string, b *spoolBackend) (bool,
 	if err := db.QueryRowContext(ctx, "SELECT count(*),coalesce(sum(length(data)),0) FROM queue WHERE done=0").Scan(&count, &size); err != nil {
 		return false, err
 	}
-	if count < maxLocalJobs {
+	if b != nil && count < maxLocalJobs {
 		in.Capacity = min(agentapi.MaxSpoolBytes, maxLocalBytes-size)
 	}
 	rows, err := db.QueryContext(ctx, "SELECT id,state,win,format FROM queue WHERE printer=? AND done=0 ORDER BY seq", p)
@@ -178,6 +218,8 @@ func (a *agent) syncQueue(ctx context.Context, p string, b *spoolBackend) (bool,
 		return false, err
 	}
 	defer rows.Close()
+	head := true
+	interrupted := false
 	for rows.Next() {
 		var r agentapi.QueueReceipt
 		var format string
@@ -186,14 +228,24 @@ func (a *agent) syncQueue(ctx context.Context, p string, b *spoolBackend) (bool,
 		}
 		switch r.State {
 		case "new":
+			head = false
 			if len(in.Pending) == 0 {
 				in.Pending = []string{r.ID}
 			}
 		case "waiting":
-			if in.Claim == "" && b.q.accepts(format) {
-				in.Claim = r.ID
+			// A changed format must not let a later job overtake the head.
+			if head && b != nil {
+				if b.acceptsFormat(format) {
+					in.Claim = r.ID
+				} else {
+					in.Capacity = 0
+				}
 			}
-		case "dispatching": // A live worker owns the row.
+			head = false
+		case "dispatching":
+			// This worker is the sole dispatcher. A leftover row means the
+			// post-write SQLite update failed. Never submit the document again.
+			interrupted = true
 		default:
 			if len(in.Results) < 64 {
 				in.Results = append(in.Results, r)
@@ -203,12 +255,19 @@ func (a *agent) syncQueue(ctx context.Context, p string, b *spoolBackend) (bool,
 	if err = rows.Err(); err != nil {
 		return false, err
 	}
+	if interrupted {
+		_, err := db.ExecContext(ctx, "UPDATE queue SET state='sent_unknown',data=NULL WHERE printer=? AND state='dispatching'", p)
+		return true, err
+	}
+	if b == nil && head && len(in.Results) == 0 {
+		return false, nil
+	}
 	if in.Claim != "" {
 		if !b.reserve() {
 			in.Claim = ""
 		} else {
 			defer b.release()
-			if b.ready == nil || !b.ready(ctx, b.q.Name) {
+			if !b.available(ctx) {
 				in.Claim = ""
 			}
 		}
@@ -223,7 +282,7 @@ func (a *agent) syncQueue(ctx context.Context, p string, b *spoolBackend) (bool,
 		}
 	}
 	for _, id := range out.Ack {
-		if _, err = db.Exec("UPDATE queue SET done=unixepoch() WHERE printer=? AND id=? AND state IN ('cancelled','failed','spooled','sent_unknown')", p, id); err != nil {
+		if _, err = db.Exec("UPDATE queue SET done=unixepoch() WHERE printer=? AND id=? AND state IN ('cancelled','failed','spooled','sent_unknown','printed')", p, id); err != nil {
 			return false, err
 		}
 	}
@@ -244,12 +303,12 @@ func (a *agent) syncQueue(ctx context.Context, p string, b *spoolBackend) (bool,
 	}
 	// A granted document takes precedence even when the next delivery cannot be saved.
 	if out.Granted != "" && out.Granted == in.Claim {
-		if err = q.dispatch(ctx, p, in.Claim, b); err != nil {
+		if err = q.dispatch(ctx, p, in.Claim, b, lp); err != nil {
 			return false, err
 		}
 	}
-	if d := out.Delivery; d != nil {
-		if !b.q.accepts(d.Format) || (d.Format == string(printer.FormatZPL) && unsafeSharedZPL(d.Data)) {
+	if d := out.Delivery; d != nil && b != nil {
+		if !b.acceptsDocument(d.Format, d.Data) {
 			// Reject before local acceptance. A dropped reply is safe to repeat.
 			reject := agentapi.QueueSync{AgentID: a.cfg.AgentID, PrinterID: p, Results: []agentapi.QueueReceipt{{ID: d.ID, State: "failed"}}}
 			var reply agentapi.QueueDecision

@@ -2,12 +2,16 @@ package fleet
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"testing"
 	"time"
 
+	"github.com/kucial/cloud-print-service/pkg/printer"
 	"github.com/kucial/cloud-print-service/server/internal/domain"
+	"github.com/kucial/cloud-print-service/server/internal/driver"
 	"github.com/kucial/cloud-print-service/server/internal/observ"
 )
 
@@ -180,5 +184,78 @@ func TestTogglePrinterEnabled(t *testing.T) {
 	}
 	if v := p.View(); !v.Enabled || !v.Usable || v.Status.State != domain.StateIdle {
 		t.Fatalf("after re-enable: enabled=%v usable=%v state=%q, want true/true/idle", v.Enabled, v.Usable, v.Status.State)
+	}
+}
+
+// A direct-USB printer on a Windows local-queue agent keeps the Zebra driver's
+// profile, but the server has no printer socket for it: the agent owns dispatch.
+// No direct operation may dial the agent's host/port or claim diagnostics.
+func TestQueuedAgentPrinterNeverDials(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	dialed := make(chan struct{}, 1)
+	go func() {
+		c, err := ln.Accept()
+		if err == nil {
+			c.Close()
+			dialed <- struct{}{}
+		}
+	}()
+
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	m, err := NewManagerWithRegistry(NewRegistry(), log, observ.NewBus(), ManagerOpts{PollInterval: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	port := ln.Addr().(*net.TCPAddr).Port
+	if err := m.Registry().upsert(SourceAgent, "win7", domain.Printer{
+		PrinterID: "win7-usb1", Driver: printer.DriverZebra, Host: "127.0.0.1", Port: port,
+		QueueAgent: "win7", Enabled: true,
+	}, [32]byte{1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Sync(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	p, ok := m.Get("win7-usb1")
+	if !ok {
+		t.Fatal("printer missing after sync")
+	}
+
+	if n, err := p.Send(context.Background(), []byte("^XA^XZ")); n != 0 || !errors.Is(err, driver.ErrNotSupported) {
+		t.Fatalf("Send = %d, %v; want 0, ErrNotSupported", n, err)
+	}
+	if _, err := p.Dispatch(context.Background(), driver.Doc{Data: []byte("^XA^XZ")}); !errors.Is(err, driver.ErrNotSupported) {
+		t.Fatalf("Dispatch err = %v; want ErrNotSupported", err)
+	}
+	if info, err := p.Identify(context.Background()); info != nil || !errors.Is(err, driver.ErrNotSupported) {
+		t.Fatalf("Identify = %v, %v; want nil, ErrNotSupported", info, err)
+	}
+	if err := p.Cancel(context.Background()); !errors.Is(err, driver.ErrNotSupported) {
+		t.Fatalf("Cancel err = %v; want ErrNotSupported", err)
+	}
+	if _, err := p.HostConfig(context.Background()); !errors.Is(err, driver.ErrNotSupported) {
+		t.Fatalf("HostConfig err = %v; want ErrNotSupported", err)
+	}
+	if _, err := p.HostDirectory(context.Background()); !errors.Is(err, driver.ErrNotSupported) {
+		t.Fatalf("HostDirectory err = %v; want ErrNotSupported", err)
+	}
+	if err := p.Control(context.Background(), "^XA^XZ"); !errors.Is(err, driver.ErrNotSupported) {
+		t.Fatalf("Control err = %v; want ErrNotSupported", err)
+	}
+	if caps := p.Capabilities(); len(caps) != 1 || caps[0] != "test_print" {
+		t.Fatalf("Capabilities = %v; want only test_print", caps)
+	}
+	if st, err := p.Status(context.Background()); err != nil || st.State != domain.StateUnknown {
+		t.Fatalf("Status = %+v, %v; want unknown without error", st, err)
+	}
+	select {
+	case <-dialed:
+		t.Fatal("a queued agent printer was dialed directly")
+	case <-time.After(100 * time.Millisecond):
 	}
 }

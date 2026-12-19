@@ -45,6 +45,49 @@ That is the failure this service is built to prevent, so investigate before cont
 - If the printer's state is fine but nothing moves, the worker may be stuck on a bad
   payload. Look at the job's attempts: `GET /api/v1/jobs/{id}/attempts`.
 
+### Windows jobs sit at `queued`, `agent_queued`, `cancel_pending` or `dispatching`
+
+- Every Windows printer uses a persistent local queue first, then dispatches through the
+  configured `windows_backend`: `spooler` or `direct_usb`. A job stays `queued` until the
+  agent stores it. `agent_queued` means the document is safely in the agent's SQLite
+  queue; `dispatching` means a dispatch grant was issued and must not be issued again.
+  See [AGENT-QUEUE.md](AGENT-QUEUE.md).
+- If jobs stay `queued`, the agent has not pulled them: check the agent heartbeat, the
+  server URL and outbound connectivity. If they stay `agent_queued`, the backend may be
+  busy, paused, or have no available printer (for example an unplugged USB device in
+  `direct_usb` mode). Check the agent log and printer state.
+- Check whether the agent queue is paused and resume it:
+  `GET /api/v1/admin/agents/{agent_id}/queue`, then `POST .../queue/resume`.
+- `cancel_pending` waits for the agent to remove the payload; if the agent is offline it
+  clears when the agent reconnects. Cancel a queued job with
+  `POST /api/v1/admin/agents/{agent_id}/queue/{job_id}/cancel` or the panel's **Agents →
+  Agent queue**.
+- A copy of the queue lives in `<config dir>/queue/` on the Windows PC. Keep `agent.json`
+  and that directory together and never run two agents for one identity against it.
+
+### Windows spooler jobs show `spooled` or `failed`
+
+- `spooled` means Windows returned a job ID and accepted the full document. Physical
+  output is still unknown, and the spooler backend never reports `printed`. Check the
+  queue and the paper tray.
+- `failed` before submission is safe to investigate; `sent_unknown` or
+  `submission_uncertain: true` may still produce output. Check the Windows queue and
+  physical output before resubmitting.
+
+### Windows direct USB jobs show `sent_unknown`, `failed` or never dispatch
+
+- `printed` requires a complete write followed by a fresh `printing -> idle` transition.
+  ESC/POS and ESC/P-R printers have no suitable status channel, so a complete write ends
+  `sent_unknown`. Check physical output before resubmitting.
+- `failed` means the device could not be opened before any bytes were written. A partial
+  write or status timeout ends `sent_unknown`.
+- If a printer is missing after unplugging or replugging, check the agent log; the
+  `direct_usb` backend rescans USB devices while running. Its queued jobs wait until the
+  printer is discovered again.
+- If the agent refuses to start or enroll with a `windows_backend` error, set
+  `windows_backend` to `spooler` (which requires 1–32 `windows_queues`) or `direct_usb`
+  (which requires none).
+
 ### The printer shows `sent_unknown`
 
 Do not automatically reprint. The printer may have the label. Check the printer physically
@@ -89,6 +132,9 @@ two.
   `MARKED_FOR_DELETE`.
 - **Windows desktop GUI agents:** Quit from the tray icon, replace `cps-agent-gui.exe`, and
   start it again.
+- Switching a Windows agent between `spooler` and `direct_usb`, or changing queue names or
+  IDs, changes the registered printers. Drain pending jobs first, then update applications
+  to use the new printer IDs.
 
 ## Operator checklist for a new site
 

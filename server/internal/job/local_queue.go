@@ -2,9 +2,9 @@ package job
 
 import (
 	"context"
-	"errors"
 	"time"
 
+	"github.com/kucial/cloud-print-service/pkg/printer"
 	"github.com/kucial/cloud-print-service/server/internal/domain"
 	"github.com/kucial/cloud-print-service/server/internal/store"
 )
@@ -90,6 +90,18 @@ func (s *Service) LocalCancellations(ctx context.Context, agent, printer string)
 	return ids, err
 }
 
+// Re-registration can reuse an ID. Never route a stored job to another
+// backend, even if both printers understand the same document format.
+func (s *Service) localTargetMatches(j *domain.Job) bool {
+	p, ok := s.mgr.Get(j.PrinterID)
+	if !ok {
+		return false
+	}
+	spec := p.Spec()
+	return spec.Enabled && spec.QueueAgent == j.QueueAgent &&
+		(spec.Driver == printer.DriverWinSpool) == j.WindowsSpooler
+}
+
 // NextLocal reads only the oldest waiting payload. No dispatch is possible
 // until the agent confirms its local transaction in AcceptLocal.
 func (s *Service) NextLocal(ctx context.Context, agent, printer string, capacity int) (*domain.Job, error) {
@@ -102,7 +114,7 @@ func (s *Service) NextLocal(ctx context.Context, agent, printer string, capacity
 		s.failQueued(ctx, j, "expired before agent accepted job")
 		return nil, nil
 	}
-	if len(j.Payload) > capacity {
+	if len(j.Payload) > capacity || !s.localTargetMatches(j) {
 		return nil, nil
 	}
 	return j, nil
@@ -139,7 +151,7 @@ func (s *Service) ClaimLocal(ctx context.Context, agent, printer, id string) (bo
 	if j.State == domain.JobDispatching {
 		return false, true, nil
 	}
-	if j.State != domain.JobAgentQueued {
+	if j.State != domain.JobAgentQueued || !s.localTargetMatches(j) {
 		return false, false, nil
 	}
 	paused, err := s.st.QueuePaused(ctx, agent)
@@ -147,18 +159,31 @@ func (s *Service) ClaimLocal(ctx context.Context, agent, printer, id string) (bo
 		return false, false, err
 	}
 	j.Attempts++
-	err = s.localTransition(ctx, j, domain.JobDispatching, "Windows submission authorized")
+	err = s.localTransition(ctx, j, domain.JobDispatching, "Dispatch authorized")
 	return err == nil, false, err
 }
-func (s *Service) LocalReceipt(ctx context.Context, agent, printer, id string, state domain.JobState, winID uint32) error {
+func (s *Service) LocalReceipt(ctx context.Context, agent, printerID, id string, state domain.JobState, winID uint32) error {
 	s.queueMu.Lock()
 	defer s.queueMu.Unlock()
 	j, err := s.LocalJob(ctx, agent, id)
 	if err != nil {
 		return err
 	}
-	if j.PrinterID != printer {
+	if j.PrinterID != printerID {
 		return store.ErrNotFound
+	}
+	// Use the backend saved at submission, even if the agent has re-registered.
+	noCompletion := j.Format == printer.FormatESCPOS || j.Format == printer.FormatESCPR
+	if !j.WindowsSpooler && (winID != 0 || state == domain.JobSpooled) ||
+		state == domain.JobSpooled && winID == 0 ||
+		state == domain.JobPrinted && (j.WindowsSpooler || noCompletion) {
+		return store.ErrStateMismatch
+	}
+	// A lost ACK can race manual resolution. Acknowledge the original receipt
+	// without undoing the operator's decision or blocking later jobs.
+	if state == domain.JobSentUnknown && j.SubmissionUncertain && j.SpoolerJobID == winID &&
+		(j.State == domain.JobPrinted || j.State == domain.JobFailed) {
+		return nil
 	}
 	if state == domain.JobFailed && j.State == domain.JobQueued && winID == 0 {
 		j.LastError = "Agent rejected incompatible or unsafe document before storage"
@@ -174,7 +199,7 @@ func (s *Service) LocalReceipt(ctx context.Context, agent, printer, id string, s
 		return nil
 	}
 	if state == domain.JobCancelled && j.State == domain.JobCancelPending && winID == 0 {
-		return s.localTransition(ctx, j, state, "Removed from agent queue before Windows submission")
+		return s.localTransition(ctx, j, state, "Removed from agent queue before submission")
 	}
 	if j.State != domain.JobDispatching {
 		return store.ErrStateMismatch
@@ -184,18 +209,24 @@ func (s *Service) LocalReceipt(ctx context.Context, agent, printer, id string, s
 	case domain.JobSpooled:
 		now := time.Now().UTC()
 		j.SentAt = &now
-		if winID == 0 {
-			return errors.New("missing Windows job ID")
-		}
 		return s.localTransition(ctx, j, state, "Windows accepted the job. Physical output unknown.")
+	case domain.JobPrinted:
+		now := time.Now().UTC()
+		j.SentAt = &now
+		return s.localTransition(ctx, j, state, "Printer reported printing followed by idle after dispatch.")
 	case domain.JobSentUnknown:
+		now := time.Now().UTC()
+		j.SentAt = &now
 		j.SubmissionUncertain = true
-		return s.localTransition(ctx, j, state, "Windows submission uncertain. Check output before resubmitting.")
+		if noCompletion && !j.WindowsSpooler {
+			return s.localTransition(ctx, j, state, "This printer protocol has no completion status. Check output before resubmitting.")
+		}
+		return s.localTransition(ctx, j, state, "Dispatch outcome uncertain. Check output before resubmitting.")
 	case domain.JobFailed:
 		if winID != 0 {
 			return store.ErrStateMismatch
 		}
-		j.LastError = "Windows rejected submission before printing"
+		j.LastError = "Agent rejected submission before printing"
 		return s.localTransition(ctx, j, state, j.LastError)
 	}
 	return store.ErrStateMismatch

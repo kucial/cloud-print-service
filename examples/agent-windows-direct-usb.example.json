@@ -1,0 +1,8 @@
+{
+  "server_url": "http://10.0.3.10:8080",
+  "agent_id": "win7-pack01",
+  "site": "wh1",
+  "poll_seconds": 15,
+  "log_level": "info",
+  "windows_backend": "direct_usb"
+}

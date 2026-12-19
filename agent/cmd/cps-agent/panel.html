@@ -189,10 +189,11 @@
 <script>
 const I18N = {
   en: {
+    backend: 'Print backend', backendSpooler: 'Windows Print Spooler queue', backendDirectUSB: 'Direct USB printer',
+    directHint: 'Jobs are always stored in the local queue first. Direct USB writes to an attached USB printer through the Windows USB printer driver; no Windows queue is required.',
     queue: 'Installed Windows queue name', format: 'RAW language', add: 'Add queue', remove: 'Remove',
-    spoolHint: 'Use exact queue names visible to this account. Choose a language the printer understands. Requires an updated CPS server. Queue acceptance cannot confirm physical printing.',
+    spoolHint: 'Jobs are always stored in the local queue first. Use exact queue names visible to this account and a language the printer understands. Queue acceptance cannot confirm physical printing.',
     timeout: 'Spooler timeout (seconds)',
-    transferTimeout: 'Receive timeout (seconds)',
     title: 'Cloud Print agent',
     setupTitle: 'Connect this PC to the print server',
     setupHint: 'Ask your administrator for the server address and a one-time enrollment token (cpsctl agent enroll, or the admin console).',
@@ -217,10 +218,11 @@ const I18N = {
     never: '—', ago: (s) => s < 60 ? `${s}s ago` : s < 3600 ? `${Math.floor(s/60)} min ago` : `${Math.floor(s/3600)} h ago`,
   },
   zh: {
+    backend: '打印后端', backendSpooler: 'Windows 打印假脱机队列', backendDirectUSB: '直连 USB 打印机',
+    directHint: '任务始终先写入本地队列。直连 USB 通过 Windows USB 打印驱动直接写入已连接的 USB 打印机，不需要 Windows 打印队列。',
     queue: '已安装的 Windows 打印队列名称', format: 'RAW 打印语言', add: '添加队列', remove: '移除',
-    spoolHint: '填写当前账户可见的完整队列名称，选择打印机支持的语言。需配合新版 CPS 服务端。进入队列不代表已完成打印。',
+    spoolHint: '任务始终先写入本地队列。请填写当前账户可见的完整队列名称并选择打印机支持的语言。进入队列不代表已完成打印。',
     timeout: '提交超时（秒）',
-    transferTimeout: '接收超时（秒）',
     title: '云打印代理',
     setupTitle: '将本机连接到打印服务器',
     setupHint: '请向管理员索取服务器地址和一次性注册令牌(cpsctl agent enroll 或管理后台)。',
@@ -273,12 +275,16 @@ function ago(t) {
 function fillBackend(form, cfg) {
   const box = form.querySelector('.backend');
   box.classList.remove('hidden');
-  box.innerHTML = `<fieldset style="border:0;padding:0;margin:12px 0 0;min-width:0">
+  box.innerHTML = `<label><span>${L.backend}</span><select name="windows_backend">
+    <option value="spooler">${L.backendSpooler}</option>
+    <option value="direct_usb">${L.backendDirectUSB}</option></select></label>
+    <p class="hint directHint hidden">${L.directHint}</p>
+    <fieldset style="border:0;padding:0;margin:12px 0 0;min-width:0">
     <p class="hint">${L.spoolHint}</p><div class="queues"></div>
     <div class="actions"><button type="button" class="secondary">${L.add}</button>
-    <label>${L.timeout}<input type="number" name="spool_timeout_seconds" min="1" max="60" required></label>
-    <label>${L.transferTimeout}<input type="number" name="spool_transfer_timeout_seconds" min="1" max="600" required></label></div>
+    <label>${L.timeout}<input type="number" name="spool_timeout_seconds" min="1" max="60" required></label></div>
     </fieldset>`;
+  const mode = box.querySelector('select');
   const fields = box.querySelector('fieldset');
   const list = fields.querySelector('.queues');
   function add(q = {}) {
@@ -308,7 +314,16 @@ function fillBackend(form, cfg) {
   if (!list.children.length) add();
   fields.querySelector(':scope > .actions button').onclick = () => add();
   fields.querySelector('[name=spool_timeout_seconds]').value = cfg.spool_timeout_seconds || 5;
-  fields.querySelector('[name=spool_transfer_timeout_seconds]').value = cfg.spool_transfer_timeout_seconds || 60;}
+  mode.value = (cfg.windows_backend || 'spooler').trim().toLowerCase();
+  mode.required = true;
+  mode.onchange = () => {
+    const spool = mode.value === 'spooler';
+    fields.hidden = !spool;
+    fields.disabled = !spool;
+    box.querySelector('.directHint').classList.toggle('hidden', spool);
+  };
+  mode.onchange();
+}
 
 function fill(prefix, cfg) {
   if (state.windows) fillBackend($(prefix === 'c_' ? 'settingsForm' : 'setupForm'), cfg);
@@ -370,15 +385,20 @@ async function refresh() {
 function formBody(form) {
   const out = {};
   for (const [k, v] of new FormData(form)) {
-    out[k] = (k === 'base_port' || k === 'poll_seconds' || k === 'spool_timeout_seconds' || k === 'spool_transfer_timeout_seconds') ? (Number(v) || 0) : String(v).trim();
+    out[k] = (k === 'base_port' || k === 'poll_seconds' || k === 'spool_timeout_seconds') ? (Number(v) || 0) : String(v).trim();
   }
   if (state.windows) {
-    out.windows_queues = Array.from(form.querySelectorAll('.queues > div'), row => ({
-      name: row.querySelector('input').value.trim(), format: row.querySelector('select').value,
-        media_width_mm: Number(row.querySelector('.media_width_mm').value),
-        media_height_mm: Number(row.querySelector('.media_height_mm').value),
-        dpi: Number(row.querySelector('.dpi').value)
-    }));
+    const mode = form.querySelector('[name=windows_backend]');
+    if (!mode || mode.value === 'spooler') {
+      out.windows_queues = Array.from(form.querySelectorAll('.queues > div'), row => ({
+        name: row.querySelector('input').value.trim(), format: row.querySelector('select').value,
+          media_width_mm: Number(row.querySelector('.media_width_mm').value),
+          media_height_mm: Number(row.querySelector('.media_height_mm').value),
+          dpi: Number(row.querySelector('.dpi').value)
+      }));
+    } else {
+      out.windows_queues = null;
+    }
   }
   return out;
 }

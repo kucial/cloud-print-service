@@ -251,7 +251,7 @@ const EnrollModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
               <p className="text-sm mt-3">{t('enroll_how_gui')}</p>
               <CommandBlock
                 label={t('enroll_how_windows')}
-                text={`set CPS_AGENT_SERVER=${server}\ncps-agent.exe -enroll ${tok} -id ${id}${siteArg} -install`}
+                text={`rem Create %ProgramData%\\cps-agent\\agent.json with windows_backend first (see Setup Guide)\nset CPS_AGENT_SERVER=${server}\ncps-agent.exe -enroll ${tok} -id ${id}${siteArg} -install`}
               />
               <CommandBlock
                 label={t('enroll_how_linux')}

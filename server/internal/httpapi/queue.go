@@ -97,9 +97,19 @@ func (s *Server) queueSync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pr, ok := s.mgr.Get(p)
-	if !ok || pr.Spec().QueueAgent != a {
-		writeErr(w, 409, "not_registered", "Register queue first")
-		return
+	active := ok && pr.Spec().QueueAgent == a
+	if !active {
+		// Unplugged devices can still have durable receipts or cancellations
+		// after a restart. Only reconcile this agent's own jobs. Never deliver
+		// or grant anything until it registers the printer again.
+		if s.agents == nil || p == "" || in.Capacity != 0 || in.Claim != "" {
+			writeErr(w, 409, "not_registered", "Register queue first")
+			return
+		}
+		if _, registered := s.agents.Get(a); !registered {
+			writeErr(w, 409, "not_registered", "Register agent first")
+			return
+		}
 	}
 	var out agentapi.QueueDecision
 	fail := func() { writeErr(w, 409, "queue_conflict", "Queue state or ownership mismatch") }
@@ -128,17 +138,7 @@ func (s *Server) queueSync(w http.ResponseWriter, r *http.Request) {
 			out.Cancel = append(out.Cancel, id)
 		}
 	}
-	if pr.Enabled() && in.Capacity > 0 {
-		j, err := s.jobs.NextLocal(ctx, a, p, in.Capacity)
-		if err != nil {
-			fail()
-			return
-		}
-		if j != nil {
-			out.Delivery = &agentapi.Delivery{ID: j.ID, Format: string(j.Format), Data: []byte(j.Payload)}
-		}
-	}
-	if pr.Enabled() && in.Claim != "" {
+	if active && pr.Enabled() && in.Claim != "" {
 		granted, uncertain, err := s.jobs.ClaimLocal(ctx, a, p, in.Claim)
 		if err != nil {
 			fail()
@@ -149,6 +149,18 @@ func (s *Server) queueSync(w http.ResponseWriter, r *http.Request) {
 		}
 		if uncertain {
 			out.Uncertain = in.Claim
+		}
+	}
+	// Keep the single-use grant separate from a potentially 32 MiB
+	// download whose timeout would leave the granted job uncertain.
+	if active && out.Granted == "" && pr.Enabled() && in.Capacity > 0 {
+		j, err := s.jobs.NextLocal(ctx, a, p, in.Capacity)
+		if err != nil {
+			fail()
+			return
+		}
+		if j != nil {
+			out.Delivery = &agentapi.Delivery{ID: j.ID, Format: string(j.Format), Data: []byte(j.Payload)}
 		}
 	}
 	writeJSON(w, 200, out)

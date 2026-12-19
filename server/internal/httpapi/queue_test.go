@@ -13,6 +13,7 @@ import (
 
 	"github.com/kucial/cloud-print-service/pkg/agentapi"
 	"github.com/kucial/cloud-print-service/pkg/printer"
+	"github.com/kucial/cloud-print-service/server/internal/domain"
 	"github.com/kucial/cloud-print-service/server/internal/fleet"
 	"github.com/kucial/cloud-print-service/server/internal/job"
 	"github.com/kucial/cloud-print-service/server/internal/observ"
@@ -186,6 +187,141 @@ func TestAgentQueueHTTP(t *testing.T) {
 			if call("GET", base+"/"+j.ID, opsKey, nil, 200)["state"] != "spooled" {
 				t.Fatal("missing receipt")
 			}
+		}
+	}
+}
+
+func TestLocalQueueDirectUSBReceipt(t *testing.T) {
+	ctx := context.Background()
+	s, svc, key := queueHarness(t)
+	ts := httptest.NewServer(s.Handler())
+	defer ts.Close()
+	reg := agentapi.RegisterRequest{AgentID: "pc", AgentAddr: "127.0.0.1", Printers: []agentapi.Printer{{
+		PrinterID: "usb1", Driver: printer.DriverZebra, Host: "127.0.0.1", Port: 0, LocalQueue: true,
+		Kind: printer.KindLabel, Formats: []printer.Format{printer.FormatZPL},
+	}}}
+	body, _ := json.Marshal(reg)
+	if resp, out := do(t, ts, "POST", agentapi.PathRegister, key, string(body)); resp.StatusCode != 200 {
+		t.Fatal(out)
+	}
+	ag, ok := s.agents.Get("pc")
+	if !ok || !ag.LocalQueue || len(ag.Printers) != 1 {
+		t.Fatalf("agent registration: %+v", ag)
+	}
+	post := func(in agentapi.QueueSync, status int) agentapi.QueueDecision {
+		t.Helper()
+		in.AgentID, in.PrinterID = "pc", "usb1"
+		if in.Capacity == 0 && len(in.Pending) == 0 && in.Claim == "" && len(in.Results) == 0 {
+			in.Capacity = 4096
+		}
+		b, _ := json.Marshal(in)
+		resp, out := do(t, ts, "POST", agentapi.QueuePath, key, string(b))
+		if resp.StatusCode != status {
+			t.Fatalf("queue sync: %d %v", resp.StatusCode, out)
+		}
+		var decision agentapi.QueueDecision
+		if len(out) > 0 {
+			raw, _ := json.Marshal(out)
+			if err := json.Unmarshal(raw, &decision); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return decision
+	}
+	for i, tc := range []struct {
+		state     string
+		uncertain bool
+	}{{"printed", false}, {"sent_unknown", true}} {
+		j, _, err := svc.Submit(ctx, job.SubmitRequest{PrinterID: "usb1", ExternalID: "direct-" + string(rune('a'+i)),
+			ClientID: "erp", Format: "zpl", Payload: []byte("^XA^FDhello^FS^XZ")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := post(agentapi.QueueSync{}, 200).Delivery
+		if d == nil || d.ID != j.ID {
+			t.Fatalf("delivery: %+v", d)
+		}
+		post(agentapi.QueueSync{Pending: []string{j.ID}}, 200)
+		if got := post(agentapi.QueueSync{Claim: j.ID}, 200); got.Granted != j.ID {
+			t.Fatalf("grant: %+v", got)
+		}
+		decision := post(agentapi.QueueSync{Results: []agentapi.QueueReceipt{{ID: j.ID, State: tc.state}}}, 200)
+		if len(decision.Ack) != 1 || decision.Ack[0] != j.ID {
+			t.Fatalf("ack: %+v", decision)
+		}
+		got, err := svc.Get(ctx, "erp", j.ID)
+		if err != nil || got.State != domain.JobState(tc.state) || got.SpoolerJobID != 0 ||
+			got.SubmissionUncertain != tc.uncertain || got.SentAt == nil || got.FinishedAt == nil {
+			t.Fatalf("state %s: %+v err=%v", tc.state, got, err)
+		}
+	}
+}
+
+func TestQueueGrantAndOfflineRecovery(t *testing.T) {
+	s, svc, key := queueHarness(t)
+	ts := httptest.NewServer(s.Handler())
+	defer ts.Close()
+	post := func(path string, body any, status int) map[string]any {
+		t.Helper()
+		b, _ := json.Marshal(body)
+		resp, out := do(t, ts, "POST", path, key, string(b))
+		if resp.StatusCode != status {
+			t.Fatalf("status %d want %d: %v", resp.StatusCode, status, out)
+		}
+		return out
+	}
+	reg := agentapi.RegisterRequest{AgentID: "pc", AgentAddr: "127.0.0.1", Printers: []agentapi.Printer{{PrinterID: "usb", Driver: printer.DriverZebra, LocalQueue: true}}}
+	post(agentapi.PathRegister, reg, 200)
+	submit := func(ext string) string {
+		j, _, err := svc.Submit(t.Context(), job.SubmitRequest{ClientID: "erp", PrinterID: "usb", ExternalID: ext, Format: "zpl", Payload: []byte("^XA^XZ")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return j.ID
+	}
+	first, second := submit("one"), submit("two")
+	in := agentapi.QueueSync{AgentID: "pc", PrinterID: "usb", Capacity: 4096, Pending: []string{first}}
+	post(agentapi.QueuePath, in, 200)
+	in.Pending = nil
+	in.Claim = first
+	reg.Printers[0].Driver = printer.DriverWinSpool
+	post(agentapi.PathRegister, reg, 200)
+	if got := post(agentapi.QueuePath, in, 200); got["granted"] != nil || got["delivery"] != nil {
+		t.Fatalf("USB jobs crossed over to the spooler: %v", got)
+	}
+	reg.Printers[0].Driver = printer.DriverZebra
+	post(agentapi.PathRegister, reg, 200)
+	if got := post(agentapi.QueuePath, in, 200); got["granted"] != first || got["delivery"] != nil {
+		t.Fatal(got)
+	}
+	in.Claim = ""
+	in.Pending = []string{second}
+	post(agentapi.QueuePath, in, 200)
+	if _, err := svc.CancelLocal(t.Context(), "pc", second, "admin", ""); err != nil {
+		t.Fatal(err)
+	}
+	reg.Printers = nil
+	reg.LocalQueue = true
+	post(agentapi.PathRegister, reg, 200)
+	if agent, ok := s.agents.Get("pc"); !ok || !agent.LocalQueue || len(agent.Printers) != 0 {
+		t.Fatalf("offline queue unavailable for administration: %+v", agent)
+	}
+	in.Pending = nil
+	post(agentapi.QueuePath, in, 409)
+	in.Capacity = 0
+	in.Claim = second
+	post(agentapi.QueuePath, in, 409)
+	in.Claim = ""
+	in.Results = []agentapi.QueueReceipt{{ID: first, State: "sent_unknown"}}
+	if got := post(agentapi.QueuePath, in, 200); got["ack"] == nil || got["cancel"] == nil || got["granted"] != nil || got["delivery"] != nil {
+		t.Fatal(got)
+	}
+	in.Results = []agentapi.QueueReceipt{{ID: second, State: "cancelled"}}
+	post(agentapi.QueuePath, in, 200)
+	for id, want := range map[string]domain.JobState{first: domain.JobSentUnknown, second: domain.JobCancelled} {
+		j, err := svc.Get(t.Context(), "erp", id)
+		if err != nil || j.State != want {
+			t.Fatal(j, err)
 		}
 	}
 }

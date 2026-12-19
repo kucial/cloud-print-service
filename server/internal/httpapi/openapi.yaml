@@ -1027,6 +1027,9 @@ paths:
                   type: string
                 version:
                   type: string
+                local_queue:
+                  type: boolean
+                  description: With an empty printer list, advertise a durable queue so administrators can still manage outstanding jobs. Otherwise each printer declares its own local_queue flag.
                 agent_addr:
                   type: string
                 printers:
@@ -1783,7 +1786,7 @@ paths:
     post:
       tags:
         - Agent queue
-      summary: Cancel before Windows dispatch authorization
+      summary: Cancel before dispatch authorization
       security:
         - BearerAuth: []
       parameters:
@@ -1830,6 +1833,7 @@ paths:
       tags:
         - Agent queue
       summary: Synchronize one queue over the shared outbound connection
+      description: With capacity zero and no claim, a registered agent can reconcile its own receipts and cancellations for a disconnected printer. Deliveries and grants require an active printer registration and arrive in separate responses.
       security:
         - BearerAuth: []
       parameters: []
@@ -1902,13 +1906,16 @@ paths:
                         type: string
                       state:
                         type: string
+                        description: The direct USB backend can report printed after observing printing followed by idle. Only Windows spooler jobs can report spooled.
                         enum:
                           - cancelled
                           - failed
+                          - printed
                           - spooled
                           - sent_unknown
                       spooler_job_id:
                         type: integer
+                        description: Required for spooled. Optional for an uncertain Windows submission that returned a job ID. Omit for direct USB and all other outcomes.
                   maxItems: 64
               required:
                 - agent_id
@@ -1925,7 +1932,7 @@ components:
     Printer:
       type: object
       properties:
-        local_queue: {"type":"boolean","description":"Pull Windows jobs over the agent connection without an inbound listener"}
+        local_queue: {"type":"boolean","description":"Pull jobs into a durable local queue over an outbound agent connection, then dispatch through the configured Windows backend (spooler or direct USB) without an inbound printer listener"}
         printer_id:
           type: string
         name:
@@ -2140,13 +2147,13 @@ components:
           type: string
         windows_spooler:
           type: boolean
-          description: True for a Windows spooler job.
+          description: True for a Windows Print Spooler job. Direct USB local-queue jobs report false.
         spooler_job_id:
           type: integer
-          description: Queue-local Windows job ID when known. This alone does not confirm submission or physical output.
+          description: Windows Print Spooler queue job ID for spooled jobs. It alone does not confirm physical output.
         submission_uncertain:
           type: boolean
-          description: The Windows job may have reached the queue despite a failure. Never retry automatically.
+          description: The job may have reached Windows or the printer despite a failure. Never retry automatically.
         replayed:
           type: boolean
         links:
@@ -2209,21 +2216,21 @@ components:
             Lifecycle position of the dispatch job:
             - `queued`: Accepted by CPS, placed in per-printer FIFO queue.
             - `sending`: Worker dialed printer TCP socket and is actively transmitting bytes.
-            - `printed`: The printer reported job completion, CPS observed printing followed by idle, or an operator verified the output. Idle alone never confirms a job.
-            - `spooled`: Windows accepted the complete RAW job. Physical output remains unknown. Windows spooler jobs never reach `printed`.
-            - `sent_unknown`: Physical outcome unknown after dispatch or interruption. Includes missing status and idle-only replies. Never retry automatically. An operator must check the output before resolving.
-            - `failed`: Submission failed. If submission_uncertain or partial_write is true, check the queue and output before resubmitting.
+            - `printed`: The printer reported job completion, CPS observed printing followed by idle (including from a Windows direct USB agent), or an operator verified the output. Idle alone never confirms a job.
+            - `spooled`: Windows Print Spooler accepted the complete RAW job. Physical output remains unknown. Spooler jobs never reach `printed`; a Windows direct USB local-queue job can reach `printed` with printing-to-idle evidence.
+            - `sent_unknown`: Physical outcome unknown after dispatch or interruption. Includes missing status, idle-only replies, and uncertain agent or spooler submissions. Never retry automatically. An operator must check the output before resolving.
+            - `failed`: Submission failed before bytes reached the printer. If submission_uncertain or partial_write is true, check the queue and output before resubmitting.
             Agent queue states are agent_queued (durably stored), cancel_pending (waiting for the agent), and dispatching (granted).
             - `cancelled`: Cancelled by operator while waiting in queue before transmission started.
         windows_spooler:
           type: boolean
-          description: True for a Windows spooler job.
+          description: True for a Windows Print Spooler job. Direct USB local-queue jobs report false.
         spooler_job_id:
           type: integer
-          description: Queue-local Windows job ID when known. This alone does not confirm submission or physical output.
+          description: Windows Print Spooler queue job ID for spooled jobs. It alone does not confirm physical output.
         submission_uncertain:
           type: boolean
-          description: The Windows job may have reached the queue despite a failure. Never retry automatically.
+          description: The job may have reached Windows or the printer despite a failure. Never retry automatically.
         state_detail:
           type: string
           description: Detailed explanation of current state guarantees and safety rules

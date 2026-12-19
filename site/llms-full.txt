@@ -74,9 +74,14 @@ Payload limit: `max_payload_bytes`, 32 MB by default.
 ```
 queued → sending → printed        printer confirmed it
                  → sent_unknown   physical outcome unknown after dispatch
-                 → spooled        Windows accepted the complete job, physical output unknown
-                 → failed         dispatch failed or Windows acceptance could not be verified
+                 → spooled        Windows Print Spooler accepted the complete job, physical output unknown
+                 → failed         dispatch failed or acceptance could not be verified
 queued → cancelled                POST /api/v1/jobs/{job_id}/cancel, only before sending
+
+Windows local queue (every Windows printer):
+queued → agent_queued → dispatching → printed | spooled | sent_unknown | failed
+                          spooler: spooled | sent_unknown | failed (never printed)
+                          direct_usb: printed | sent_unknown | failed
 ```
 
 Rules an integration must follow:
@@ -84,7 +89,7 @@ Rules an integration must follow:
 1. Retrying the same request with the same `external_id` is always safe; it never prints twice.
 2. For `failed`, inspect `last_error`, `submission_uncertain` and `partial_write`. If either flag is true, verify the queue and physical output before considering a new request. Never automatically retry an uncertain result.
 3. `sent_unknown`: do not resubmit automatically. CPS cannot tell "printed, ack lost" from "did not print". Surface it to a person; after they look at the printer, `POST /api/v1/jobs/{job_id}/resolve` with `{"resolution":"printed"}` or `{"resolution":"failed"}`.
-4. Automatic `printed` requires a completed printer job record or an observed `printing` → `idle` transition after dispatch. This transition is device-wide. Silence, steady idle and reachability alone give `sent_unknown`. ESC/POS and ESC/P-R lack completion status.
+4. Automatic `printed` requires a completed printer job record or an observed `printing` → `idle` transition after dispatch. This transition is device-wide. Silence, steady idle and reachability alone give `sent_unknown`. ESC/POS and ESC/P-R lack completion status. Windows `direct_usb` local-queue jobs also require a complete write followed by a fresh `printing` → `idle`; Windows `spooler` jobs never reach `printed`.
 
 Read state: `GET /api/v1/jobs/{job_id}` (fields include `state`, `state_detail`, `status_message`, `attempts`, `last_error`, `created_at`, `sent_at`, `finished_at`). Bulk: `GET /api/v1/jobs/status`. List: `GET /api/v1/jobs?printer_id=&state=&external_id=&limit=&cursor=`.
 
@@ -115,8 +120,9 @@ Envelope: `{"error":{"code":"…","reason":"…","message":"…","details":{…}
 | office printer with IPP | `ipp` | 631 | IPP printer and job state | what the printer reports (PDF, JPEG, URF, PWG…) |
 | office printer on JetDirect | `pdl9100` | 9100 | PJL | PCL, PostScript |
 | Epson inkjet without IPP (EcoTank L-series) | `escpr9100` | 9100 | reachability only | ESC/P-R (A4, 360 dpi) |
-| Windows RAW queue | `winspool` (agent only) | 19100+ | physical state unknown | configured native language |
-| any of the above on USB | via `cps-agent` | agent dials 19100+ | as above | as above |
+| Windows RAW queue (`windows_backend: spooler`) | `winspool` (agent only) | outbound agent HTTP(S) | physical state unknown | configured native language |
+| any of the above on USB (Linux/router) | via `cps-agent` | server dials agent 19100+ | as above | as above |
+| USB on Windows (`windows_backend: direct_usb`) | same USB profile drivers as Linux | outbound agent HTTP(S) | as above | as above |
 
 Not supported: host-based printers that need the maker's PC driver (Canon CAPT LBP lasers, GDI-only models).
 
@@ -151,11 +157,11 @@ alias cpsctl='docker exec -e CPSCTL_URL=http://127.0.0.1:8080 -e CPSCTL_ADMIN_KE
 - Config lookup: `-config <path>`, then `$CPS_CONFIG`, then `./config.json`. Data: `$CPS_DATA_PATH` or `data_path`, default `cps.db`. `store_driver: memory` keeps nothing (tests only).
 - `--network host` is only needed for mDNS discovery; otherwise `-p 8080:8080`.
 - HTTPS: put a reverse proxy in front; it must not buffer `/api/v1/events` (Caddy `flush_interval -1`, nginx `proxy_buffering off`).
-- Network: clients → server 8080; server → printers 9100/631; server → agents 19100+; agents → server 8080; mDNS 5353/udp.
+- Network: clients → server 8080; server → printers 9100/631; server → non-Windows agents 19100+; agents → server 8080 (including Windows local-queue sync; Windows agents need no inbound port); mDNS 5353/udp.
 
 Upgrade the server and all agents together after draining jobs. Agent print, control and status sockets require authenticated encryption with a key derived from the saved credential and printer ID. Older peers are incompatible. Use HTTPS for all agent HTTP requests, including enrollment and token rotation. Ordinary LAN printers retain their native protocols.
 
-Windows agents always use local queuing and the Windows spooler. Configure `windows_queues` in `agent.json` or desktop Settings, for example `[{"name":"Packing Zebra","format":"zpl+epl","media_width_mm":60,"media_height_mm":40,"dpi":203}]`. Use `zpl+epl` only for dual-language devices. The admin test prefers ZPL and uses the declared media dimensions. EPL-only queues get a single EPL test. Upgrade the server first. Queue names must be installed for the agent account. Choose a native RAW language (zpl, epl, escpos, pcl, postscript or pdf). The spooler worker timeout defaults to 5 seconds (`spool_timeout_seconds`, 1–60). The agent receive timeout defaults to 60 seconds (`spool_transfer_timeout_seconds`, 1–600). Authentication has a 5-second limit. Allow time for transfer in the server’s `printer_write_timeout` and for the full exchange in `confirm_timeout`. Send self-contained ZPL without stored-format recall (`^XF`). CPS can retry explicitly acknowledged temporary queue failures before submission. It never retries uncertain submissions. One document up to 32 MiB becomes one Windows job. Use the reported printer ID. A complete Windows acknowledgement returns `spooled` with `spooler_job_id`. Rejection returns `failed`. When the state is `sent_unknown` or `submission_uncertain` is true, check the queue and output before resubmitting. This backend never reports `printed`. No physical confirmation, device probes or automatic fallback. Use HTTPS for agent registration and trusted clients for RAW printing.
+Windows agents always store every printer job in a persistent local SQLite queue first, then dispatch with `windows_backend`. `spooler` (the default when `windows_queues` is present) requires 1–32 queues installed for the agent account, for example `[{"name":"Packing Zebra","format":"zpl+epl","media_width_mm":60,"media_height_mm":40,"dpi":203}]`; choose a native RAW language (zpl, epl, escpos, pcl, postscript or pdf), use `zpl+epl` only for dual-language devices, and note the admin test prefers ZPL. `direct_usb` needs no queues (leftover `windows_queues` are ignored), discovers USB printers as the Linux agent does, and accepts the formats their profiles advertise. Omitted backend with no queues, `spooler` with no queues and unknown values are rejected; legacy `local_queue` is ignored. Upgrade the server first and drain pending jobs; switching backend, queue names or identity changes the printer IDs. One document up to 32 MiB becomes one job. The spooler worker timeout defaults to 5 seconds (`spool_timeout_seconds`, 1–60). Direct USB writes have a 60-second deadline. Each outbound HTTP request has a 20-second timeout. The legacy `spool_transfer_timeout_seconds` setting does not apply. On the spooler backend, send self-contained ZPL without stored-format recall (`^XF`). A busy or unavailable backend defers dispatch. Each job gets at most one grant. Spooler acceptance returns `spooled` with `spooler_job_id` and never `printed`; rejection before acceptance returns `failed`. Direct USB returns `printed` only after a complete write plus a fresh `printing` → `idle`; a partial write, missing status channel, idle-only status or status timeout returns `sent_unknown`; an open failure before any bytes returns `failed`. When state is `sent_unknown` or `submission_uncertain` is true, check the queue/output before resubmitting. Use HTTPS for agent registration and trusted clients for RAW printing.
 USB printers: download `cps-agent-<version>-<os>-<arch>` (Windows zip, Linux tar.gz) or the ASUS router packages (`cps-agent-<version>-asuswrt.tar.gz`, or `cpsagent-<version>-koolshare.tar.gz` for the koolshare software center) from the release. On the server `cpsctl agent enroll --id pc7 --site wh1 --ttl 24h`, or the panel's Agents → Enroll agent (one-time token); on the PC `CPS_AGENT_SERVER=https://<server> cps-agent -enroll <token> -id pc7 -site wh1` (Windows: add `-install` for a service, or use `cps-agent-gui.exe`). Enrolled agents auto-refresh their credential before expiry (`POST /api/v1/agents/token/refresh` + atomic save + `/ack`). ASUS routers: koolshare plugin or the `/jffs` package (see INSTALL.md §5).
 
 Checks: `cpsctl status`, `cpsctl printers` (each printer, usable or why not), `cpsctl enable|disable <printer_id>`, `cpsctl diag <printer_id>`, `cpsctl test <printer_id>`, `cpsctl support [--metrics]` (redacted diagnostics snapshot via `GET /api/v1/admin/debug/summary`). Logging: `-log-level` / `CPS_LOG_LEVEL` / `log_level` (`debug|info|warn|error`), `-log-file` / `CPS_LOG_FILE` / `log_file`.
@@ -172,6 +178,6 @@ cp server/config.example.json config.json && go run ./server/cmd/cps -config con
 The example config points `sim-pack-01` at the virtual printer. Fault injection: `POST http://localhost:19200/control` with `{"state":"media_out"}`, `{"offline":true}`, `{"close_on_print":true}`, `{"state":"always_printing"}` (jobs end `sent_unknown`).
 
 
-## Outbound Windows print queue
+## Outbound Windows local queue
 
-Update the server first. Local queuing is mandatory on Windows. Configure windows_queues using installed names and native formats. All printers share one outbound HTTP(S) connection to the configured server port. No inbound TCP 19100 listener is needed in this mode. See docs/AGENT-QUEUE.md for buffering, cancellation and recovery.
+Update the server first and drain pending jobs. Local queuing is mandatory on Windows for every backend: the agent stores documents in SQLite under <config dir>/queue (1,000 active jobs / 512 MiB per agent, 32 MiB per document), then dispatches through `windows_backend` (`spooler` or `direct_usb`). All Windows printers share one outbound HTTP(S) connection to the configured server port; no inbound TCP 19100 listener is needed. The agent polls POST /api/v1/agents/queue/sync. With an empty printer list it registers local_queue=true to retain queue administration. Disconnected printers can reconcile receipts and cancellations with capacity zero and no claim. Delivery and grants require an active printer registration and arrive in separate responses. Admin pause, resume, stats, status and pre-dispatch cancel live under /api/v1/admin/agents/{agent_id}/queue. A fresh Windows service install must create %ProgramData%\cps-agent\agent.json with server_url, agent_id, site and either windows_backend/1–32 windows_queues for spooler or windows_backend=direct_usb for direct USB (see examples/agent-windows.example.json and examples/agent-windows-direct-usb.example.json in the repository) before running -enroll/-install. See docs/AGENT-QUEUE.md for buffering, cancellation and recovery.

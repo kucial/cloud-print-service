@@ -100,9 +100,15 @@ worker(printer_id)
   → job.state=sending
   → driver.Send(zpl)  ── connect/write error ─→ backoff retry (nothing printed yet)
   → job.state=printed   (printer job completed or printing → idle)
-     or job.state=spooled (Windows accepted the complete RAW submission)
+     or job.state=spooled (Windows Print Spooler accepted the complete RAW submission)
      or job.state=sent_unknown (bytes written, no confirmation → human check)
      or job.state=failed  (error before any byte flushed)
+
+Windows local queue (every Windows printer):
+  job is stored on the agent first (agent_queued)
+  → dispatch grant (dispatching) → selected backend:
+      spooler   → spooled | sent_unknown | failed
+      direct_usb → printed | sent_unknown | failed
 ```
 
 ---
@@ -147,8 +153,9 @@ Both default from the driver and are learned from the printer where it can say.
 | `escpos9100` | receipt | raw 9100, two sockets | `DLE EOT 1/2/4` | `sent_unknown` (ESC/POS has no "printing" bit) |
 | `pdl9100` | document | raw 9100, two sockets | `@PJL INFO STATUS` | printing → idle, otherwise `sent_unknown` |
 | `escpr9100` | document | raw 9100 | none: only whether the port opens (an Epson inkjet answers nothing there, and may print what it does not understand) | `sent_unknown` |
-| `winspool` | configured queue | Windows RAW via agent | physical status unknown | `spooled` or `failed` |
+| `winspool` | configured queue | Windows RAW via agent local queue | physical status unknown | `spooled` or `failed` |
 | `ipp` | document | IPP over HTTP (631) | `printer-state` + `-reasons` | **the printer's own job record** (`job-state` completed / aborted / canceled) |
+| USB profiles on Windows `direct_usb` | label, receipt, document | direct USB via agent local queue | same as Linux USB profiles | printing → idle after the send, otherwise `sent_unknown` |
 
 The agent authenticates each printer connection before accepting commands or data.
 Both peers derive a key from the enrolled credential, printer ID and transport.
@@ -158,12 +165,43 @@ also bind the sequence number. Windows submissions carry a single complete job
 and a single acknowledgement. Printer connections outside the agent keep their
 native protocols.
 
-The authenticated Windows result permits a bounded retry only when the agent
+The authenticated Windows spooler result permits a bounded retry only when the agent
 explicitly reports both `Rejected` and `Retryable` with a nonempty error, a zero
 job ID and zero bytes. An older agent omits `Retryable`, so its rejections remain
 terminal. Once Windows returns a job ID, any later failure is uncertain even if
 the byte count is zero. A killed helper or missing reply cannot establish that
-submission never began. The server never resends these jobs automatically.
+submission never began. The server never resends these jobs automatically. Direct
+USB uses the same rule as direct USB on Linux: only a failure before any byte is
+flushed is a retryable `failed`.
+
+### Windows local queue
+
+On Windows the agent never accepts inbound printer connections. Every Windows printer
+is backed by a persistent local SQLite queue next to `agent.json`; `windows_backend`
+selects how a stored job is dispatched:
+
+- `spooler` (default when `windows_queues` is configured): each named Windows Print
+  Spooler queue has a worker and registers with `driver=winspool` and a `win-<hash>`
+  printer ID suffix. It submits the complete RAW document and reports `spooled` with
+  the Windows job ID, or `failed` before Windows accepted the job; an uncertain outcome
+  is `sent_unknown`. It never reports `printed`.
+- `direct_usb`: no queues are configured; the agent discovers USB printers as on Linux
+  and registers each with the USB profile's driver and an `<agent>-<usb-key>` ID. A
+  stored job is written once to the device. A complete write followed by a fresh
+  `printing -> idle` status reports `printed`; a partial write, missing status channel,
+  idle-only status or status timeout reports `sent_unknown`; an open failure before any
+  byte is written reports `failed`. Queued jobs wait while the printer is unplugged.
+
+Each backend runs a worker that polls `POST /api/v1/agents/queue/sync` over one outbound
+HTTP(S) connection. The server keeps the job `queued` until the agent commits the
+document to its local SQLite queue and reports it, moving the job to `agent_queued`.
+The agent then requests a dispatch grant (`dispatching`) before dispatching through the
+selected backend. A grant is never reissued automatically, and dispatch only proceeds
+when the backend reports itself available. Pause and cancellation are server state, so
+they survive restarts; cancellation before a grant moves `agent_queued` to
+`cancel_pending` until the agent removes the payload. The agent advertises
+`local_queue: true` for both backends. Switching backend, queue names or printer
+identity changes the registered printers.
 
 The core `Driver` interface above is what every printer has. What only some have is an optional
 interface, found by type assertion:
@@ -229,21 +267,28 @@ one function so it can be tuned per model without touching the service.
      │           │   └─► failed        (includes uncertain Windows submission)
      │           └─── retryable error ──► back to sending (attempt n+1, bounded)
      └──► failed (queue TTL / superseded / validation)
+
+Windows local queue:
+  queued ──► agent_queued ──► dispatching ──► printed | spooled | sent_unknown | failed
+     │             │                              ▲ spooler: never printed
+     ├─► cancelled │
+     └─► failed    └─► cancel_pending ──► cancelled
 ```
 
 #### Meaning of states: is `printed` "confirmed" or "bytes on wire"?
 
 - **`printed` requires evidence.**
-  CPS accepts a completed IPP job record or a fresh `printing` → `idle` transition after sending. The latter is device-level evidence and cannot identify an individual document on shared hardware. Generic busy, constant idle, missing replies and a reachable socket cannot confirm printing. An operator can also resolve a job after inspecting the output.
+  CPS accepts a completed IPP job record or a fresh `printing` → `idle` transition after sending. The latter is device-level evidence and cannot identify an individual document on shared hardware. Generic busy, constant idle, missing replies and a reachable socket cannot confirm printing. For a Windows `direct_usb` local-queue job, a complete write plus a fresh `printing` → `idle` transition is required; spooler jobs have no physical confirmation channel. An operator can also resolve a job after inspecting the output.
 - **`sent_unknown`: what is it, when does it happen, and is it ever resolved?**
   - **What it is**: Bytes reached the printer socket, but CPS could not obtain hardware confirmation that the label printed (e.g. status probe timed out, printer severed connection immediately after write, or CPS was restarted while the job was in-flight).
   - **Why automated retries halt**: In warehouse operations, blindly re-sending an unconfirmed job causes duplicate labels on physical cartons or pallets. To prevent split shipments and inventory corruption, CPS refuses to auto-retry ambiguous outcomes.
   - **How it is resolved**: A warehouse operator performs visual verification at the printer tray. Once verified, the operator resolves the job via `POST /api/v1/jobs/{job_id}/resolve` (or directly in the Web UI):
     - `resolution: "printed"`: Operator confirms the physical label is on the tray.
     - `resolution: "failed"`: Operator confirms the label never emerged, safely releasing the ERP/WMS or operator to dispatch a reprint.
-- **`spooled`** records full Windows queue acceptance and a queue-local `spooler_job_id`. This is terminal. A `winspool` job has no physical confirmation channel and never reaches `printed`.
-- **`failed`** includes rejection, incomplete writes and uncertain Windows submissions. A missing acknowledgement or a restart during submission sets `submission_uncertain`. Verify output before any new request when this flag or `partial_write` is true.
-- **`cancelled`**: The job was cancelled by an admin while still waiting in the FIFO queue before transmission.
+- **`spooled`** records full Windows Print Spooler acceptance and a queue-local `spooler_job_id`. This is terminal. A `winspool` job has no physical confirmation channel and never reaches `printed`.
+- **`agent_queued`**, **`dispatching`** and **`cancel_pending`** are local-queue states (used on Windows for both backends): stored on the agent, grant sent but not yet confirmed, and waiting for the agent to confirm a cancellation before any dispatch grant. Only `dispatching` may submit to a backend, and it is never granted twice for one job.
+- **`failed`** includes rejection before submission and uncertain Windows spooler submissions. A direct USB partial write or uncertain outcome ends `sent_unknown`, not `failed`. A missing acknowledgement or a restart during a Windows spooler submission sets `submission_uncertain`. Verify output before any new request when this flag or `partial_write` is true.
+- **`cancelled`**: The job was cancelled by an admin while still waiting in the FIFO queue or the agent queue before dispatch.
 
 **The one rule that matters:** *after a byte is flushed to the printer, we never auto-retry.*
 
@@ -608,7 +653,7 @@ create index on printer_events (printer_id, at desc);
 | Transient network error pre-flush | `Send` returns error with `bytes==0` | auto-retry: 3 attempts, 500ms → 2s → 8s, jittered |
 | Write timeout mid-payload | `Send` returns partial bytes | **no retry**; `failed` + `partial_write=true` (operator may have a partial label to remove) |
 | Confirmation missing | status poll after send | `sent_unknown`, surfaced in `/jobs` + metrics |
-| CPS restart mid-queue | in-flight jobs reaped on boot | `sending` → `sent_unknown` if we can't prove bytes weren't written; `queued` jobs are re-queued from the store, oldest first, and expire at dispatch if past `job_queue_ttl` |
+| CPS restart mid-queue | in-flight jobs reaped on boot | interrupted `sending` → `failed` with `submission_uncertain` for Windows spooler jobs, otherwise `sent_unknown`; `queued` jobs are re-queued from the store, oldest first, and expire at dispatch if past `job_queue_ttl`; jobs already in a Windows agent local queue stay on the agent and are reconciled when it reconnects |
 | Stuck job detector | sweeper every 60s | `queued > 5min` or `sending > 2min` → flag + event + metric |
 
 **Per-printer FIFO** with one worker goroutine per printer = no interleaving inside one printer,

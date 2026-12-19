@@ -68,7 +68,8 @@ func (m *Manager) Sync(ctx context.Context) error {
 			// A moved endpoint or a changed driver needs a fresh driver; the old one
 			// would keep writing to the previous address.
 			if existing.spec.Host != spec.Host || existing.spec.Port != spec.Port || existing.spec.Driver != spec.Driver ||
-				existing.spec.Path != spec.Path || existing.agentKey != c.agentKey || existing.agentManaged != (c.source == SourceAgent) {
+				existing.spec.Path != spec.Path || existing.spec.QueueAgent != spec.QueueAgent ||
+				existing.agentKey != c.agentKey || existing.agentManaged != (c.source == SourceAgent) {
 				d, err := m.build(c)
 				if err == nil {
 					old := existing.drv
@@ -218,9 +219,13 @@ func (m *Manager) build(c claim) (*Printer, error) {
 	if len(spec.Formats) == 0 {
 		spec.Formats = printer.DefaultFormats(spec.Driver)
 	}
-	drv, err := driver.New(spec, driver.Options{Agent: c.source == SourceAgent, AgentKey: c.agentKey, DialTimeout: m.dialTimeout, WriteTimeout: m.writeTimeout, ReadTimeout: m.readTimeout})
-	if err != nil {
-		return nil, err
+	var drv driver.Driver = queuedDriver{}
+	if spec.QueueAgent == "" {
+		var err error
+		drv, err = driver.New(spec, driver.Options{Agent: c.source == SourceAgent, AgentKey: c.agentKey, DialTimeout: m.dialTimeout, WriteTimeout: m.writeTimeout, ReadTimeout: m.readTimeout})
+		if err != nil {
+			return nil, err
+		}
 	}
 	p := &Printer{agentManaged: c.source == SourceAgent, agentKey: c.agentKey, spec: spec, drv: drv, mgr: m}
 	p.status = domain.Status{State: domain.StateUnknown, Detail: "not polled yet"}
@@ -325,7 +330,6 @@ func (p *Printer) Cached() domain.Status {
 	return st
 }
 
-// Send dispatches bytes. Returns bytes flushed; err with n>0 means no retry.
 // driver returns the live driver. Sync may rebuild it when a printer moves endpoints, so
 // every access goes through this one place.
 func (p *Printer) driver() driver.Driver {
@@ -334,6 +338,25 @@ func (p *Printer) driver() driver.Driver {
 	return p.drv
 }
 
+// A queued printer has no socket. Bind the restriction to the driver itself
+// so concurrent registry updates cannot separate a mode check from a dial.
+// It deliberately implements none of the optional direct-driver interfaces.
+type queuedDriver struct{}
+
+func (queuedDriver) Send(context.Context, []byte) (int, error) {
+	return 0, driver.ErrNotSupported
+}
+func (queuedDriver) Status(context.Context) (domain.Status, error) {
+	return domain.Status{State: domain.StateUnknown, ObservedAt: time.Now().UTC(),
+		Detail: "Queued on agent. Status comes from its heartbeat."}, nil
+}
+func (queuedDriver) Cancel(context.Context) error { return driver.ErrNotSupported }
+func (queuedDriver) Identify(context.Context) (map[string]string, error) {
+	return nil, driver.ErrNotSupported
+}
+func (queuedDriver) Close() error { return nil }
+
+// Send dispatches bytes. Returns bytes flushed; err with n>0 means no retry.
 func (p *Printer) Send(ctx context.Context, data []byte) (int, error) {
 	return p.driver().Send(ctx, data)
 }
@@ -360,9 +383,13 @@ func (p *Printer) Track(ctx context.Context, sent driver.Sent) (t driver.Tracked
 	return t, true, err
 }
 
-func (p *Printer) Status(ctx context.Context) (domain.Status, error) { return p.driver().Status(ctx) }
+func (p *Printer) Status(ctx context.Context) (domain.Status, error) {
+	return p.driver().Status(ctx)
+}
 
-func (p *Printer) Cancel(ctx context.Context) error { return p.driver().Cancel(ctx) }
+func (p *Printer) Cancel(ctx context.Context) error {
+	return p.driver().Cancel(ctx)
+}
 
 func (p *Printer) Identify(ctx context.Context) (map[string]string, error) {
 	return p.driver().Identify(ctx)
@@ -380,7 +407,11 @@ func (p *Printer) TakesCopies() bool {
 }
 
 // Capabilities names what this printer can do beyond printing (driver.Capabilities).
-func (p *Printer) Capabilities() []string { return driver.Capabilities(p.driver()) }
+// A queued printer reports only test_print: diagnostics and maintenance need a direct
+// printer channel, which a local-queue agent deliberately does not expose.
+func (p *Printer) Capabilities() []string {
+	return driver.Capabilities(p.driver())
+}
 
 func (p *Printer) labelTools() (driver.LabelTools, error) {
 	if lt, ok := p.driver().(driver.LabelTools); ok {
