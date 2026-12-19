@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v0.3.0] - 2026-12-19
+
+### Breaking Changes
+- Windows agents now persist every job in a local SQLite queue and ignore the legacy `local_queue` setting. Drain pending jobs and upgrade the server before the agents.
+- For direct USB printing, set `"windows_backend": "direct_usb"`. Agents with configured `windows_queues` default to `spooler`. Changing the backend or queue names changes printer IDs, so update affected clients. See the [Windows setup guide](docs/INSTALL.md#windows-local-queue-and-backend).
+
+### Added
+- Windows agents pull jobs over a shared outbound connection. Administrators can inspect the local queue, cancel pending jobs, and review Windows spooler receipts in the panel.
+- Windows queues can advertise both ZPL and EPL, along with media size and DPI. Test labels support either language.
+- The admin panel groups pages into five sections and includes a bilingual setup and upgrade guide. Existing page links still work.
+
+### Fixed
+- Agents reconcile outstanding jobs after reconnecting, even when a USB printer is offline. Uncertain submissions are never automatically replayed.
+- USB status checks no longer interrupt paused print streams. Failed Windows service upgrades restore the previous settings.
+
 ## [v0.2.0] - 2026-12-15
 
 ### Breaking Changes
@@ -122,7 +137,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Edge agent (`cps-agent`) for USB printers across Linux, macOS, Windows (service + GUI), and ASUS routers, plus mDNS LAN discovery and adoption.
 - Embedded operator panel (`/ui/`), OpenAPI 3.0 docs (`/docs/`, `/openapi.yaml`, `/openapi.json`), bilingual project site (`site/`), and GitHub Release / GHCR publishing workflow.
 
-[Unreleased]: https://github.com/kucial/cloud-print-service/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/kucial/cloud-print-service/compare/v0.3.0...HEAD
+[v0.3.0]: https://github.com/kucial/cloud-print-service/compare/v0.2.0...v0.3.0
 [v0.2.0]: https://github.com/kucial/cloud-print-service/compare/v0.1.9...v0.2.0
 [v0.1.9]: https://github.com/kucial/cloud-print-service/compare/v0.1.8...v0.1.9
 [v0.1.8]: https://github.com/kucial/cloud-print-service/compare/v0.1.7...v0.1.8
