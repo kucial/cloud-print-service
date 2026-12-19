@@ -35,6 +35,9 @@ func (q windowsQueue) profile() printer.Profile {
 // An omitted mode preserves existing installations (local TCP shares plus USB).
 // Explicit selection is exclusive, including when the chosen backend fails.
 func (c *Config) validateBackend(platform string) error {
+	if c.LocalQueue && c.WindowsBackend != "spooler" {
+		return errors.New("local_queue requires windows_backend spooler")
+	}
 	switch c.WindowsBackend {
 	case "", "auto":
 		return nil
@@ -106,7 +109,7 @@ func (a *agent) spoolBackends() []Backend {
 			q: q, port: a.cfg.BasePort + i,
 			timeout:         time.Duration(a.cfg.SpoolTimeoutSeconds) * time.Second,
 			transferTimeout: time.Duration(a.cfg.SpoolTransferTimeoutSeconds) * time.Second,
-			slot:            make(chan struct{}, 1), submit: submitWindows,
+			slot:            make(chan struct{}, 1), submit: submitWindows, ready: spoolReady,
 		})
 	}
 	return out
@@ -117,6 +120,7 @@ func (a *agent) spoolBackends() []Backend {
 type spoolSubmit func(context.Context, string, string, []byte) agentapi.SpoolResult
 
 var submitWindows spoolSubmit
+var spoolReady func(context.Context, string) bool
 var spoolWorkers = make(chan struct{}, 4)
 
 type spoolBackend struct {
@@ -126,6 +130,7 @@ type spoolBackend struct {
 	transferTimeout time.Duration
 	slot            chan struct{}
 	submit          spoolSubmit
+	ready           func(context.Context, string) bool
 }
 
 func (b *spoolBackend) Name() string  { return "winspool/" + b.q.Name }

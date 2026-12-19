@@ -654,3 +654,8 @@ libusb (`brew install libusb`, then `go build -tags usb_libusb ./agent/cmd/cps-a
 | Receipt or office printer shows state `unknown` | it prints but does not report status (no PJL, or a write-only USB interface) | expect `sent_unknown` without evidence of completion. Check the output before resolving. ESC/POS ready status alone also gives `sent_unknown` |
 
 Day-to-day operations are in [RUNBOOK.md](RUNBOOK.md).
+
+
+## Outbound Windows print queue
+
+With an updated server, enable `local_queue: true` with the Windows spooler backend. All printers share one outbound HTTP(S) connection to the configured server port. No inbound TCP 19100 listener is needed in this mode. See [agent queue setup and cancellation](AGENT-QUEUE.md) for buffering, cancellation and recovery.

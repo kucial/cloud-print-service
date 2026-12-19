@@ -193,6 +193,7 @@ const I18N = {
   en: {
     backend: 'Windows printing', auto: 'Automatic (USB and local TCP)', usb: 'Direct USB only', spooler: 'Windows Print Spooler',
     queue: 'Installed Windows queue name', format: 'RAW language', add: 'Add queue', remove: 'Remove',
+    localQueue: 'Store jobs locally and use one outbound connection (requires an updated server)',
     spoolHint: 'Use exact queue names visible to this account. Choose a language the printer understands. Requires an updated CPS server. Queue acceptance cannot confirm physical printing.',
     timeout: 'Spooler timeout (seconds)',
     transferTimeout: 'Receive timeout (seconds)',
@@ -222,6 +223,7 @@ const I18N = {
   zh: {
     backend: 'Windows 打印方式', auto: '自动（USB 和本地 TCP）', usb: '仅 USB 直连', spooler: 'Windows 打印后台处理程序',
     queue: '已安装的 Windows 打印队列名称', format: 'RAW 打印语言', add: '添加队列', remove: '移除',
+    localQueue: '本地保存任务，使用单一出站连接（需要新版服务端）',
     spoolHint: '填写当前账户可见的完整队列名称，选择打印机支持的语言。需配合新版 CPS 服务端。进入队列不代表已完成打印。',
     timeout: '提交超时（秒）',
     transferTimeout: '接收超时（秒）',
@@ -281,6 +283,7 @@ function fillBackend(form, cfg) {
     <option value="auto">${L.auto}</option><option value="usb">${L.usb}</option>
     <option value="spooler">${L.spooler}</option></select></label>
     <fieldset style="border:0;padding:0;margin:12px 0 0;min-width:0">
+    <label style="display:flex;align-items:center;gap:8px"><input style="width:auto" type="checkbox" name="local_queue">${L.localQueue}</label>
     <p class="hint">${L.spoolHint}</p><div class="queues"></div>
     <div class="actions"><button type="button" class="secondary">${L.add}</button>
     <label>${L.timeout}<input type="number" name="spool_timeout_seconds" min="1" max="60" required></label>
@@ -306,6 +309,7 @@ function fillBackend(form, cfg) {
   fields.querySelector(':scope > .actions button').onclick = () => add();
   fields.querySelector('[name=spool_timeout_seconds]').value = cfg.spool_timeout_seconds || 5;
   fields.querySelector('[name=spool_transfer_timeout_seconds]').value = cfg.spool_transfer_timeout_seconds || 60;
+  fields.querySelector('[name=local_queue]').checked = !!cfg.local_queue;
   mode.value = cfg.windows_backend || 'auto';
   mode.onchange = () => { fields.hidden = fields.disabled = mode.value !== 'spooler'; };
   mode.onchange();
@@ -344,7 +348,7 @@ function render(st) {
   const body = $('printers');
   body.replaceChildren(...a.printers.map((p) => {
     const tr = document.createElement('tr');
-    for (const [v, mono] of [[p.model, false], [p.id, true], [p.port, true], [p.state || L.never, false]]) {
+    for (const [v, mono] of [[p.model, false], [p.id, true], [p.port || '—', true], [p.state || L.never, false]]) {
       const td = document.createElement('td');
       td.textContent = v;
       if (mono) td.className = 'mono';
@@ -374,6 +378,7 @@ function formBody(form) {
     out[k] = (k === 'base_port' || k === 'poll_seconds' || k === 'spool_timeout_seconds' || k === 'spool_transfer_timeout_seconds') ? (Number(v) || 0) : String(v).trim();
   }
   if (out.windows_backend === 'spooler') {
+    out.local_queue = form.querySelector('[name=local_queue]').checked;
     out.windows_queues = Array.from(form.querySelectorAll('.queues > div'), row => ({
       name: row.querySelector('input').value.trim(), format: row.querySelector('select').value
     }));

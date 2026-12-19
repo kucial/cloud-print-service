@@ -26,6 +26,7 @@ type SQLiteStore struct {
 }
 
 const sqliteSchema = `
+CREATE TABLE IF NOT EXISTS agent_pause (agent TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS jobs (
 	seq         INTEGER PRIMARY KEY,
 	id          TEXT NOT NULL UNIQUE,
@@ -56,6 +57,20 @@ CREATE TABLE IF NOT EXISTS printer_overrides (
 	updated_at INTEGER NOT NULL
 );
 `
+
+func (s *SQLiteStore) QueuePaused(ctx context.Context, id string) (bool, error) {
+	var paused bool
+	err := s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM agent_pause WHERE agent=?)", id).Scan(&paused)
+	return paused, err
+}
+func (s *SQLiteStore) SetQueuePaused(ctx context.Context, id string, v bool) error {
+	sql := "DELETE FROM agent_pause WHERE agent=?"
+	if v {
+		sql = "INSERT OR IGNORE INTO agent_pause VALUES(?)"
+	}
+	_, err := s.db.ExecContext(ctx, sql, id)
+	return err
+}
 
 // OpenSQLite opens (creating if needed) the database at path and prepares the schema.
 func OpenSQLite(ctx context.Context, path string) (*SQLiteStore, error) {
@@ -209,6 +224,9 @@ func (s *SQLiteStore) ListJobs(ctx context.Context, f Filter) ([]domain.Job, err
 		where = append(where, cond)
 		args = append(args, v)
 	}
+	if f.QueueAgent != "" {
+		add("json_extract(doc,'$.queue_agent') = ?", f.QueueAgent)
+	}
 	if f.ClientID != "" {
 		add("client_id = ?", f.ClientID)
 	}
@@ -243,11 +261,19 @@ func (s *SQLiteStore) ListJobs(ctx context.Context, f Filter) ([]domain.Job, err
 			args = append(args, id)
 		}
 	}
-	q := `SELECT ` + jobColumns + ` FROM jobs`
+	columns := jobColumns
+	if f.MetadataOnly {
+		columns = "X'', '', doc"
+	}
+	q := `SELECT ` + columns + ` FROM jobs`
 	if len(where) > 0 {
 		q += " WHERE " + strings.Join(where, " AND ")
 	}
-	q += " ORDER BY queued_at DESC, seq DESC"
+	if f.OldestFirst {
+		q += " ORDER BY queued_at ASC, seq ASC"
+	} else {
+		q += " ORDER BY queued_at DESC, seq DESC"
+	}
 	// An id list keeps the caller's order (as the memory store does), so it is
 	// limited after reordering, not in SQL.
 	if f.Limit > 0 && len(ids) == 0 {

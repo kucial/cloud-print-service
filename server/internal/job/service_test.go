@@ -243,6 +243,8 @@ func TestCancelQueuedJob(t *testing.T) {
 	if got.State != domain.JobCancelled {
 		t.Fatalf("state = %s, want cancelled", got.State)
 	}
+	// Wait until the worker owns the first job before exercising in-flight cancellation.
+	waitState(t, h.svc, first.ID, domain.JobSending)
 	// Cancelling in-flight work is a request, not an error.
 	if _, err := h.svc.Cancel(context.Background(), "erp", first.ID); err != nil {
 		t.Fatalf("cancelling an in-flight job: %v", err)

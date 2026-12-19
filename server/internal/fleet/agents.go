@@ -19,14 +19,15 @@ import (
 // Agents register and push status over HTTP. The server connects back to each
 // printer listener using the credential bound to the winning registry claim.
 type Agent struct {
-	ID        string    `json:"id"`
-	Site      string    `json:"site"`
-	Hostname  string    `json:"hostname"`
-	OS        string    `json:"os"`
-	Version   string    `json:"version"`
-	AgentAddr string    `json:"agent_addr"`
-	LastSeen  time.Time `json:"last_seen"`
-	Printers  []string  `json:"printers"`
+	LocalQueue bool      `json:"local_queue,omitempty"`
+	ID         string    `json:"id"`
+	Site       string    `json:"site"`
+	Hostname   string    `json:"hostname"`
+	OS         string    `json:"os"`
+	Version    string    `json:"version"`
+	AgentAddr  string    `json:"agent_addr"`
+	LastSeen   time.Time `json:"last_seen"`
+	Printers   []string  `json:"printers"`
 }
 
 // AgentRegistry tracks enrolled agents and routes their reports into the fleet Registry.
@@ -64,6 +65,12 @@ func (ar *AgentRegistry) Register(p agentapi.RegisterRequest, credential string)
 			return Agent{}, fmt.Errorf("unsupported agent driver %q", ap.Driver)
 		}
 		pr := PrinterFromAgent(ap)
+		if ap.LocalQueue {
+			if pr.Driver != printer.DriverWinSpool {
+				return Agent{}, fmt.Errorf("local queue requires Windows spooler")
+			}
+			pr.QueueAgent = p.AgentID
+		}
 		pr.Enabled = true // an agent only reports printers it can serve
 		if pr.Site == "" {
 			pr.Site = p.Site
@@ -99,6 +106,13 @@ func (ar *AgentRegistry) Register(p agentapi.RegisterRequest, credential string)
 	a.ID, a.Site, a.Hostname, a.OS, a.Version, a.AgentAddr = p.AgentID, p.Site, p.Hostname, p.OS, p.Version, p.AgentAddr
 	a.LastSeen = time.Now().UTC()
 	sort.Strings(ids)
+	a.LocalQueue = false
+	for _, pr := range printers {
+		if pr.QueueAgent != "" {
+			a.LocalQueue = true
+			break
+		}
+	}
 	a.Printers = ids
 	out := *a
 	ar.mu.Unlock()
@@ -224,7 +238,8 @@ var _ = context.Background
 // stay zero: the manager fills them once the printer is synced.
 func PrinterFromAgent(p agentapi.Printer) domain.Printer {
 	return domain.Printer{
-		PrinterID: p.PrinterID, Name: p.Name, Site: p.Site, Model: p.Model, Driver: p.Driver,
+		LocalQueue: p.LocalQueue,
+		PrinterID:  p.PrinterID, Name: p.Name, Site: p.Site, Model: p.Model, Driver: p.Driver,
 		Host: p.Host, Port: p.Port, Enabled: p.Enabled, Remark: p.Remark, CustomLabel: p.CustomLabel,
 		Kind: p.Kind, Formats: p.Formats, DeviceID1284: p.DeviceID1284,
 

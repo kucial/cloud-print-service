@@ -37,6 +37,13 @@ var (
 // up the tray, service control handler, or a different queue indefinitely.
 func init() {
 	submitWindows = runSpoolChild
+	spoolReady = windowsQueueReady
+	if len(os.Args) == 3 && os.Args[1] == "--internal-cps-idle" {
+		if idleQueue(os.Args[2]) {
+			os.Exit(0)
+		}
+		os.Exit(1)
+	}
 	if len(os.Args) == 4 && os.Args[1] == "--internal-cps-raw" {
 		result := agentapi.SpoolResult{Rejected: true, Error: "invalid RAW document"}
 		data, err := io.ReadAll(io.LimitReader(os.Stdin, agentapi.MaxSpoolBytes+1))
@@ -48,6 +55,39 @@ func init() {
 		}
 		os.Exit(0)
 	}
+}
+
+// Query the Windows queue only. No USB probe, reset or cancellation.
+func idleQueue(name string) bool {
+	queue, err := installedQueue(name)
+	if err != nil {
+		return false
+	}
+	ptr, err := windows.UTF16PtrFromString(queue)
+	if err != nil {
+		return false
+	}
+	var h windows.Handle
+	ok, _, _ := openPrinter.Call(uintptr(unsafe.Pointer(ptr)), uintptr(unsafe.Pointer(&h)), 0)
+	if ok == 0 {
+		return false
+	}
+	defer closePrinter.Call(uintptr(h))
+	var needed, count uint32
+	// With no buffer EnumJobs succeeds only if there is no job to return.
+	ok, _, _ = spoolDLL.NewProc("EnumJobsW").Call(uintptr(h), 0, 1, 1, 0, 0, uintptr(unsafe.Pointer(&needed)), uintptr(unsafe.Pointer(&count)))
+	return ok != 0 && needed == 0 && count == 0
+}
+func windowsQueueReady(ctx context.Context, queue string) bool {
+	exe, err := os.Executable()
+	if err != nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, exe, "--internal-cps-idle", queue)
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	return cmd.Run() == nil
 }
 
 func runSpoolChild(ctx context.Context, queue, id string, data []byte) agentapi.SpoolResult {

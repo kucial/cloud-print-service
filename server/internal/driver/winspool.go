@@ -15,6 +15,9 @@ import (
 
 func init() {
 	Register(printer.DriverWinSpool, func(p domain.Printer, o Options) (Driver, error) {
+		if p.QueueAgent != "" {
+			return &winSpool{}, nil
+		} // Outbound-only queues must never dial a printer port.
 		return &winSpool{addr: net.JoinHostPort(p.Host, strconv.Itoa(p.Port)), opts: o}, nil
 	})
 }

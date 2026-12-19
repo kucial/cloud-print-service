@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useApp } from '../context/AppContext';
 import { useI18n } from '../i18n/context';
+import { AgentQueue } from './AgentQueue';
 import { api } from '../api';
 import { useToast } from '../components/Toast';
 import { copyText } from '../components/CopyButton';
@@ -13,6 +14,7 @@ export const AgentsView: React.FC = () => {
   const { agents, refreshAgents } = useApp();
   const { t } = useI18n();
   const { toast } = useToast();
+  const [selected, select] = useState('');
   const [loading, setLoading] = useState(false);
   const [enrolling, setEnrolling] = useState(false);
 
@@ -108,8 +110,12 @@ export const AgentsView: React.FC = () => {
                     </td>
                     <td className="text-muted text-sm"><RelativeTime iso={a.last_seen} /></td>
                     <td>
-                      <button
-                        className="btn btn-xs btn-danger"
+                      {a.local_queue && <button
+                        className="btn btn-xs btn-secondary"
+                        onClick={() => select(selected === a.id ? '' : a.id)}
+                        aria-expanded={selected === a.id}
+                      >{t('agent_queue')}</button>}
+                      <button className="btn btn-xs btn-danger"
                         onClick={() => handleRemove(a.id)}
                         title={t('btn_remove')}
                       >
@@ -133,6 +139,7 @@ export const AgentsView: React.FC = () => {
           </tbody>
         </table>
       </div>
+      {selected && <AgentQueue key={selected} id={selected} />}
 
       {enrolling && <EnrollModal onClose={() => { setEnrolling(false); refreshAgents(); }} />}
     </div>

@@ -31,6 +31,7 @@ func PrinterStatusPath(agentID, printerID string) string {
 // capabilities. Live fields (usable, queue depth, cached status) are the server's to
 // compute and are deliberately absent. JSON names match the server's printer model.
 type Printer struct {
+	LocalQueue  bool   `json:"local_queue,omitempty"`
 	PrinterID   string `json:"printer_id"`
 	Name        string `json:"name"`
 	Site        string `json:"site"`

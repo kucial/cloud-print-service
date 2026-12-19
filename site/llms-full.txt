@@ -171,3 +171,8 @@ cp server/config.example.json config.json && go run ./server/cmd/cps -config con
 ```
 
 The example config points `sim-pack-01` at the virtual printer. Fault injection: `POST http://localhost:19200/control` with `{"state":"media_out"}`, `{"offline":true}`, `{"close_on_print":true}`, `{"state":"always_printing"}` (jobs end `sent_unknown`).
+
+
+## Outbound Windows print queue
+
+With an updated server, enable `local_queue: true` with the Windows spooler backend. All printers share one outbound HTTP(S) connection to the configured server port. No inbound TCP 19100 listener is needed in this mode. See docs/AGENT-QUEUE.md for buffering, cancellation and recovery.

@@ -269,6 +269,9 @@ func TestUSBRescanPicksUpLatePrinterWithoutDisturbingServed(t *testing.T) {
 		a.shutdown()
 	})
 
+	// Let Windows assign ephemeral test listeners even when a real agent is running.
+	a.cfg.BasePort = 0
+	a.nextPort = 0
 	// Initial scan finds only p1 (p2 times out).
 	bs := usbBackends(ctx, log)
 	if len(bs) != 1 {

@@ -289,8 +289,7 @@ func RequireEnroll(next http.HandlerFunc) http.HandlerFunc {
 }
 
 // RequireAgent gates the edge-agent surface. Agent credentials are a separate token class
-// (kind=agent): they may register and report status, nothing else — an agent that could
-// dispatch a job or read business data would be a much bigger blast radius than it needs.
+// (kind=agent). Queue sync additionally checks the durable token and printer owner.
 func RequireAgent(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		c := ClientFrom(r.Context())

@@ -57,13 +57,15 @@ type MockCfg struct {
 
 // Printer is both the declared spec and the live view of a printer.
 type Printer struct {
-	PrinterID string `json:"printer_id"`
-	Name      string `json:"name"`
-	Site      string `json:"site"`
-	Model     string `json:"model"`
-	Driver    string `json:"driver"`
-	Host      string `json:"host"`
-	Port      int    `json:"port"`
+	LocalQueue bool   `json:"local_queue,omitempty"`
+	QueueAgent string `json:"-"`
+	PrinterID  string `json:"printer_id"`
+	Name       string `json:"name"`
+	Site       string `json:"site"`
+	Model      string `json:"model"`
+	Driver     string `json:"driver"`
+	Host       string `json:"host"`
+	Port       int    `json:"port"`
 	// Path is the IPP resource path (e.g. "ipp/print"); other drivers ignore it.
 	Path        string `json:"path,omitempty"`
 	Enabled     bool   `json:"enabled"`
@@ -341,6 +343,12 @@ func (p *Printer) Normalize() {
 type JobState string
 
 const (
+	JobAgentQueued   JobState = "agent_queued"
+	JobDispatching   JobState = "dispatching"
+	JobCancelPending JobState = "cancel_pending"
+)
+
+const (
 	// JobQueued: Job was accepted, validated, and placed in the per-printer FIFO queue.
 	JobQueued JobState = "queued"
 
@@ -376,6 +384,9 @@ func (s JobState) Terminal() bool {
 
 // Job is one dispatch of one payload to one printer.
 type Job struct {
+	QueueAgent          string            `json:"queue_agent,omitempty"`
+	CancelActor         string            `json:"cancelled_by,omitempty"`
+	CancelReason        string            `json:"cancel_reason,omitempty"`
 	ID                  string            `json:"job_id"`
 	ClientID            string            `json:"client_id"`
 	ExternalID          string            `json:"external_id"`

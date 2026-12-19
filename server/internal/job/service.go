@@ -3,6 +3,7 @@ package job
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -105,12 +106,13 @@ type workerHandle struct {
 // Service owns dispatch. One worker goroutine per printer gives FIFO ordering per
 // device and independent failure domains per device.
 type Service struct {
-	cfg Config
-	st  store.Store
-	mgr *fleet.Manager
-	bus *observ.Bus
-	log *slog.Logger
-	met *observ.Registry
+	queueMu sync.Mutex
+	cfg     Config
+	st      store.Store
+	mgr     *fleet.Manager
+	bus     *observ.Bus
+	log     *slog.Logger
+	met     *observ.Registry
 
 	mu      sync.Mutex
 	queues  map[string]chan string
@@ -359,6 +361,22 @@ func (s *Service) Submit(ctx context.Context, req SubmitRequest) (*domain.Job, b
 		return nil, false, err
 	}
 
+	// Bound the server-side backlog as well as the agent's on-disk FIFO.
+	spec := p.Spec()
+	if owner := spec.QueueAgent; owner != "" {
+		if len(payload) > 32<<20 {
+			return nil, false, fmt.Errorf("%w: %w", ErrInvalidRequest, ErrPayloadTooLarge)
+		}
+		s.queueMu.Lock()
+		defer s.queueMu.Unlock()
+		waiting, err := s.st.ListJobs(ctx, store.Filter{QueueAgent: owner, PrinterID: req.PrinterID, State: string(domain.JobQueued), Limit: s.cfg.QueueSize, MetadataOnly: true})
+		if err != nil {
+			return nil, false, err
+		}
+		if len(waiting) >= s.cfg.QueueSize {
+			return nil, false, ErrQueueFull
+		}
+	}
 	var meta map[string]string
 	if len(req.Meta) > 0 || req.RequestID != "" {
 		meta = make(map[string]string, len(req.Meta)+1)
@@ -376,7 +394,8 @@ func (s *Service) Submit(ctx context.Context, req SubmitRequest) (*domain.Job, b
 		ClientID:       req.ClientID,
 		ExternalID:     externalID,
 		PrinterID:      req.PrinterID,
-		WindowsSpooler: p.Spec().Driver == printer.DriverWinSpool,
+		QueueAgent:     spec.QueueAgent,
+		WindowsSpooler: spec.Driver == printer.DriverWinSpool,
 		State:          domain.JobQueued,
 		StateDetail:    "Job accepted and queued in per-printer FIFO queue",
 		StatusMessage:  "Queued for dispatch",
@@ -393,6 +412,9 @@ func (s *Service) Submit(ctx context.Context, req SubmitRequest) (*domain.Job, b
 		IdempotencyKey: req.IdempotencyKey,
 		QueuedAt:       time.Now().UTC(),
 	}
+	if job.QueueAgent != "" {
+		job.ID = "job_" + rand.Text()
+	} // Independent of store sequence resets on restored servers.
 	if err := s.st.CreateJob(ctx, job); err != nil {
 		// Lost a race with a concurrent submit: check payload/copies before replaying.
 		if existing, gerr := s.st.GetByExternal(ctx, req.ClientID, externalID); gerr == nil {
@@ -499,6 +521,9 @@ func resolvePayload(req SubmitRequest, max int64) ([]byte, error) {
 }
 
 func (s *Service) enqueue(ctx context.Context, j *domain.Job) error {
+	if j.QueueAgent != "" {
+		return nil
+	} // Pulled directly from the persistent store.
 	s.mu.Lock()
 	q, ok := s.queues[j.PrinterID]
 	if !ok {
@@ -602,7 +627,10 @@ func (s *Service) execute(ctx context.Context, printerID, jobID string) {
 		return
 	}
 
-	if j.WindowsSpooler != (p.Spec().Driver == printer.DriverWinSpool) {
+	if j.QueueAgent != "" {
+		return
+	}
+	if j.QueueAgent != p.Spec().QueueAgent || j.WindowsSpooler != (p.Spec().Driver == printer.DriverWinSpool) {
 		s.failQueued(loadCtx, j, "printer backend changed while queued")
 		return
 	}
@@ -987,6 +1015,9 @@ func (s *Service) Cancel(ctx context.Context, clientID, id string) (*domain.Job,
 	j, err := s.Get(ctx, clientID, id)
 	if err != nil {
 		return nil, err
+	}
+	if j.QueueAgent != "" {
+		return s.CancelLocal(ctx, j.QueueAgent, id, clientID, "")
 	}
 	switch j.State {
 	case domain.JobQueued:

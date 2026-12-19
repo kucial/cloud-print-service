@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -21,8 +22,9 @@ import (
 )
 
 // agent is the running process: backends for local printers, one TCP listener per
-// printer, and a registration/heartbeat loop to the server.
+// printer in legacy mode. Local queue mode shares the outbound HTTP transport.
 type agent struct {
+	local   *localQueue
 	cfg     Config
 	cfgPath string
 	log     *slog.Logger
@@ -166,6 +168,16 @@ func (p *localPrinter) query(ctx context.Context, cmd string) (string, error) {
 // Run starts everything and blocks until ctx is cancelled.
 func (a *agent) Run(ctx context.Context) {
 	a.ctx = ctx
+	if a.cfg.LocalQueue {
+		q, err := openLocal(a.cfgPath, a.cfg)
+		if err != nil {
+			a.log.Error("open local queue", "err", err)
+			a.setStatus(phaseError, err)
+			return
+		}
+		a.local = q
+		defer q.db.Close()
+	}
 	a.setStatus(phaseStarting, nil)
 	a.mu.Lock()
 	a.printers = map[string]*localPrinter{}
@@ -184,6 +196,10 @@ func (a *agent) Run(ctx context.Context) {
 		}
 	}
 
+	if a.local != nil {
+		waitWorkers := a.startQueueWorkers(ctx)
+		defer waitWorkers()
+	}
 	a.registerAndHeartbeat(ctx)
 
 	<-ctx.Done()
@@ -267,15 +283,22 @@ func (a *agent) addBackend(ctx context.Context, b Backend) bool {
 			a.nextPort = a.cfg.BasePort
 		}
 		port = a.nextPort
-		a.nextPort++
+		if port != 0 {
+			a.nextPort++
+		}
 		a.mu.Unlock()
 	}
 
-	ln, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
-	if err != nil {
-		a.log.Error("cannot listen for the server", "port", port, "err", err)
-		_ = sink.Close()
-		return false
+	var ln net.Listener
+	if a.local == nil {
+		ln, err = net.Listen("tcp", fmt.Sprintf(":%d", port))
+		if err != nil {
+			a.log.Error("cannot listen for the server", "port", port, "err", err)
+			_ = sink.Close()
+			return false
+		}
+	} else {
+		port = 0
 	}
 	model := b.Name()
 	if m, ok := b.(interface{ Model() string }); ok && m.Model() != "" {
@@ -288,7 +311,7 @@ func (a *agent) addBackend(ctx context.Context, b Backend) bool {
 	}
 	p := &localPrinter{
 		Printer: agentapi.Printer{
-			PrinterID: id, Name: model, Site: a.cfg.Site,
+			LocalQueue: a.local != nil, PrinterID: id, Name: model, Site: a.cfg.Site,
 			Driver: prof.Driver, Kind: prof.Kind, Formats: prof.Formats,
 			DeviceID1284: id1284,
 			Host:         a.cfg.Host, Port: port, Enabled: true, Model: model,
@@ -301,6 +324,10 @@ func (a *agent) addBackend(ctx context.Context, b Backend) bool {
 	}
 	a.printers[id] = p
 	a.mu.Unlock()
+	if a.local != nil {
+		a.log.Info("outbound queue ready", "printer_id", id)
+		return true
+	}
 	a.log.Info("serving printer", "printer_id", id, "backend", b.Name(), "kind", prof.Kind,
 		"listen", fmt.Sprintf("%s:%d", a.cfg.Host, port))
 	a.acceptWG.Add(1)
@@ -892,6 +919,16 @@ func (a *agent) post(ctx context.Context, path string, payload any, out any) err
 		return &httpStatusError{path: path, code: resp.StatusCode, body: readAllLimited(resp)}
 	}
 	if out != nil {
+		if path == agentapi.QueuePath {
+			if resp.StatusCode != 200 {
+				return fmt.Errorf("queue sync HTTP %d", resp.StatusCode)
+			}
+			raw, err := io.ReadAll(io.LimitReader(resp.Body, 46<<20))
+			if err != nil {
+				return err
+			}
+			return json.Unmarshal(raw, out)
+		}
 		return jsonUnmarshal(resp.Body, out)
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
@@ -940,11 +977,19 @@ func newAgent(cfg Config, cfgPath string, log *slog.Logger) (*agent, error) {
 	if _, err := url.Parse(cfg.ServerURL); err != nil {
 		return nil, fmt.Errorf("server_url %q: %w", cfg.ServerURL, err)
 	}
+	cli := &http.Client{Timeout: 20 * time.Second}
+	if cfg.LocalQueue {
+		tr := http.DefaultTransport.(*http.Transport).Clone()
+		tr.MaxConnsPerHost = 1
+		tr.MaxIdleConnsPerHost = 1
+		cli.Transport = tr
+		cli.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	}
 	return &agent{
 		cfg:     cfg,
 		cfgPath: cfgPath,
 		log:     log,
-		cli:     &http.Client{Timeout: 20 * time.Second},
+		cli:     cli,
 		status:  agentStatus{Phase: phaseStarting},
 	}, nil
 }

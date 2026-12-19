@@ -545,7 +545,7 @@ paths:
           in: query
           schema:
             type: string
-            enum: [queued, sending, printed, spooled, sent_unknown, failed, cancelled]
+            enum: [queued, agent_queued, cancel_pending, dispatching, sending, printed, spooled, sent_unknown, failed, cancelled]
         - name: external_id
           in: query
           schema:
@@ -730,7 +730,7 @@ paths:
       tags:
         - Print Jobs
       summary: Cancel Job
-      description: Aborts a queued or in-flight job.
+      description: Cancel a waiting job. Windows dispatch grants cannot be revoked.
       security:
         - BearerAuth: []
       parameters:
@@ -742,6 +742,8 @@ paths:
       responses:
         '200':
           description: Job cancelled
+        '202':
+          description: Waiting for local cancellation receipt
         '409':
           description: Job already terminal (cannot be cancelled)
 
@@ -1582,6 +1584,336 @@ paths:
               schema:
                 type: string
 
+  /admin/agents/{agent_id}/queue:
+    get:
+      tags:
+        - Agent queue
+      summary: List active jobs on the server and agent
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: agent_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  agent_id:
+                    type: string
+                  paused:
+                    type: boolean
+                  count:
+                    type: integer
+                  bytes:
+                    type: integer
+                  counts:
+                    type: object
+                    additionalProperties:
+                      type: integer
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Job"
+        "403":
+          description: Administrator required
+        "409":
+          description: State or ownership conflict
+  /admin/agents/{agent_id}/queue/stats:
+    get:
+      tags:
+        - Agent queue
+      summary: Show counts and payload bytes by agent
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: agent_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  agent_id:
+                    type: string
+                  paused:
+                    type: boolean
+                  count:
+                    type: integer
+                  bytes:
+                    type: integer
+                  counts:
+                    type: object
+                    additionalProperties:
+                      type: integer
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Job"
+        "403":
+          description: Administrator required
+        "409":
+          description: State or ownership conflict
+  /admin/agents/{agent_id}/queue/{job_id}:
+    get:
+      tags:
+        - Agent queue
+      summary: Inspect an agent job
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: agent_id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: job_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Job"
+        "403":
+          description: Administrator required
+        "404":
+          description: Unknown job for this agent
+        "409":
+          description: State or ownership conflict
+  /admin/agents/{agent_id}/queue/pause:
+    post:
+      tags:
+        - Agent queue
+      summary: Stop new dispatch grants and continue buffering
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: agent_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  agent_id:
+                    type: string
+                  paused:
+                    type: boolean
+                  count:
+                    type: integer
+                  bytes:
+                    type: integer
+                  counts:
+                    type: object
+                    additionalProperties:
+                      type: integer
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Job"
+        "403":
+          description: Administrator required
+        "409":
+          description: State or ownership conflict
+  /admin/agents/{agent_id}/queue/resume:
+    post:
+      tags:
+        - Agent queue
+      summary: Resume dispatch grants
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: agent_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  agent_id:
+                    type: string
+                  paused:
+                    type: boolean
+                  count:
+                    type: integer
+                  bytes:
+                    type: integer
+                  counts:
+                    type: object
+                    additionalProperties:
+                      type: integer
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Job"
+        "403":
+          description: Administrator required
+        "409":
+          description: State or ownership conflict
+  /admin/agents/{agent_id}/queue/{job_id}/cancel:
+    post:
+      tags:
+        - Agent queue
+      summary: Cancel before Windows dispatch authorization
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: agent_id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: job_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Job"
+        "202":
+          description: Dispatch blocked, awaiting agent receipt
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Job"
+        "403":
+          description: Administrator required
+        "404":
+          description: Unknown job for this agent
+        "409":
+          description: State or ownership conflict
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+                  maxLength: 512
+  /agents/queue/sync:
+    post:
+      tags:
+        - Agent queue
+      summary: Synchronize one queue over the shared outbound connection
+      security:
+        - BearerAuth: []
+      parameters: []
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  delivery:
+                    type: object
+                    properties:
+                      job_id:
+                        type: string
+                      format:
+                        type: string
+                      data:
+                        type: string
+                        format: byte
+                  stored:
+                    type: array
+                    items:
+                      type: string
+                  granted:
+                    type: string
+                  cancel:
+                    type: array
+                    items:
+                      type: string
+                  ack:
+                    type: array
+                    items:
+                      type: string
+                  uncertain:
+                    type: string
+        "403":
+          description: Durable agent credential required
+        "409":
+          description: State or ownership conflict
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                agent_id:
+                  type: string
+                printer_id:
+                  type: string
+                capacity:
+                  type: integer
+                  minimum: 0
+                  maximum: 33554432
+                pending:
+                  type: array
+                  items:
+                    type: string
+                  maxItems: 1
+                claim:
+                  type: string
+                results:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      job_id:
+                        type: string
+                      state:
+                        type: string
+                        enum:
+                          - cancelled
+                          - failed
+                          - spooled
+                          - sent_unknown
+                      spooler_job_id:
+                        type: integer
+                  maxItems: 64
+              required:
+                - agent_id
+                - printer_id
+
 components:
   securitySchemes:
     BearerAuth:
@@ -1593,6 +1925,7 @@ components:
     Printer:
       type: object
       properties:
+        local_queue: {"type":"boolean","description":"Pull Windows jobs over the agent connection without an inbound listener"}
         printer_id:
           type: string
         name:
@@ -1852,6 +2185,9 @@ components:
     Job:
       type: object
       properties:
+        queue_agent: {type: string}
+        cancelled_by: {type: string}
+        cancel_reason: {type: string}
         job_id:
           type: string
         client_id:
@@ -1868,7 +2204,7 @@ components:
           description: What the client sent, when CPS converted it (e.g. pdf for a receipt sent as escpos).
         state:
           type: string
-          enum: [queued, sending, printed, spooled, sent_unknown, failed, cancelled]
+          enum: [queued, agent_queued, cancel_pending, dispatching, sending, printed, spooled, sent_unknown, failed, cancelled]
           description: |
             Lifecycle position of the dispatch job:
             - `queued`: Accepted by CPS, placed in per-printer FIFO queue.
@@ -1877,6 +2213,7 @@ components:
             - `spooled`: Windows accepted the complete RAW job. Physical output remains unknown. Windows spooler jobs never reach `printed`.
             - `sent_unknown`: Physical outcome unknown after dispatch or interruption. Includes missing status and idle-only replies. Never retry automatically. An operator must check the output before resolving.
             - `failed`: Submission failed. If submission_uncertain or partial_write is true, check the queue and output before resubmitting.
+            Agent queue states are agent_queued (durably stored), cancel_pending (waiting for the agent), and dispatching (granted).
             - `cancelled`: Cancelled by operator while waiting in queue before transmission started.
         windows_spooler:
           type: boolean

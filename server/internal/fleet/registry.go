@@ -105,7 +105,7 @@ func (r *Registry) upsert(source, sourceRef string, p domain.Printer, key [32]by
 	if !ok {
 		return fmt.Errorf("fleet: unknown source %q", source)
 	}
-	if p.Port == 0 && source != SourceConfig {
+	if p.Port == 0 && source != SourceConfig && p.QueueAgent == "" {
 		return fmt.Errorf("fleet: %s: port is required", p.PrinterID)
 	}
 	r.mu.Lock()

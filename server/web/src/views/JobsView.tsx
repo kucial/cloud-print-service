@@ -64,9 +64,9 @@ export const JobsView: React.FC = () => {
   const handleCancel = async (jobId: string) => {
     setCancellingId(jobId);
     try {
-      await api.cancelJob(jobId);
+      const result = await api.cancelJob(jobId);
       await refreshJobs();
-      toast(t('job_cancelled', { id: jobId }), 'success');
+      toast(result.state === 'cancel_pending' ? t('state_cancel_pending') : t('job_cancelled', { id: jobId }), 'success');
     } catch (e: any) {
       toast(e.message || 'Failed to cancel job', 'error');
     } finally {
@@ -130,6 +130,9 @@ export const JobsView: React.FC = () => {
           <option value="">{t('all_states')}</option>
           <option value="queued">{t('state_queued')}</option>
           <option value="sending">{t('state_sending')}</option>
+          <option value="agent_queued">{t('state_agent_queued')}</option>
+          <option value="cancel_pending">{t('state_cancel_pending')}</option>
+          <option value="dispatching">{t('state_dispatching')}</option>
           <option value="spooled">{t('state_spooled')}</option>
           <option value="printed">{t('state_printed')}</option>
           <option value="sent_unknown">{t('state_sent_unknown')}</option>
@@ -166,7 +169,7 @@ export const JobsView: React.FC = () => {
           <tbody>
             {filteredJobs.length > 0 ? (
               filteredJobs.map((j) => {
-                const canCancel = j.state === 'queued' || (j.state === 'sending' && !j.windows_spooler);
+                const canCancel = j.state === 'queued' || j.state === 'agent_queued' || (j.state === 'sending' && !j.windows_spooler);
                 return (
                   <tr key={j.job_id}>
                     <td className="font-mono font-medium">

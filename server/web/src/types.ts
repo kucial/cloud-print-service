@@ -99,7 +99,7 @@ export interface Job {
   client_id: string;
   external_id: string;
   printer_id: string;
-  state: 'queued' | 'sending' | 'printed' | 'spooled' | 'sent_unknown' | 'failed' | 'cancelled';
+  state: 'queued' | 'agent_queued' | 'dispatching' | 'cancel_pending' | 'sending' | 'printed' | 'spooled' | 'sent_unknown' | 'failed' | 'cancelled';
   windows_spooler?: boolean;
   spooler_job_id?: number;
   submission_uncertain?: boolean;
@@ -130,6 +130,7 @@ export interface JobAttempt {
 }
 
 export interface Agent {
+  local_queue?: boolean;
   id: string;
   site: string;
   hostname: string;

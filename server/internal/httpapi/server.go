@@ -116,6 +116,7 @@ func (s *Server) Handler() http.Handler {
 	apiMux.HandleFunc("GET /api/v1/admin/debug/summary", RequireAdmin(s.debugSummary))
 
 	// --- agent (edge) surface: scope-limited, never dispatches ----------------------
+	s.queueRoutes(apiMux)
 	apiMux.HandleFunc("POST /api/v1/agents/register", RequireAgent(s.agentRegister))
 	apiMux.HandleFunc("POST /api/v1/agents/heartbeat", RequireAgent(s.agentHeartbeat))
 	apiMux.HandleFunc("POST /api/v1/agents/token/refresh", RequireAgent(s.agentTokenRefresh))
@@ -608,6 +609,10 @@ func (s *Server) cancelJob(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeErr(w, http.StatusNotFound, "job_not_found", err.Error())
+		return
+	}
+	if j.State == domain.JobCancelPending {
+		writeJSON(w, http.StatusAccepted, j)
 		return
 	}
 	writeJSON(w, http.StatusOK, j)

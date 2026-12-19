@@ -27,14 +27,17 @@ var (
 
 // Filter is the query shape for List.
 type Filter struct {
-	ClientID   string
-	PrinterID  string
-	State      string
-	ExternalID string
-	IDs        []string
-	From       *time.Time
-	To         *time.Time
-	Limit      int
+	OldestFirst  bool
+	MetadataOnly bool
+	QueueAgent   string
+	ClientID     string
+	PrinterID    string
+	State        string
+	ExternalID   string
+	IDs          []string
+	From         *time.Time
+	To           *time.Time
+	Limit        int
 }
 
 // Stats summarizes store size and row counts for /metrics and support diagnostics.
@@ -50,6 +53,8 @@ type Stats struct {
 // Store is the persistence boundary. SQLite (one file) is the default; Memory is for
 // tests and demos and loses everything on restart.
 type Store interface {
+	QueuePaused(context.Context, string) (bool, error)
+	SetQueuePaused(context.Context, string, bool) error
 	CreateJob(ctx context.Context, j *domain.Job) error
 	GetJob(ctx context.Context, id string) (*domain.Job, error)
 	GetByExternal(ctx context.Context, clientID, externalID string) (*domain.Job, error)
@@ -76,12 +81,28 @@ type Store interface {
 
 // MemoryStore is a process-local store: correct for MVP/demo, restart loses history.
 type MemoryStore struct {
+	paused    map[string]bool
 	mu        sync.RWMutex
 	jobs      map[string]*domain.Job
 	byExt     map[string]string // "clientID\x00externalID" -> job id
 	attempts  map[string][]domain.Attempt
 	overrides map[string]json.RawMessage
 	seq       int64
+}
+
+func (s *MemoryStore) QueuePaused(ctx context.Context, id string) (bool, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.paused[id], nil
+}
+func (s *MemoryStore) SetQueuePaused(ctx context.Context, id string, v bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.paused == nil {
+		s.paused = map[string]bool{}
+	}
+	s.paused[id] = v
+	return nil
 }
 
 func NewMemoryStore() *MemoryStore {
@@ -209,6 +230,9 @@ func (s *MemoryStore) ListJobs(ctx context.Context, f Filter) ([]domain.Job, err
 			if !ok {
 				continue
 			}
+			if f.QueueAgent != "" && j.QueueAgent != f.QueueAgent {
+				continue
+			}
 			if f.ClientID != "" && j.ClientID != f.ClientID {
 				continue
 			}
@@ -237,6 +261,9 @@ func (s *MemoryStore) ListJobs(ctx context.Context, f Filter) ([]domain.Job, err
 	}
 
 	for _, j := range s.jobs {
+		if f.QueueAgent != "" && j.QueueAgent != f.QueueAgent {
+			continue
+		}
 		if f.ClientID != "" && j.ClientID != f.ClientID {
 			continue
 		}
@@ -259,7 +286,23 @@ func (s *MemoryStore) ListJobs(ctx context.Context, f Filter) ([]domain.Job, err
 	}
 	s.mu.RUnlock()
 
-	sort.Slice(out, func(a, b int) bool { return out[a].QueuedAt.After(out[b].QueuedAt) })
+	sort.Slice(out, func(a, b int) bool {
+		if out[a].QueuedAt.Equal(out[b].QueuedAt) {
+			if f.OldestFirst {
+				return out[a].ID < out[b].ID
+			}
+			return out[a].ID > out[b].ID
+		}
+		if f.OldestFirst {
+			return out[a].QueuedAt.Before(out[b].QueuedAt)
+		}
+		return out[a].QueuedAt.After(out[b].QueuedAt)
+	})
+	if f.MetadataOnly {
+		for i := range out {
+			out[i].Payload = ""
+		}
+	}
 	if f.Limit > 0 && len(out) > f.Limit {
 		out = out[:f.Limit]
 	}

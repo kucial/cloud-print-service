@@ -100,6 +100,12 @@ func (s *Server) agentRegister(w http.ResponseWriter, r *http.Request) {
 	}
 
 	out["agent"] = agent
+	for _, pr := range p.Printers {
+		if pr.LocalQueue {
+			out["note"] = "Agent pulls queued documents over authenticated HTTP"
+			break
+		}
+	}
 	writeJSON(w, http.StatusOK, out)
 }
 

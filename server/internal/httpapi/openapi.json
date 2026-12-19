@@ -209,9 +209,7 @@
         "description": "Update user-editable attributes (display name, site, custom label, remark, roll size). Admin only.",
         "security": [
           {
-            "BearerAuth": [
-
-            ]
+            "BearerAuth": []
           }
         ],
         "parameters": [
@@ -400,9 +398,7 @@
         "description": "Prints a built-in test page for the printer's kind: an alignment label (ZPL),\na receipt with Chinese text, a QR code, a barcode and a cut (ESC/POS), or an\nA4 page with a border and rulers (PDF, or PCL). Admin only.\n",
         "security": [
           {
-            "BearerAuth": [
-
-            ]
+            "BearerAuth": []
           }
         ],
         "parameters": [
@@ -434,9 +430,7 @@
         "description": "Probes printer for model, serial, and firmware revision. Admin only.",
         "security": [
           {
-            "BearerAuth": [
-
-            ]
+            "BearerAuth": []
           }
         ],
         "parameters": [
@@ -465,9 +459,7 @@
         "description": "Asks the printer how it is actually set up — identity, live status and its configuration dump (print width, label pitch, resolution, darkness, media type, offsets) — and lists warnings where that disagrees with the declared spec, such as a different roll width or resolution. Read-only: nothing is printed. Admin only.\n",
         "security": [
           {
-            "BearerAuth": [
-
-            ]
+            "BearerAuth": []
           }
         ],
         "parameters": [
@@ -665,9 +657,7 @@
         "description": "Changes the printer. `calibrate` sends ~JC: the printer feeds a few blank labels while it re-measures the label gap. `label_top` sends ^LT with ^JUS, saving a vertical print offset on the printer (positive moves printing down). `left_shift` sends ^LS with ^JUS, saving a horizontal offset (positive moves printing left; reported as LEFT POSITION in diagnostics). Refused with 409 while the printer has queued jobs or is printing. Admin only; logged.\n",
         "security": [
           {
-            "BearerAuth": [
-
-            ]
+            "BearerAuth": []
           }
         ],
         "parameters": [
@@ -756,9 +746,7 @@
         "description": "Triggers an immediate refresh of all printer status caches. Admin only.",
         "security": [
           {
-            "BearerAuth": [
-
-            ]
+            "BearerAuth": []
           }
         ],
         "responses": {
@@ -777,9 +765,7 @@
         "description": "Dispatches a ZPL print job to a target printer.\nAnchored on `(client_id, external_id)` for strict idempotency: duplicate requests return `200` with `replayed: true`.\n",
         "security": [
           {
-            "BearerAuth": [
-
-            ]
+            "BearerAuth": []
           }
         ],
         "parameters": [
@@ -803,8 +789,8 @@
           }
         },
         "responses": {
-          "202": {
-            "description": "Job accepted and queued",
+          "200": {
+            "description": "Job already submitted and replayed (idempotent deduplication)",
             "content": {
               "application/json": {
                 "schema": {
@@ -813,8 +799,8 @@
               }
             }
           },
-          "200": {
-            "description": "Job already submitted and replayed (idempotent deduplication)",
+          "202": {
+            "description": "Job accepted and queued",
             "content": {
               "application/json": {
                 "schema": {
@@ -856,9 +842,7 @@
         "description": "Queries jobs with filters. Scoped to the authenticated client.",
         "security": [
           {
-            "BearerAuth": [
-
-            ]
+            "BearerAuth": []
           }
         ],
         "parameters": [
@@ -876,6 +860,9 @@
               "type": "string",
               "enum": [
                 "queued",
+                "agent_queued",
+                "cancel_pending",
+                "dispatching",
                 "sending",
                 "printed",
                 "spooled",
@@ -925,9 +912,7 @@
         "description": "Query the status of multiple jobs in a single round trip via comma-separated IDs in the query string.",
         "security": [
           {
-            "BearerAuth": [
-
-            ]
+            "BearerAuth": []
           }
         ],
         "parameters": [
@@ -962,9 +947,7 @@
         "description": "Query the status of multiple jobs in a single round trip via JSON array payload.",
         "security": [
           {
-            "BearerAuth": [
-
-            ]
+            "BearerAuth": []
           }
         ],
         "requestBody": {
@@ -1011,9 +994,7 @@
         "description": "Send the document as the request body, without base64. The format comes from\n`?format=`, else from the Content-Type: `application/pdf`, `image/png`,\n`image/jpeg`. `application/octet-stream` or `text/plain` without `?format=`\nmeans ZPL.\n",
         "security": [
           {
-            "BearerAuth": [
-
-            ]
+            "BearerAuth": []
           }
         ],
         "parameters": [
@@ -1049,7 +1030,7 @@
                 "postscript",
                 "pwg",
                 "urf",
-              "escpr"
+                "escpr"
               ]
             }
           },
@@ -1125,9 +1106,7 @@
         "description": "Submit up to 200 jobs in one batch. Handled independently per item.",
         "security": [
           {
-            "BearerAuth": [
-
-            ]
+            "BearerAuth": []
           }
         ],
         "requestBody": {
@@ -1163,9 +1142,7 @@
         "summary": "Get Job Details",
         "security": [
           {
-            "BearerAuth": [
-
-            ]
+            "BearerAuth": []
           }
         ],
         "parameters": [
@@ -1201,12 +1178,10 @@
           "Print Jobs"
         ],
         "summary": "Cancel Job",
-        "description": "Aborts a queued or in-flight job.",
+        "description": "Cancel a waiting job. Windows dispatch grants cannot be revoked.",
         "security": [
           {
-            "BearerAuth": [
-
-            ]
+            "BearerAuth": []
           }
         ],
         "parameters": [
@@ -1223,6 +1198,9 @@
           "200": {
             "description": "Job cancelled"
           },
+          "202": {
+            "description": "Waiting for local cancellation receipt"
+          },
           "409": {
             "description": "Job already terminal (cannot be cancelled)"
           }
@@ -1238,9 +1216,7 @@
         "description": "Allows an operator to resolve a job in `sent_unknown` state after visual verification in the warehouse.\n- `resolution: printed`: Confirms the physical label was observed on the printer tray.\n- `resolution: failed`: Confirms the physical label did not print, enabling the client to safely retry.\n",
         "security": [
           {
-            "BearerAuth": [
-
-            ]
+            "BearerAuth": []
           }
         ],
         "parameters": [
@@ -1314,9 +1290,7 @@
         "summary": "Get Job Socket Retry Attempts",
         "security": [
           {
-            "BearerAuth": [
-
-            ]
+            "BearerAuth": []
           }
         ],
         "parameters": [
@@ -1345,9 +1319,7 @@
         "description": "Subscribes to Server-Sent Events for `printer.status` and `job.state` transitions.",
         "security": [
           {
-            "BearerAuth": [
-
-            ]
+            "BearerAuth": []
           }
         ],
         "parameters": [
@@ -1474,9 +1446,7 @@
         "description": "Issue a business or operator credential. The secret is returned exactly once. Admin only.",
         "security": [
           {
-            "BearerAuth": [
-
-            ]
+            "BearerAuth": []
           }
         ],
         "requestBody": {
@@ -1527,9 +1497,7 @@
         "description": "List tokens with metadata (secrets are never stored or returned). Admin only.",
         "security": [
           {
-            "BearerAuth": [
-
-            ]
+            "BearerAuth": []
           }
         ],
         "parameters": [
@@ -1556,9 +1524,7 @@
         "summary": "Revoke Token",
         "security": [
           {
-            "BearerAuth": [
-
-            ]
+            "BearerAuth": []
           }
         ],
         "parameters": [
@@ -1587,9 +1553,7 @@
         "description": "Revokes the old secret and generates a new secret with identical identity. Admin only.",
         "security": [
           {
-            "BearerAuth": [
-
-            ]
+            "BearerAuth": []
           }
         ],
         "parameters": [
@@ -1618,9 +1582,7 @@
         "description": "Returns all enrolled edge agents and their health status.",
         "security": [
           {
-            "BearerAuth": [
-
-            ]
+            "BearerAuth": []
           }
         ],
         "responses": {
@@ -1639,9 +1601,7 @@
         "description": "Deregisters an agent and removes all printers solely claimed by it. Admin only.",
         "security": [
           {
-            "BearerAuth": [
-
-            ]
+            "BearerAuth": []
           }
         ],
         "parameters": [
@@ -1670,9 +1630,7 @@
         "description": "Registers agent printers. Bootstrap exchange issues a durable credential. Both peers use this credential to authenticate and encrypt each printer connection. Upgrade the server and agent together.",
         "security": [
           {
-            "BearerAuth": [
-
-            ]
+            "BearerAuth": []
           }
         ],
         "requestBody": {
@@ -1841,9 +1799,7 @@
         "description": "Refreshes agent liveness and pushes local printer status snapshots.",
         "security": [
           {
-            "BearerAuth": [
-
-            ]
+            "BearerAuth": []
           }
         ],
         "requestBody": {
@@ -1886,9 +1842,7 @@
         "description": "Pushes immediate status change for a locally connected printer.",
         "security": [
           {
-            "BearerAuth": [
-
-            ]
+            "BearerAuth": []
           }
         ],
         "parameters": [
@@ -1935,9 +1889,7 @@
         "description": "Issues a single-use bootstrap token for packing PC deployment. Admin only.",
         "security": [
           {
-            "BearerAuth": [
-
-            ]
+            "BearerAuth": []
           }
         ],
         "requestBody": {
@@ -1979,9 +1931,7 @@
         "summary": "Discovery Status",
         "security": [
           {
-            "BearerAuth": [
-
-            ]
+            "BearerAuth": []
           }
         ],
         "responses": {
@@ -1999,9 +1949,7 @@
         "summary": "Trigger Discovery Scan",
         "security": [
           {
-            "BearerAuth": [
-
-            ]
+            "BearerAuth": []
           }
         ],
         "responses": {
@@ -2019,9 +1967,7 @@
         "summary": "List Discovered Candidates",
         "security": [
           {
-            "BearerAuth": [
-
-            ]
+            "BearerAuth": []
           }
         ],
         "parameters": [
@@ -2048,9 +1994,7 @@
         "summary": "Adopt Candidate into Fleet",
         "security": [
           {
-            "BearerAuth": [
-
-            ]
+            "BearerAuth": []
           }
         ],
         "parameters": [
@@ -2146,9 +2090,7 @@
         "summary": "Dismiss Candidate",
         "security": [
           {
-            "BearerAuth": [
-
-            ]
+            "BearerAuth": []
           }
         ],
         "parameters": [
@@ -2177,9 +2119,7 @@
         "description": "Shows how a PDF or image would come out of this printer, first page only, as a\nPNG: the dots a receipt or label printer gets after conversion, or the page an\noffice printer gets. Nothing is printed. The format comes from `?format=` or\nthe Content-Type. Admin only.\n",
         "security": [
           {
-            "BearerAuth": [
-
-            ]
+            "BearerAuth": []
           }
         ],
         "parameters": [
@@ -2293,9 +2233,7 @@
         "description": "Compiles and rasterizes ZPL into an image (PNG/SVG/PDF) without touching any printer. Callable by business (client) and admin tokens. When printer_id is supplied, missing paper_size/dpi default to that printer (software print offsets are not applied to preview). Font loading: the built-in zebrash renderer bundles only Latin/symbol fonts (0, B, GS, DejaVu Sans Mono). Administrators can configure server-side .ttf preview fonts (render.fonts + optional render.default_font); CPS automatically matches ^CW/^A@ printer font names against printer_names, falls back to render.default_font, and injects :Z64: ~DU payloads so .ttf files larger than 3 MB are supported. Inline ~DU + ^CW is also supported (plain hex ~DU is capped at 3 MB; :Z64: has no size cap; .otf/.ttc/.fnt are not supported).",
         "security": [
           {
-            "BearerAuth": [
-
-            ]
+            "BearerAuth": []
           }
         ],
         "requestBody": {
@@ -2429,9 +2367,7 @@
         "description": "Compiles and rasterizes ZPL into an image (PNG/SVG/PDF) at exact aspect ratio without printing. Admin only.",
         "security": [
           {
-            "BearerAuth": [
-
-            ]
+            "BearerAuth": []
           }
         ],
         "requestBody": {
@@ -2621,6 +2557,537 @@
                 "schema": {
                   "type": "string"
                 }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/agents/{agent_id}/queue": {
+      "get": {
+        "tags": [
+          "Agent queue"
+        ],
+        "summary": "List active jobs on the server and agent",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "agent_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "agent_id": {
+                      "type": "string"
+                    },
+                    "paused": {
+                      "type": "boolean"
+                    },
+                    "count": {
+                      "type": "integer"
+                    },
+                    "bytes": {
+                      "type": "integer"
+                    },
+                    "counts": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "integer"
+                      }
+                    },
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Job"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Administrator required"
+          },
+          "409": {
+            "description": "State or ownership conflict"
+          }
+        }
+      }
+    },
+    "/admin/agents/{agent_id}/queue/stats": {
+      "get": {
+        "tags": [
+          "Agent queue"
+        ],
+        "summary": "Show counts and payload bytes by agent",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "agent_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "agent_id": {
+                      "type": "string"
+                    },
+                    "paused": {
+                      "type": "boolean"
+                    },
+                    "count": {
+                      "type": "integer"
+                    },
+                    "bytes": {
+                      "type": "integer"
+                    },
+                    "counts": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "integer"
+                      }
+                    },
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Job"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Administrator required"
+          },
+          "409": {
+            "description": "State or ownership conflict"
+          }
+        }
+      }
+    },
+    "/admin/agents/{agent_id}/queue/{job_id}": {
+      "get": {
+        "tags": [
+          "Agent queue"
+        ],
+        "summary": "Inspect an agent job",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "agent_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Administrator required"
+          },
+          "404": {
+            "description": "Unknown job for this agent"
+          },
+          "409": {
+            "description": "State or ownership conflict"
+          }
+        }
+      }
+    },
+    "/admin/agents/{agent_id}/queue/pause": {
+      "post": {
+        "tags": [
+          "Agent queue"
+        ],
+        "summary": "Stop new dispatch grants and continue buffering",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "agent_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "agent_id": {
+                      "type": "string"
+                    },
+                    "paused": {
+                      "type": "boolean"
+                    },
+                    "count": {
+                      "type": "integer"
+                    },
+                    "bytes": {
+                      "type": "integer"
+                    },
+                    "counts": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "integer"
+                      }
+                    },
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Job"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Administrator required"
+          },
+          "409": {
+            "description": "State or ownership conflict"
+          }
+        }
+      }
+    },
+    "/admin/agents/{agent_id}/queue/resume": {
+      "post": {
+        "tags": [
+          "Agent queue"
+        ],
+        "summary": "Resume dispatch grants",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "agent_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "agent_id": {
+                      "type": "string"
+                    },
+                    "paused": {
+                      "type": "boolean"
+                    },
+                    "count": {
+                      "type": "integer"
+                    },
+                    "bytes": {
+                      "type": "integer"
+                    },
+                    "counts": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "integer"
+                      }
+                    },
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Job"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Administrator required"
+          },
+          "409": {
+            "description": "State or ownership conflict"
+          }
+        }
+      }
+    },
+    "/admin/agents/{agent_id}/queue/{job_id}/cancel": {
+      "post": {
+        "tags": [
+          "Agent queue"
+        ],
+        "summary": "Cancel before Windows dispatch authorization",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "agent_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Dispatch blocked, awaiting agent receipt",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Administrator required"
+          },
+          "404": {
+            "description": "Unknown job for this agent"
+          },
+          "409": {
+            "description": "State or ownership conflict"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "reason": {
+                    "type": "string",
+                    "maxLength": 512
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/agents/queue/sync": {
+      "post": {
+        "tags": [
+          "Agent queue"
+        ],
+        "summary": "Synchronize one queue over the shared outbound connection",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "delivery": {
+                      "type": "object",
+                      "properties": {
+                        "job_id": {
+                          "type": "string"
+                        },
+                        "format": {
+                          "type": "string"
+                        },
+                        "data": {
+                          "type": "string",
+                          "format": "byte"
+                        }
+                      }
+                    },
+                    "stored": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "granted": {
+                      "type": "string"
+                    },
+                    "cancel": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "ack": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "uncertain": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Durable agent credential required"
+          },
+          "409": {
+            "description": "State or ownership conflict"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "agent_id": {
+                    "type": "string"
+                  },
+                  "printer_id": {
+                    "type": "string"
+                  },
+                  "capacity": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 33554432
+                  },
+                  "pending": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 1
+                  },
+                  "claim": {
+                    "type": "string"
+                  },
+                  "results": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "job_id": {
+                          "type": "string"
+                        },
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "cancelled",
+                            "failed",
+                            "spooled",
+                            "sent_unknown"
+                          ]
+                        },
+                        "spooler_job_id": {
+                          "type": "integer"
+                        }
+                      }
+                    },
+                    "maxItems": 64
+                  }
+                },
+                "required": [
+                  "agent_id",
+                  "printer_id"
+                ]
               }
             }
           }
@@ -2824,6 +3291,10 @@
           },
           "status": {
             "$ref": "#/components/schemas/PrinterStatus"
+          },
+          "local_queue": {
+            "type": "boolean",
+            "description": "Pull Windows jobs over the agent connection without an inbound listener"
           }
         }
       },
@@ -3067,6 +3538,9 @@
             "type": "string",
             "enum": [
               "queued",
+              "agent_queued",
+              "cancel_pending",
+              "dispatching",
               "sending",
               "printed",
               "spooled",
@@ -3074,7 +3548,7 @@
               "failed",
               "cancelled"
             ],
-            "description": "Lifecycle position of the dispatch job:\n- `queued`: Accepted by CPS, placed in per-printer FIFO queue.\n- `sending`: Worker dialed printer TCP socket and is actively transmitting bytes.\n- `printed`: The printer reported job completion, CPS observed printing followed by idle, or an operator verified the output. Idle alone never confirms a job.\n- `spooled`: Windows accepted the complete RAW job. Physical output remains unknown. Windows spooler jobs never reach `printed`.\n- `sent_unknown`: Physical outcome unknown after dispatch or interruption. Includes missing status and idle-only replies. Never retry automatically. An operator must check the output before resolving.\n- `failed`: Submission failed. If submission_uncertain or partial_write is true, check the queue and output before resubmitting.\n- `cancelled`: Cancelled by operator while waiting in queue before transmission started.\n"
+            "description": "Lifecycle position of the dispatch job:\n- `queued`: Accepted by CPS, placed in per-printer FIFO queue.\n- `sending`: Worker dialed printer TCP socket and is actively transmitting bytes.\n- `printed`: The printer reported job completion, CPS observed printing followed by idle, or an operator verified the output. Idle alone never confirms a job.\n- `spooled`: Windows accepted the complete RAW job. Physical output remains unknown. Windows spooler jobs never reach `printed`.\n- `sent_unknown`: Physical outcome unknown after dispatch or interruption. Includes missing status and idle-only replies. Never retry automatically. An operator must check the output before resolving.\n- `failed`: Submission failed. If submission_uncertain or partial_write is true, check the queue and output before resubmitting.\n- `cancelled`: Cancelled by operator while waiting in queue before transmission started.\n\nAgent queue states are agent_queued (durably stored), cancel_pending (waiting for the agent), and dispatching (granted)."
           },
           "windows_spooler": {
             "type": "boolean",
@@ -3129,6 +3603,15 @@
           "finished_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "queue_agent": {
+            "type": "string"
+          },
+          "cancelled_by": {
+            "type": "string"
+          },
+          "cancel_reason": {
+            "type": "string"
           }
         }
       },
