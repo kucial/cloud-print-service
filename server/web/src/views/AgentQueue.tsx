@@ -1,11 +1,15 @@
-import React, { useEffect, useState } from 'react';
+import { useTestPrint } from '../components/useTestPrint';
+import { useApp } from '../context/AppContext';
+import { useEffect, useState } from 'react';
 import { request } from '../api';
 import { useI18n } from '../i18n/context';
 import { Job } from '../types';
 
 type Queue = { paused: boolean; items: Job[]; count: number };
 
-export function AgentQueue({ id }: { id: string }) {
+export function AgentQueue({ id, printerIds }: { id: string; printerIds: string[] }) {
+  const { printers } = useApp();
+  const test = useTestPrint();
   const { t, tJobState } = useI18n();
   const [queue, setQueue] = useState<Queue>();
   const [busy, setBusy] = useState(false);
@@ -49,6 +53,16 @@ export function AgentQueue({ id }: { id: string }) {
         {t(queue.paused ? 'queue_resume' : 'queue_pause')}
       </button>}
     </div>
+    {printers.filter(p => printerIds.includes(p.printer_id) && p.kind === 'label').map(p =>
+      <div key={p.printer_id} className="view-header">
+        <span>{p.name || p.printer_id}
+          {p.formats?.length ? ' · ' + p.formats.join(' / ').toUpperCase() : ''}
+          {p.media_width_mm && p.media_height_mm ? ' · ' + p.media_width_mm + ' × ' + p.media_height_mm + ' mm' : ''}
+        </span>
+        <button className="btn btn-secondary" disabled={!p.enabled || test.busy}
+          onClick={() => test.send(p.printer_id)}>{t('btn_print_test_label')}</button>
+      </div>)}
+    {test.status}
     {error && <p role="alert">{error}</p>}
     {queue && (queue.count === 0 ? <p>{t('queue_empty')}</p> :
       <div className="table-responsive"><table className="data-table">

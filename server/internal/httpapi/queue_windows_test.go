@@ -43,7 +43,7 @@ func TestWindowsOutboundProcess(t *testing.T) {
 		h.ServeHTTP(w, r)
 	}))
 	defer ts.Close()
-	cfg := map[string]any{"agent_id": "pc", "server_url": ts.URL, "token": key, "poll_seconds": 1, "windows_backend": "spooler", "local_queue": true, "windows_queues": []map[string]string{{"name": "CPS fictitious A", "format": "epl"}, {"name": "CPS fictitious B", "format": "epl"}}}
+	cfg := map[string]any{"agent_id": "pc", "server_url": ts.URL, "token": key, "poll_seconds": 1, "windows_queues": []map[string]string{{"name": "CPS fictitious A", "format": "epl"}, {"name": "CPS fictitious B", "format": "epl"}}}
 	body, _ := json.Marshal(cfg)
 	path := filepath.Join(t.TempDir(), "config.json")
 	if err := os.WriteFile(path, body, 0600); err != nil {

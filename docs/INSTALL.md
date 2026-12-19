@@ -23,13 +23,11 @@ business system, two networks). It is not a deployment manifest.
 |---|---|---|---|
 | business systems, browsers | server | 8080 (configurable) | API and panel |
 | server | network printers | 9100 | print data and status |
-| server | agent PCs | 19100 and up, one per agent printer | authenticated, encrypted print and status traffic |
-| agent PCs | server | 8080 | registration and heartbeats |
+| server | legacy or non-Windows agents | 19100 and up, one per agent printer | authenticated, encrypted print and status traffic |
+| agent PCs | server | 8080 | registration, heartbeats and Windows queue synchronization |
 | server | LAN multicast (mDNS) | 5353/udp | optional printer discovery |
 
-The server connects **to** the agent PCs, so their firewall must allow the agent's ports
-(the Windows service installer adds that rule). Restrict inbound connections to
-the CPS server.
+Windows agents open one outbound connection to the server. No inbound printer ports are required. For legacy listeners restrict incoming traffic to the CPS server.
 
 **Upgrade the server and all agents together.** Drain pending jobs and pause new
 submissions during the upgrade. All agent listeners, including direct USB and
@@ -374,32 +372,12 @@ same printer.
 | shows status | tray icon and a status page | `agent.log`, `cpsctl agent list` |
 | suits | a packing desk with one regular user | shared or unattended PCs |
 
-### Choose a Windows printing backend
+### Windows print queues
 
-Use **Windows printing** during desktop setup or in **Settings**. For a service,
-edit the existing `%ProgramData%\cps-agent\agent.json` while the CPS agent is
-stopped. Preserve the enrollment token and connection settings. Restart only the
-CPS agent. To avoid direct probes on first startup, set the backend before enrolling
-or installing the service.
+The Windows agent always saves documents locally before submitting them to a named Windows Print Spooler queue. It never opens the USB device directly. Upgrade the server first and drain pending jobs. Existing direct USB installations must select queues. The printer ID changes to an ID derived from the agent ID and the queue name. Update business applications to use the new ID.
 
-| `windows_backend` | What the agent uses |
-|---|---|
-| `auto` (default when omitted) | Existing behavior. Discover local TCP shares and USB printer interfaces. |
-| `usb` | Direct USB only, with no TCP share discovery. |
-| `spooler` | Only the Windows queues in `windows_queues`. No USB opens, hardware queries, TCP share discovery or fallback to direct access. |
-
-For direct USB, keep the vendor driver installed. Discovery checks again every
-30 seconds and skips busy devices. A device needs a readable IEEE-1284 ID and a
-Zebra must answer `~HI`. A print job takes priority over heartbeat status checks.
-
-Choose **Windows Print Spooler** for queues shared with other
-Windows applications, EPL-only printers, or printers behind unidirectional USB-to-Parallel
-adapters (such as a Zebra 105SL on a Prolific PL2305 `VID_067B&PID_2305` cable) that return
-no IEEE-1284 Device ID and cannot answer `~HI`. Upgrade the CPS server first and drain any
-pending jobs before switching. Spooler printers have distinct IDs derived from the agent ID
-and queue name — update your business system to use the new IDs reported by CPS.
-
-Merge the Windows backend, queues and timeout settings below into your existing
+For a service, configure `%ProgramData%\cps-agent\agent.json` before starting or enrolling. Preserve existing credentials. The desktop app provides queue selection during setup and in Settings.
+Merge the queue and timeout settings below into your existing
 `%ProgramData%\cps-agent\agent.json` (keeping `server_url`, `agent_id`, `site`, and
 `token`). Replace the queue names with the exact names installed in Windows and remove any
 unused entry:
@@ -410,13 +388,13 @@ unused entry:
   "agent_id": "win7-pack01",
   "site": "wh1",
   "token": "<existing-enrolled-token>",
-  "base_port": 19100,
-  "host": "10.0.3.20",
   "poll_seconds": 15,
-  "windows_backend": "spooler",
   "windows_queues": [
-    {"name": "ZDesigner 105SL 300DPI", "format": "zpl"},
+    {"name": "Packing Zebra", "format": "zpl+epl", "media_width_mm": 60, "media_height_mm": 40, "dpi": 203},
     {"name": "Legacy Labels", "format": "epl"}
+  ],
+  "spool_timeout_seconds": 5,
+  "spool_transfer_timeout_seconds": 60    {"name": "Legacy Labels", "format": "epl"}
   ],
   "spool_timeout_seconds": 5,
   "spool_transfer_timeout_seconds": 60
@@ -432,6 +410,10 @@ unused entry:
   when the printer accepts PDF directly. Windows driver rendering is unavailable
   in RAW mode. For EPL send `format=epl` on the raw endpoint or use `format` and
   `payload_base64` in JSON. No printer language setting is changed.
+- Use `zpl+epl` only for devices that accept both languages. Each document still
+  uses one format. The admin test prefers ZPL and respects the optional pair
+  `media_width_mm` and `media_height_mm` and the declared `dpi`. An EPL-only
+  queue receives one short EPL test label.
 - One CPS document becomes one Windows job, including a multi-label batch. The
   agent accepts up to 32 MiB per document, one active submission per queue and four
   overall. Authentication has a 5-second limit. After authentication the agent
@@ -443,9 +425,9 @@ unused entry:
   For slow links, allow enough write time for the whole encrypted document and set
   the agent's receive timeout at least as high. Set the server's confirmation timeout
   long enough for connection setup, transfer, worker execution and the reply together.
-- The server and agent authenticate and encrypt spooler submissions using the
-  enrolled credential. Use HTTPS for enrollment and registration to protect the
-  credential. Limit RAW submission to trusted clients. The agent rejects common
+- Windows agents connect to the server using the enrolled credential. Use HTTPS
+  for enrollment, registration and queue synchronization to protect credentials
+  and documents. Limit RAW submission to trusted clients. The agent rejects common
   ZPL control and host commands, including stored-format recall (`^XF`). Send
   self-contained labels. The check can reject command-like binary data and does
   not validate every printer language program.
@@ -453,14 +435,13 @@ unused entry:
   The agent can report a temporary failure during enumeration, queue opening
   or a failed document start. A missing queue or invalid document fails immediately.
   A lost acknowledgement or an interrupted helper leaves the outcome uncertain.
-- While CPS processes a job you may see `queued` or `sending`. You can cancel it
-  before dispatch. Once submitted, manage the specific job in Windows. CPS sends
+- While a job waits in `queued` or `agent_queued`, you can cancel it  before dispatch. Once submitted, manage the specific job in Windows. CPS sends
   no device-wide cancellation through the spooler.
 - **`spooled`** means Windows returned a job ID, accepted the full byte count and
   completed the document submission. `spooler_job_id` identifies the job within
   that queue. Physical output remains unknown. This backend never reports `printed`.
-- **`failed`** means submission failed or CPS could not verify acceptance. If
-  `submission_uncertain` is true, Windows may still produce output. Check the queue
+- **`failed`** indicates a rejected submission. If the state is `sent_unknown`
+  or `submission_uncertain` is true, Windows may still produce output. Check the queue
   and physical output before resubmitting. CPS never automatically replays an
   uncertain submission, including after a restart.
 
@@ -472,20 +453,15 @@ unused entry:
    ID defaults to the PC name; use the `--id` you gave `cpsctl agent enroll`.
    **Connect** checks the token against the server right away and shows the reason if
    it is refused.
-3. When Windows Firewall asks whether `cps-agent-gui.exe` may accept connections, allow
-   it on **Private** networks. The server prints by connecting to the agent, so this
-   needs an administrator once. Without it, the printer shows up but jobs fail with
-   "connection refused" or time out.
+3. Enter each exact Windows queue name and native RAW language before connecting.
 4. The tray icon turns green once the agent is connected. Left-click it for the status
    page (printers, last heartbeat, recent log); right-click for **Start at login** and
    **Quit**.
 
-The **Settings** tab changes the site, ports, heartbeat interval and the address the
-server dials. Changing the server address or the agent ID asks for a new token, because
+The **Settings** tab changes the site, queues and heartbeat interval. Changing the server address or the agent ID asks for a new token, because
 the credential belongs to both. The agent restarts when you save.
 
-Grey means not set up, amber means no printer found (plug it in; the agent looks again
-every 30 seconds), and red means the server cannot be reached. Config and log are in the
+Grey means not set up, amber means no printer available, and red means the server cannot be reached. Config and log are in the
 same place as for the service (table below). If the service is installed, the desktop
 app stays idle and says so; remove the service first to switch.
 
@@ -496,16 +472,11 @@ app stays idle and says so; remove the service first to switch.
 
    ```bat
    set CPS_AGENT_SERVER=http://<server>:8080
-   set CPS_AGENT_HOST=<this PC's LAN address>
    cps-agent.exe -enroll <token> -id pc7 -site wh1 -install
    ```
 
-   `-install` registers a service that starts with Windows, restarts itself if it stops,
-   and adds the firewall rule. `CPS_AGENT_HOST` is the address the server will dial; set it
-   explicitly if the PC has VPN or virtual adapters.
-3. Check that the printer appears in the panel as `pc7-<serial>` for USB or
-   `pc7-win-<hash>` for a Windows queue and turns **usable** within
-   about 30 seconds. `cpsctl agent list` shows the agent and its last heartbeat.
+   The service starts with Windows and requires only outbound access to CPS.
+3. Check for a printer named `pc7-win-<hash>` in the panel. `cpsctl agent list` shows the agent and its last heartbeat.
 
 | | |
 |---|---|
@@ -625,7 +596,7 @@ libusb (`brew install libusb`, then `go build -tags usb_libusb ./agent/cmd/cps-a
   - *Same folder:* `net stop cps-agent`, replace `cps-agent.exe`, then `net start cps-agent`.
   - *New folder or updated service flags:* run `cps-agent.exe -install` from an elevated
     Administrator prompt — `-install` is idempotent and automatically stops the running
-    service, updates the executable/config path and firewall rule in place, and restarts it
+    service, updates the executable/config path and removes the old inbound rule, and restarts it
     (no `-uninstall` needed).
   - If you do run `-uninstall` manually, close `services.msc` first so Windows finishes
     removing the service entry immediately.
@@ -641,10 +612,8 @@ libusb (`brew install libusb`, then `go build -tags usb_libusb ./agent/cmd/cps-a
 | Symptom | Likely cause | What to do |
 |---|---|---|
 | Printer stays *not usable*, state `unknown` | the printer does not answer status queries | set it to ZPL mode; run `cpsctl diag <printer-id>` |
-| Agent logs `no local printers found` | no USB printer seen, a Zebra not in ZPL mode, a unidirectional USB-to-Parallel adapter (e.g. PL2305 `VID_067B&PID_2305`), or a printer with no IEEE-1284 Device ID | check the USB cable and driver; on Windows, if the printer works in the Windows print queue but returns no 1284 ID / `~HI`, switch to `windows_backend: "spooler"` (section 5) |
-| Agent registered, printer *not usable* | heartbeats stopped, or the server cannot reach the agent's port | `cpsctl agent list` for the last heartbeat; allow ports 19100+ in the PC firewall |
-| Windows reports `USB cancellation pending` | a driver still owns an outstanding request | Check the output before resubmitting. The agent logs when the device path becomes available again. If it remains blocked, restart the agent and check the USB driver. |
-| Agent gets 401 | its credential was revoked, or the server's database was replaced or lost (e.g. `store_driver: "memory"` restart) | in the desktop app, click **Re-enroll…** or **Reset credential** on the 401 banner; for the CLI/service, re-enroll with a new token |
+| Agent logs `no local printers found` | no USB printer seen, a Zebra not in ZPL mode, or a printer whose device id does not say what it is | check the USB cable and driver; the log line names any printer that did not identify itself, with its device id |
+| Agent registered, printer *not usable* | heartbeats stopped, or queue sync failed | `cpsctl agent list` for the last heartbeat; check the server URL and outbound connectivity on Windows || Agent gets 401 | its credential was revoked, or the server's database was replaced or lost (e.g. `store_driver: "memory"` restart) | in the desktop app, click **Re-enroll…** or **Reset credential** on the 401 banner; for the CLI/service, re-enroll with a new token |
 | Server will not start: `cannot open the data store` | `data_path` is not writable by the server's user | fix the directory's owner, or point `data_path` / `CPS_DATA_PATH` elsewhere |
 | Labels print shifted or clipped | the printer's offset or calibration | print `cpsctl test <printer-id>`; adjust *label top* / *left shift* in the panel's Edit tab, or calibrate |
 | Chinese prints as blanks or boxes | the font is not on the printer | the printer's fonts are listed in the panel's Info tab and in the API as `available_fonts` |
@@ -658,4 +627,4 @@ Day-to-day operations are in [RUNBOOK.md](RUNBOOK.md).
 
 ## Outbound Windows print queue
 
-With an updated server, enable `local_queue: true` with the Windows spooler backend. All printers share one outbound HTTP(S) connection to the configured server port. No inbound TCP 19100 listener is needed in this mode. See [agent queue setup and cancellation](AGENT-QUEUE.md) for buffering, cancellation and recovery.
+The Windows agent always uses a persistent local queue. All printers share one outbound HTTP(S) connection to the configured server port. No inbound TCP 19100 listener is needed in this mode. See [agent queue setup and cancellation](AGENT-QUEUE.md) for buffering, cancellation and recovery.

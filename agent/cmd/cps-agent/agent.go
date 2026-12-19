@@ -24,11 +24,12 @@ import (
 // agent is the running process: backends for local printers, one TCP listener per
 // printer in legacy mode. Local queue mode shares the outbound HTTP transport.
 type agent struct {
-	local   *localQueue
-	cfg     Config
-	cfgPath string
-	log     *slog.Logger
-	cli     *http.Client
+	local          *localQueue
+	queueConnected sync.Once
+	cfg            Config
+	cfgPath        string
+	log            *slog.Logger
+	cli            *http.Client
 
 	mu         sync.RWMutex
 	printers   map[string]*localPrinter // printer_id -> printer with its listener
@@ -168,7 +169,7 @@ func (p *localPrinter) query(ctx context.Context, cmd string) (string, error) {
 // Run starts everything and blocks until ctx is cancelled.
 func (a *agent) Run(ctx context.Context) {
 	a.ctx = ctx
-	if a.cfg.LocalQueue {
+	if runtime.GOOS == "windows" {
 		q, err := openLocal(a.cfgPath, a.cfg)
 		if err != nil {
 			a.log.Error("open local queue", "err", err)
@@ -318,6 +319,14 @@ func (a *agent) addBackend(ctx context.Context, b Backend) bool {
 		},
 		profile: prof, backend: b, sink: sink, ln: ln,
 	}
+	if spool, ok := b.(*spoolBackend); ok {
+		p.MediaWidthMM = spool.q.WidthMM
+		p.MediaHeightMM = spool.q.HeightMM
+		p.DPI = spool.q.DPI
+		if p.DPI > 0 {
+			p.ResolutionSource = "declared"
+		}
+	}
 	a.mu.Lock()
 	if a.printers == nil {
 		a.printers = map[string]*localPrinter{}
@@ -325,7 +334,7 @@ func (a *agent) addBackend(ctx context.Context, b Backend) bool {
 	a.printers[id] = p
 	a.mu.Unlock()
 	if a.local != nil {
-		a.log.Info("outbound queue ready", "printer_id", id)
+		a.log.Info("outbound queue ready", "printer_id", id, "formats", p.Formats, "width_mm", p.MediaWidthMM, "height_mm", p.MediaHeightMM, "dpi", p.DPI)
 		return true
 	}
 	a.log.Info("serving printer", "printer_id", id, "backend", b.Name(), "kind", prof.Kind,
@@ -625,7 +634,7 @@ func (a *agent) registerAndHeartbeat(ctx context.Context) {
 
 	var scan <-chan []Backend
 	var rescanC <-chan time.Time
-	if usbRescanInterval > 0 && a.cfg.WindowsBackend != "spooler" {
+	if usbRescanInterval > 0 && a.local == nil {
 		rt := time.NewTicker(usbRescanInterval)
 		defer rt.Stop()
 		rescanC = rt.C
@@ -651,11 +660,6 @@ func (a *agent) registerAndHeartbeat(ctx context.Context) {
 				}
 			}
 		case <-t.C:
-			if a.cfg.WindowsBackend == "spooler" && a.printerCount() < len(a.cfg.WindowsQueues) {
-				// Retry missing listeners only. Existing queues keep their
-				// sockets and reservations, and USB discovery stays disabled.
-				a.addDiscovered(ctx, a.spoolBackends())
-			}
 			if err := a.register(ctx); err != nil {
 				a.log.Warn("re-registration failed", "err", err)
 				continue
@@ -915,6 +919,9 @@ func (a *agent) post(ctx context.Context, path string, payload any, out any) err
 		return err
 	}
 	defer resp.Body.Close()
+	if path == agentapi.PathHeartbeat {
+		a.log.Debug("heartbeat response", "http", resp.StatusCode)
+	}
 	if resp.StatusCode >= 400 {
 		return &httpStatusError{path: path, code: resp.StatusCode, body: readAllLimited(resp)}
 	}
@@ -927,7 +934,11 @@ func (a *agent) post(ctx context.Context, path string, payload any, out any) err
 			if err != nil {
 				return err
 			}
-			return json.Unmarshal(raw, out)
+			if err := json.Unmarshal(raw, out); err != nil {
+				return err
+			}
+			a.queueConnected.Do(func() { a.log.Info("outbound queue synchronized", "http", resp.StatusCode) })
+			return nil
 		}
 		return jsonUnmarshal(resp.Body, out)
 	}
@@ -978,7 +989,7 @@ func newAgent(cfg Config, cfgPath string, log *slog.Logger) (*agent, error) {
 		return nil, fmt.Errorf("server_url %q: %w", cfg.ServerURL, err)
 	}
 	cli := &http.Client{Timeout: 20 * time.Second}
-	if cfg.LocalQueue {
+	if runtime.GOOS == "windows" {
 		tr := http.DefaultTransport.(*http.Transport).Clone()
 		tr.MaxConnsPerHost = 1
 		tr.MaxIdleConnsPerHost = 1

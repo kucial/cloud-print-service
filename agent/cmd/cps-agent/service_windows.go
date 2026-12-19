@@ -179,17 +179,8 @@ func installService(log *slog.Logger, configPath string) error {
 		log.Warn("could not set service recovery actions", "err", err)
 	}
 
-	// Replace any previous firewall rule so re-installing from a new path doesn't leave
-	// duplicates or stale executable paths behind.
+	// Retire the legacy inbound rule during upgrades. Queue sync is outbound only.
 	_ = exec.Command("netsh", "advfirewall", "firewall", "delete", "rule", "name="+firewallRule).Run()
-	if cfg, loadErr := loadConfig(configPath); loadErr == nil && !cfg.LocalQueue {
-		if out, err := exec.Command("netsh", "advfirewall", "firewall", "add", "rule",
-			"name="+firewallRule, "dir=in", "action=allow", "program="+exe, "enable=yes",
-			"profile=domain,private").CombinedOutput(); err != nil {
-			log.Warn("could not add firewall rule; the server may not reach this PC", "err", err, "output", string(out))
-		}
-
-	}
 	if created {
 		log.Info("service installed and started", "name", serviceName, "config", configPath, "log", serviceLogPath(configPath))
 	} else {

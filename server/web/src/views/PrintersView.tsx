@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useTestPrint } from '../components/useTestPrint';
 import { useApp } from '../context/AppContext';
 import { useI18n } from '../i18n/context';
 import { Printer } from '../types';
@@ -91,14 +92,7 @@ export const PrintersView: React.FC<PrintersViewProps> = ({
     }
   };
 
-  const handleTestPrint = async (printerId: string) => {
-    try {
-      const res = await api.testPrint(printerId);
-      toast(t('test_label_queued', { id: res.job_id }), 'success');
-    } catch (e: any) {
-      toast(e.message || 'Failed to dispatch test print', 'error');
-    }
-  };
+  const { send: handleTestPrint, busy: testing, status: testStatus } = useTestPrint();
 
   const handleToggleEnabled = async (p: Printer) => {
     const next = !p.enabled;
@@ -134,6 +128,7 @@ export const PrintersView: React.FC<PrintersViewProps> = ({
         </div>
       </div>
 
+      {testStatus}
       {/* Filter Bar */}
       <div className="filter-bar">
         <div className="search-input-wrap">
@@ -279,7 +274,7 @@ export const PrintersView: React.FC<PrintersViewProps> = ({
                         <button
                           className="btn btn-xs btn-primary"
                           onClick={() => handleTestPrint(p.printer_id)}
-                          disabled={!p.enabled}
+                          disabled={!p.enabled || testing}
                           title={t('btn_test')}
                         >
                           <Play size={11} /> {t('btn_test')}
@@ -373,7 +368,7 @@ export const PrintersView: React.FC<PrintersViewProps> = ({
                     </label>
                     <button
                       className="btn btn-xs btn-primary"
-                      disabled={!p.enabled}
+                      disabled={!p.enabled || testing}
                       onClick={() => handleTestPrint(p.printer_id)}
                     >
                       <Play size={11} /> {t('btn_test')}

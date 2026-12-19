@@ -105,8 +105,12 @@ func (q *localQueue) dispatch(ctx context.Context, p, id string, b *spoolBackend
 	}
 	defer tx.Rollback()
 	var data []byte
-	if err = tx.QueryRow("UPDATE queue SET state='dispatching' WHERE id=? AND printer=? AND format=? AND state='waiting' RETURNING data", id, p, string(b.q.Format)).Scan(&data); err != nil {
+	var format string
+	if err = tx.QueryRow("UPDATE queue SET state='dispatching' WHERE id=? AND printer=? AND state='waiting' RETURNING data,format", id, p).Scan(&data, &format); err != nil {
 		return err
+	}
+	if !b.q.accepts(format) || (format == string(printer.FormatZPL) && unsafeSharedZPL(data)) {
+		return errors.New("incompatible queued document")
 	}
 	if err = tx.Commit(); err != nil {
 		return err
@@ -186,7 +190,7 @@ func (a *agent) syncQueue(ctx context.Context, p string, b *spoolBackend) (bool,
 				in.Pending = []string{r.ID}
 			}
 		case "waiting":
-			if in.Claim == "" && format == string(b.q.Format) {
+			if in.Claim == "" && b.q.accepts(format) {
 				in.Claim = r.ID
 			}
 		case "dispatching": // A live worker owns the row.
@@ -245,7 +249,7 @@ func (a *agent) syncQueue(ctx context.Context, p string, b *spoolBackend) (bool,
 		}
 	}
 	if d := out.Delivery; d != nil {
-		if d.Format != string(b.q.Format) || (b.q.Format == printer.FormatZPL && unsafeSharedZPL(d.Data)) {
+		if !b.q.accepts(d.Format) || (d.Format == string(printer.FormatZPL) && unsafeSharedZPL(d.Data)) {
 			// Reject before local acceptance. A dropped reply is safe to repeat.
 			reject := agentapi.QueueSync{AgentID: a.cfg.AgentID, PrinterID: p, Results: []agentapi.QueueReceipt{{ID: d.ID, State: "failed"}}}
 			var reply agentapi.QueueDecision

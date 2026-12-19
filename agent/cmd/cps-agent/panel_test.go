@@ -166,14 +166,14 @@ func TestApplyStopsTheOldAgentFirst(t *testing.T) {
 
 func TestApplyDuringRunnerStartup(t *testing.T) {
 	s := newSupervisor(filepath.Join(t.TempDir(), "agent.json"), quietLog(), nil)
-	cfg := Config{Token: "token", WindowsBackend: "usb"}
+	cfg := Config{Token: "token"}
 	if err := cfg.save(s.path); err != nil {
 		t.Fatal(err)
 	}
 	rl := &runnerLog{}
 	starting, resume := make(chan struct{}), make(chan struct{})
 	s.newRunner = func(cfg Config) (runner, error) {
-		if cfg.WindowsBackend == "usb" {
+		if len(cfg.WindowsQueues) == 0 {
 			close(starting)
 			<-resume
 		}
@@ -184,7 +184,7 @@ func TestApplyDuringRunnerStartup(t *testing.T) {
 	go func() { defer close(done); s.Run(ctx) }()
 	defer func() { cancel(); <-done }()
 	<-starting
-	cfg.WindowsBackend = "spooler"
+
 	cfg.WindowsQueues = []windowsQueue{{Name: "Test"}}
 	applied := make(chan error, 1)
 	go func() { applied <- s.Apply(cfg) }()
@@ -199,7 +199,7 @@ func TestApplyDuringRunnerStartup(t *testing.T) {
 		t.Fatal(err)
 	}
 	eventually(t, "spooler runner", func() bool {
-		return rl.count() == 2 && rl.last().cfg.WindowsBackend == "spooler" && rl.running.Load() == 1
+		return rl.count() == 2 && len(rl.last().cfg.WindowsQueues) == 1 && rl.running.Load() == 1
 	})
 }
 
@@ -302,7 +302,11 @@ func TestPanelKeyBecomesCookie(t *testing.T) {
 func TestPanelSetupEnrollsAndNeverShowsTheCredential(t *testing.T) {
 	env := newPanelEnv(t)
 	form := func(token string) string {
-		b, _ := json.Marshal(map[string]any{"server_url": env.server.URL + "/", "token": token, "site": "wh1", "agent_id": "pc7"})
+		fields := map[string]any{"server_url": env.server.URL + "/", "token": token, "site": "wh1", "agent_id": "pc7"}
+		if runtime.GOOS == "windows" {
+			fields["windows_queues"] = []windowsQueue{{Name: "Test"}}
+		}
+		b, _ := json.Marshal(fields)
 		return string(b)
 	}
 	w := env.do("POST", "/api/enroll", form("enr_bad"), nil)
@@ -344,6 +348,9 @@ func TestPanelSettings(t *testing.T) {
 	env := newPanelEnv(t)
 	_ = env.sup.Apply(Config{ServerURL: env.server.URL, AgentID: "pc7", Site: "wh1", Token: "agt_old"})
 	post := func(fields map[string]any) *httptest.ResponseRecorder {
+		if runtime.GOOS == "windows" {
+			fields["windows_queues"] = []windowsQueue{{Name: "Test"}}
+		}
 		b, _ := json.Marshal(fields)
 		return env.do("POST", "/api/config", string(b), nil)
 	}
@@ -426,7 +433,11 @@ func TestAgentUnauthorizedSetsAuthErrorPhase(t *testing.T) {
 
 	var logs bytes.Buffer
 	log := slog.New(slog.NewTextHandler(&logs, nil))
-	a, err := newAgent(Config{ServerURL: srv.URL, AgentID: "pc7", Token: "agt_lost"}, "", log)
+	cfg := Config{ServerURL: srv.URL, AgentID: "pc7", Token: "agt_lost"}
+	if runtime.GOOS == "windows" {
+		cfg.WindowsQueues = []windowsQueue{{Name: "Test"}}
+	}
+	a, err := newAgent(cfg, "", log)
 	if err != nil {
 		t.Fatal(err)
 	}

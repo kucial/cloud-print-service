@@ -328,10 +328,17 @@ func (s *Server) testPrint(w http.ResponseWriter, r *http.Request) {
 		req.Payload, req.Format = data, string(printer.FormatESCPOS)
 		page = map[string]any{"kind": "receipt", "columns": cols}
 	case printer.KindLabel:
+		formats := p.Spec().Formats
+		if slices.Contains(formats, printer.FormatEPL) && !slices.Contains(formats, printer.FormatZPL) {
+			req.Format = string(printer.FormatEPL)
+			req.Payload = testLabelEPL(time.Now())
+			page = map[string]any{"kind": "label", "language": "epl"}
+			break
+		}
 		geo := testLabelSize(r.Context(), p)
 		cjk := testLabelFont(r.Context(), p)
 		req.ZPL = testLabelZPL(p.Spec().Name, p.ID(), geo, cjk, time.Now())
-		page = map[string]any{"kind": "label", "width_mm": geo.WidthMM, "height_mm": geo.HeightMM,
+		page = map[string]any{"kind": "label", "language": "zpl", "width_mm": geo.WidthMM, "height_mm": geo.HeightMM,
 			"dpi": printer.DPIFromDPMM(geo.DPMM), "size_source": geo.Source,
 			"cjk_font": cjk.Font, "cjk_note": cjk.Note}
 	case printer.KindDocument:

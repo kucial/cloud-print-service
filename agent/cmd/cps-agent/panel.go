@@ -113,8 +113,6 @@ func (p *panel) page(w http.ResponseWriter, r *http.Request) {
 
 // panelConfig is the config as the panel shows it: everything but the credential.
 type panelConfig struct {
-	LocalQueue                  bool           `json:"local_queue,omitempty"`
-	WindowsBackend              string         `json:"windows_backend,omitempty"`
 	WindowsQueues               []windowsQueue `json:"windows_queues,omitempty"`
 	SpoolTimeoutSeconds         int            `json:"spool_timeout_seconds,omitempty"`
 	SpoolTransferTimeoutSeconds int            `json:"spool_transfer_timeout_seconds,omitempty"`
@@ -147,11 +145,10 @@ func (p *panel) state(w http.ResponseWriter, r *http.Request) {
 	st := panelState{
 		Windows: runtime.GOOS == "windows",
 		Version: version, ConfigPath: p.sup.path, Enrolled: cfg.Token != "",
-		Config: panelConfig{LocalQueue: cfg.LocalQueue, WindowsBackend: cfg.WindowsBackend, WindowsQueues: cfg.WindowsQueues,
-			SpoolTimeoutSeconds: cfg.SpoolTimeoutSeconds, SpoolTransferTimeoutSeconds: cfg.SpoolTransferTimeoutSeconds,
-			ServerURL: cfg.ServerURL, AgentID: cfg.AgentID, Site: cfg.Site, Host: cfg.Host, BasePort: cfg.BasePort, PollSecs: cfg.PollSecs},
-		Status: p.sup.State(),
-		Logs:   []string{},
+		Config: panelConfig{WindowsQueues: cfg.WindowsQueues, SpoolTimeoutSeconds: cfg.SpoolTimeoutSeconds,
+			SpoolTransferTimeoutSeconds: cfg.SpoolTransferTimeoutSeconds, ServerURL: cfg.ServerURL, AgentID: cfg.AgentID, Site: cfg.Site,
+			Host: cfg.Host, BasePort: cfg.BasePort, PollSecs: cfg.PollSecs}, Status: p.sup.State(),
+		Logs: []string{},
 	}
 	if p.sup.logs != nil {
 		st.Logs = p.sup.logs.Lines()
@@ -241,14 +238,10 @@ func applyForm(cfg *Config, f panelConfig) string {
 	if f.PollSecs != 0 && (f.PollSecs < 5 || f.PollSecs > 3600) {
 		return "heartbeat interval must be between 5 and 3600 seconds"
 	}
-	if f.WindowsBackend != "" {
-		cfg.LocalQueue = f.WindowsBackend == "spooler" && f.LocalQueue
-		cfg.WindowsBackend = f.WindowsBackend
-		if f.WindowsBackend == "spooler" {
-			cfg.WindowsQueues = f.WindowsQueues
-			cfg.SpoolTimeoutSeconds = f.SpoolTimeoutSeconds
-			cfg.SpoolTransferTimeoutSeconds = f.SpoolTransferTimeoutSeconds
-		}
+	if f.WindowsQueues != nil {
+		cfg.WindowsQueues = f.WindowsQueues
+		cfg.SpoolTimeoutSeconds = f.SpoolTimeoutSeconds
+		cfg.SpoolTransferTimeoutSeconds = f.SpoolTransferTimeoutSeconds
 	}
 	if err := cfg.validateBackend(runtime.GOOS); err != nil {
 		return err.Error()

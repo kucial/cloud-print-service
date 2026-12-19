@@ -139,7 +139,7 @@ export const AgentsView: React.FC = () => {
           </tbody>
         </table>
       </div>
-      {selected && <AgentQueue key={selected} id={selected} />}
+      {selected && <AgentQueue key={selected} id={selected} printerIds={agents.find(a => a.id === selected)?.printers ?? []} />}
 
       {enrolling && <EnrollModal onClose={() => { setEnrolling(false); refreshAgents(); }} />}
     </div>

@@ -395,7 +395,7 @@
           "Fleet Visibility"
         ],
         "summary": "Dispatch Test Page",
-        "description": "Prints a built-in test page for the printer's kind: an alignment label (ZPL),\na receipt with Chinese text, a QR code, a barcode and a cut (ESC/POS), or an\nA4 page with a border and rulers (PDF, or PCL). Admin only.\n",
+        "description": "Prints a built-in test page for the printer's kind: an alignment label (ZPL) or one compact label (EPL),\na receipt with Chinese text, a QR code, a barcode and a cut (ESC/POS), or an\nA4 page with a border and rulers (PDF, or PCL). Admin only.\n",
         "security": [
           {
             "BearerAuth": []

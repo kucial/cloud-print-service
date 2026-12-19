@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"path/filepath"
+	"runtime"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -17,12 +19,12 @@ import (
 )
 
 func TestWindowsBackendSelection(t *testing.T) {
-	for _, cfg := range []Config{{WindowsBackend: "other"}, {WindowsBackend: "spooler"}, {WindowsBackend: "spooler", WindowsQueues: []windowsQueue{{Name: "A"}, {Name: "a"}}}, {WindowsBackend: "spooler", WindowsQueues: []windowsQueue{{Name: "A", Format: "invalid"}}}} {
+	for _, cfg := range []Config{{}, {WindowsQueues: []windowsQueue{{Name: "A"}, {Name: "a"}}}, {WindowsQueues: []windowsQueue{{Name: "A", Format: "invalid"}}}} {
 		if cfg.validateBackend("windows") == nil {
 			t.Fatalf("invalid selection accepted: %+v", cfg)
 		}
 	}
-	cfg := Config{WindowsBackend: "spooler", WindowsQueues: []windowsQueue{{Name: "Packing"}, {Name: "Ship", Format: printer.FormatEPL}}}
+	cfg := Config{WindowsQueues: []windowsQueue{{Name: "Packing"}, {Name: "Ship", Format: printer.FormatEPL}}}
 	if cfg.validateBackend("linux") == nil {
 		t.Fatal("unexpected platform fallback")
 	}
@@ -38,14 +40,23 @@ func TestWindowsBackendSelection(t *testing.T) {
 	if err != nil || len(bs) != 2 || scanned || profileOf(bs[0]).Driver != printer.DriverWinSpool || profileOf(bs[0]).Formats[0] != printer.FormatZPL || profileOf(bs[1]).Formats[0] != printer.FormatEPL {
 		t.Fatalf("unexpected backends: %v, %v", bs, err)
 	}
-	a.cfg.WindowsBackend = "usb"
-	bs, err = a.initialBackends(context.Background())
-	if err != nil || !scanned || len(bs) != 0 {
-		t.Fatal("USB-only selection ignored")
-	}
 }
+func TestMandatoryWindowsQueue(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows queue")
+	}
+	var cfg Config
+	if err := json.Unmarshal([]byte(`{"windows_backend":"usb","local_queue":false,"windows_queues":[{"name":"Test"}]}`), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.validateBackend("windows"); err != nil {
+		t.Fatal(err)
+	}
+	saved, _ := json.Marshal(cfg)
+	if bytes.Contains(saved, []byte("local_queue")) || bytes.Contains(saved, []byte("windows_backend")) {
+		t.Fatal("legacy flags persisted")
+	}
 
-func TestSpoolListenerRecoversAndReservesOnlyAfterAuthentication(t *testing.T) {
 	busy, err := net.Listen("tcp", ":0")
 	if err != nil {
 		t.Fatal(err)
@@ -59,8 +70,8 @@ func TestSpoolListenerRecoversAndReservesOnlyAfterAuthentication(t *testing.T) {
 	}
 	defer func() { submitWindows = old }()
 	a := &agent{
-		cfg: Config{ServerURL: "http://localhost", AgentID: "pc", Token: "token", PollSecs: 1,
-			BasePort: port, WindowsBackend: "spooler", WindowsQueues: []windowsQueue{{Name: "Test"}}},
+		cfgPath: filepath.Join(t.TempDir(), "agent.json"), cfg: Config{ServerURL: "http://localhost", AgentID: "pc", Token: "token", PollSecs: 1,
+			BasePort: port, WindowsQueues: []windowsQueue{{Name: "Test"}}},
 		log: quiet,
 		cli: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
 			return jsonResp(http.StatusOK, struct{}{}), nil
@@ -75,37 +86,10 @@ func TestSpoolListenerRecoversAndReservesOnlyAfterAuthentication(t *testing.T) {
 	done := make(chan struct{})
 	go func() { defer close(done); a.Run(ctx) }()
 	defer func() { cancel(); <-done }()
-	waitFor(t, "empty registration", func() bool { return a.Snapshot().LastRegister != nil })
-	if a.Snapshot().Phase != phaseNoPrinters {
-		t.Fatal("agent reported a printer while the port was busy")
-	}
-	busy.Close()
-	waitFor(t, "queue recovery", func() bool { return a.Snapshot().Phase == phaseConnected })
-	p := a.Snapshot().Printers[0]
-	if p.Port != port {
-		t.Fatalf("queue moved from port %d to %d", port, p.Port)
-	}
-	dial := func() net.Conn {
-		t.Helper()
-		c, err := net.DialTimeout("tcp", (&net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port}).String(), time.Second)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { c.Close() })
-		_ = c.SetDeadline(time.Now().Add(2 * time.Second))
-		return c
-	}
-	// Leave a peer waiting for authentication while the real server connects.
-	idle := dial()
-	if _, err := io.ReadFull(idle, make([]byte, 1)); err != nil {
-		t.Fatal(err)
-	}
-	key := agentapi.SpoolKey("token", p.ID)
-	if _, err := agentapi.NewStream(dial(), key, false); err != nil {
-		t.Fatalf("unauthenticated connection blocked the queue: %v", err)
-	}
-	if _, err := agentapi.NewStream(dial(), key, false); err == nil {
-		t.Fatal("busy queue acknowledged a second job")
+	waitFor(t, "outbound registration", func() bool { return a.Snapshot().LastRegister != nil })
+	printers := a.Snapshot().Printers
+	if len(printers) != 1 || printers[0].Port != 0 {
+		t.Fatalf("unexpected listeners: %+v", printers)
 	}
 }
 
@@ -179,7 +163,7 @@ func TestSharedZPLFilter(t *testing.T) {
 }
 
 func TestSpoolTransferTimeout(t *testing.T) {
-	cfg := Config{WindowsBackend: "spooler", WindowsQueues: []windowsQueue{{Name: "test"}}}
+	cfg := Config{WindowsQueues: []windowsQueue{{Name: "test"}}}
 	if err := cfg.validateBackend("windows"); err != nil || cfg.SpoolTransferTimeoutSeconds != 60 {
 		t.Fatalf("default transfer timeout: %v, %d", err, cfg.SpoolTransferTimeoutSeconds)
 	}

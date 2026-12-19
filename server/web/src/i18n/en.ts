@@ -179,6 +179,7 @@ export const en = {
   btn_test: 'Test',
   no_matching_printers: 'No printers match your search or filter.',
   probed_all_success: 'Probed all printers successfully',
+  test_status_timeout: 'Check Jobs for the latest status before printing again.',
   test_label_queued: 'Test label queued (Job ID: {id})',
 
   // Printer Detail Modal

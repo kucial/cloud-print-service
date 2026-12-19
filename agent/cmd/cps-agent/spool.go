@@ -16,14 +16,28 @@ import (
 	"github.com/kucial/cloud-print-service/pkg/printer"
 )
 
+// Configuration only. Each wire document still has exactly one native language.
+const dualLabel printer.Format = "zpl+epl"
+
 type windowsQueue struct {
-	Name   string         `json:"name"`
-	Format printer.Format `json:"format"`
+	WidthMM  float64        `json:"media_width_mm,omitempty"`
+	HeightMM float64        `json:"media_height_mm,omitempty"`
+	DPI      int            `json:"dpi,omitempty"`
+	Name     string         `json:"name"`
+	Format   printer.Format `json:"format"`
 }
 
+func (q windowsQueue) accepts(format string) bool {
+	if q.Format == dualLabel {
+		return format == string(printer.FormatZPL) || format == string(printer.FormatEPL)
+	}
+	return format == string(q.Format)
+}
 func (q windowsQueue) profile() printer.Profile {
 	kind := printer.KindLabel
 	switch q.Format {
+	case dualLabel:
+		return printer.Profile{Kind: printer.KindLabel, Driver: printer.DriverWinSpool, Formats: []printer.Format{printer.FormatZPL, printer.FormatEPL}}
 	case printer.FormatESCPOS:
 		kind = printer.KindReceipt
 	case printer.FormatPCL, printer.FormatPostScript, printer.FormatPDF:
@@ -32,26 +46,14 @@ func (q windowsQueue) profile() printer.Profile {
 	return printer.Profile{Kind: kind, Driver: printer.DriverWinSpool, Formats: []printer.Format{q.Format}}
 }
 
-// An omitted mode preserves existing installations (local TCP shares plus USB).
-// Explicit selection is exclusive, including when the chosen backend fails.
+// On Windows every printer is a named spooler queue with durable local storage.
+// Missing queue names must never trigger direct USB or TCP discovery.
 func (c *Config) validateBackend(platform string) error {
-	if c.LocalQueue && c.WindowsBackend != "spooler" {
-		return errors.New("local_queue requires windows_backend spooler")
-	}
-	switch c.WindowsBackend {
-	case "", "auto":
-		return nil
-	case "usb":
-		if platform != "windows" {
-			return errors.New("windows_backend requires Windows")
-		}
-		return nil
-	case "spooler":
-		if platform != "windows" {
+	if platform != "windows" {
+		if len(c.WindowsQueues) > 0 {
 			return errors.New("Windows Print Spooler requires Windows")
 		}
-	default:
-		return errors.New("windows_backend must be auto, usb or spooler")
+		return nil
 	}
 	if len(c.WindowsQueues) == 0 || len(c.WindowsQueues) > 32 {
 		return errors.New("select between 1 and 32 Windows queues")
@@ -77,11 +79,14 @@ func (c *Config) validateBackend(platform string) error {
 			return fmt.Errorf("invalid or duplicate Windows queue %q", q.Name)
 		}
 		seen[key] = true
+		if (q.WidthMM == 0) != (q.HeightMM == 0) || q.WidthMM < 0 || q.HeightMM < 0 || q.WidthMM > 600 || q.HeightMM > 1500 || q.DPI < 0 || q.DPI > 1200 {
+			return errors.New("invalid queue media dimensions or resolution")
+		}
 		if q.Format == "" {
 			q.Format = printer.FormatZPL
 		}
 		switch q.Format {
-		case printer.FormatZPL, printer.FormatEPL, printer.FormatESCPOS, printer.FormatPCL, printer.FormatPostScript, printer.FormatPDF:
+		case dualLabel, printer.FormatZPL, printer.FormatEPL, printer.FormatESCPOS, printer.FormatPCL, printer.FormatPostScript, printer.FormatPDF:
 		default:
 			return fmt.Errorf("unsupported Windows RAW format %q", q.Format)
 		}
@@ -90,16 +95,10 @@ func (c *Config) validateBackend(platform string) error {
 }
 
 func (a *agent) initialBackends(ctx context.Context) ([]Backend, error) {
-	switch a.cfg.WindowsBackend {
-	case "usb":
-		return usbBackends(ctx, a.log), nil
-	case "spooler":
+	if runtime.GOOS == "windows" || len(a.cfg.WindowsQueues) > 0 {
 		return a.spoolBackends(), nil
-	case "", "auto":
-		return openBackends(ctx, a.log)
-	default:
-		return nil, errors.New("invalid Windows backend")
 	}
+	return openBackends(ctx, a.log)
 }
 
 func (a *agent) spoolBackends() []Backend {

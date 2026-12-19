@@ -181,6 +181,7 @@ export const zh: Record<TranslationKey, string> = {
   btn_test: '测试打印',
   no_matching_printers: '未找到符合条件的打印机。',
   probed_all_success: '全量打印机状态探测指令已下发',
+  test_status_timeout: '再次打印前，请在任务列表中查看最新状态。',
   test_label_queued: '测试标签已加入打印队列 (任务 ID: {id})',
 
   // 打印机详情弹窗

@@ -49,6 +49,41 @@ func TestLocalRecovery(t *testing.T) {
 		t.Fatal(n, err)
 	}
 }
+func TestDualLabelLanguages(t *testing.T) {
+	q := windowsQueue{Name: "dual", Format: dualLabel, WidthMM: 60, HeightMM: 40, DPI: 203}
+	c := Config{WindowsQueues: []windowsQueue{q}}
+	if err := c.validateBackend("windows"); err != nil {
+		t.Fatal(err)
+	}
+	if !q.accepts("epl") || !q.accepts("zpl") || q.accepts("pdf") || q.accepts("zpl+epl") || len(q.profile().Formats) != 2 {
+		t.Fatal(q)
+	}
+	db, err := openLocal(filepath.Join(t.TempDir(), "agent.json"), c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.db.Close()
+	calls := 0
+	b := &spoolBackend{q: q, timeout: time.Second, submit: func(ctx context.Context, name, id string, data []byte) agentapi.SpoolResult {
+		calls++
+		return agentapi.SpoolResult{Bytes: len(data), JobID: 1}
+	}}
+	for _, d := range []agentapi.Delivery{{ID: "1", Format: "epl", Data: []byte("N\nP1\n")}, {ID: "2", Format: "zpl", Data: []byte("^XA^FDa^FS^XZ")}, {ID: "3", Format: "zpl", Data: []byte("^XA~JA^XZ")}} {
+		if err := db.save(t.Context(), "p", d); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.db.Exec("UPDATE queue SET state='waiting' WHERE id=?", d.ID); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.dispatch(t.Context(), "p", d.ID, b); (err != nil) != (d.ID == "3") {
+			t.Fatal(d.ID, err)
+		}
+	}
+	if calls != 2 {
+		t.Fatal(calls)
+	}
+}
+
 func TestOutboundQueueOneConnection(t *testing.T) {
 	peers := map[string]bool{}
 	calls := 0
@@ -87,7 +122,7 @@ func TestOutboundQueueOneConnection(t *testing.T) {
 		json.NewEncoder(w).Encode(out)
 	}))
 	defer ts.Close()
-	c := Config{AgentID: "pc", ServerURL: ts.URL, Token: "fake", LocalQueue: true, WindowsBackend: "spooler", WindowsQueues: []windowsQueue{{Name: "Fake", Format: "epl"}}}
+	c := Config{AgentID: "pc", ServerURL: ts.URL, Token: "fake", WindowsQueues: []windowsQueue{{Name: "Fake", Format: "epl"}}}
 	path := filepath.Join(t.TempDir(), "agent.json")
 	a := &agent{cfg: c, cli: ts.Client(), log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	var err error

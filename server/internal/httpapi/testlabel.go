@@ -24,6 +24,12 @@ import (
 //   - a QR code (printer id + print time) and a Code 128 barcode (print time as
 //     MMDDHHMM), to check both scan — the printed digits say what the barcode should read
 
+// testLabelEPL emits one small label without changing media or printer settings.
+// Only fixed ASCII and digits enter the command stream.
+func testLabelEPL(now time.Time) []byte {
+	return []byte(fmt.Sprintf("\nN\nA16,16,0,2,1,1,N,\"CPS TEST EPL\"\nA16,48,0,1,1,1,N,\"%s UTC\"\nP1\n", now.UTC().Format("20060102 150405")))
+}
+
 type testLabelGeometry struct {
 	WidthMM, HeightMM float64
 	DPMM              float64

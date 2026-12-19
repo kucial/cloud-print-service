@@ -148,7 +148,7 @@
         <h2 data-t="printers"></h2>
         <div class="tablewrap">
           <table>
-            <thead><tr><th data-t="model"></th><th data-t="printerId"></th><th data-t="port"></th><th data-t="state"></th></tr></thead>
+            <thead><tr><th data-t="model"></th><th data-t="printerId"></th><th data-t="state"></th></tr></thead>
             <tbody id="printers"></tbody>
           </table>
         </div>
@@ -168,8 +168,6 @@
           <div class="wide"><label for="c_server" data-t="server"></label><input id="c_server" name="server_url" required></div>
           <div><label for="c_site" data-t="site"></label><input id="c_site" name="site"></div>
           <div><label for="c_agent" data-t="agentId"></label><input id="c_agent" name="agent_id" required></div>
-          <div><label for="c_host" data-t="host"></label><input id="c_host" name="host"></div>
-          <div><label for="c_port" data-t="basePort"></label><input id="c_port" name="base_port" type="number" min="1024" max="65000"></div>
           <div><label for="c_poll" data-t="poll"></label><input id="c_poll" name="poll_seconds" type="number" min="5" max="3600"></div>
           <div class="wide"><label for="c_token" data-t="newToken"></label>
             <input id="c_token" name="token" class="mono" spellcheck="false"></div>
@@ -191,9 +189,7 @@
 <script>
 const I18N = {
   en: {
-    backend: 'Windows printing', auto: 'Automatic (USB and local TCP)', usb: 'Direct USB only', spooler: 'Windows Print Spooler',
     queue: 'Installed Windows queue name', format: 'RAW language', add: 'Add queue', remove: 'Remove',
-    localQueue: 'Store jobs locally and use one outbound connection (requires an updated server)',
     spoolHint: 'Use exact queue names visible to this account. Choose a language the printer understands. Requires an updated CPS server. Queue acceptance cannot confirm physical printing.',
     timeout: 'Spooler timeout (seconds)',
     transferTimeout: 'Receive timeout (seconds)',
@@ -209,7 +205,7 @@ const I18N = {
     log: 'Recent log',
     connection: 'Connection',
     settingsHint: 'Changing the server address or the agent ID needs a new enrollment token. The agent restarts when you save.',
-    host: 'Address the server reaches this PC on', basePort: 'First local port', poll: 'Heartbeat interval (s)',
+    poll: 'Heartbeat interval (s)',
     newToken: 'New enrollment token (only to re-enroll)', save: 'Save', saved: 'Saved; the agent is restarting.',
     reenroll: 'Re-enroll…', resetCred: 'Reset credential', resetConfirm: 'Clear the saved credential and return to setup?',
     authHint: 'The server rejected this agent\'s credential (401 Unauthorized). This happens if the token was revoked/expired or the server restarted in memory mode. Get a new enrollment token from the admin console to re-enroll.',
@@ -221,9 +217,7 @@ const I18N = {
     never: '—', ago: (s) => s < 60 ? `${s}s ago` : s < 3600 ? `${Math.floor(s/60)} min ago` : `${Math.floor(s/3600)} h ago`,
   },
   zh: {
-    backend: 'Windows 打印方式', auto: '自动（USB 和本地 TCP）', usb: '仅 USB 直连', spooler: 'Windows 打印后台处理程序',
     queue: '已安装的 Windows 打印队列名称', format: 'RAW 打印语言', add: '添加队列', remove: '移除',
-    localQueue: '本地保存任务，使用单一出站连接（需要新版服务端）',
     spoolHint: '填写当前账户可见的完整队列名称，选择打印机支持的语言。需配合新版 CPS 服务端。进入队列不代表已完成打印。',
     timeout: '提交超时（秒）',
     transferTimeout: '接收超时（秒）',
@@ -239,7 +233,7 @@ const I18N = {
     log: '最近日志',
     connection: '连接',
     settingsHint: '修改服务器地址或代理 ID 需要新的注册令牌。保存后代理会重新启动。',
-    host: '服务器访问本机的地址', basePort: '起始本地端口', poll: '心跳间隔(秒)',
+    poll: '心跳间隔(秒)',
     newToken: '新注册令牌(仅重新注册时填写)', save: '保存', saved: '已保存,代理正在重新启动。',
     reenroll: '重新注册…', resetCred: '清除凭证', resetConfirm: '确定清除已保存的凭证并返回初始注册页面？',
     authHint: '服务器拒绝了本机凭证 (401 Unauthorized)。可能原因是令牌已吊销/过期，或服务器以内存模式重启导致密钥丢失。请向管理员获取新的注册令牌并重新注册。',
@@ -279,17 +273,13 @@ function ago(t) {
 function fillBackend(form, cfg) {
   const box = form.querySelector('.backend');
   box.classList.remove('hidden');
-  box.innerHTML = `<label><span>${L.backend}</span><select name="windows_backend">
-    <option value="auto">${L.auto}</option><option value="usb">${L.usb}</option>
-    <option value="spooler">${L.spooler}</option></select></label>
-    <fieldset style="border:0;padding:0;margin:12px 0 0;min-width:0">
-    <label style="display:flex;align-items:center;gap:8px"><input style="width:auto" type="checkbox" name="local_queue">${L.localQueue}</label>
+  box.innerHTML = `<fieldset style="border:0;padding:0;margin:12px 0 0;min-width:0">
     <p class="hint">${L.spoolHint}</p><div class="queues"></div>
     <div class="actions"><button type="button" class="secondary">${L.add}</button>
     <label>${L.timeout}<input type="number" name="spool_timeout_seconds" min="1" max="60" required></label>
     <label>${L.transferTimeout}<input type="number" name="spool_transfer_timeout_seconds" min="1" max="600" required></label></div>
     </fieldset>`;
-  const mode = box.querySelector('select'), fields = box.querySelector('fieldset');
+  const fields = box.querySelector('fieldset');
   const list = fields.querySelector('.queues');
   function add(q = {}) {
     const row = document.createElement('div');
@@ -299,8 +289,18 @@ function fillBackend(form, cfg) {
       <label>${L.format}<select></select></label><button class="secondary" type="button">${L.remove}</button>`;
     row.querySelector('input').value = q.name || '';
     const lang = row.querySelector('select');
-    for (const f of ['zpl','epl','escpos','pcl','postscript','pdf']) lang.add(new Option(f.toUpperCase(), f));
+    for (const f of ['zpl','epl','zpl+epl','escpos','pcl','postscript','pdf']) lang.add(new Option(f.toUpperCase(), f));
     lang.value = q.format || 'zpl';
+    row.style.flexWrap = 'wrap';
+    for (const [key, caption] of [['media_width_mm','W (mm)'],['media_height_mm','H (mm)'],['dpi','DPI']]) {
+      const label = document.createElement('label');
+      label.textContent = caption;
+      const input = document.createElement('input');
+      input.type = 'number'; input.step = key === 'dpi' ? '1' : '0.1'; input.min = '1';
+      input.className = key; input.value = q[key] || ''; input.style.width='80px';
+      label.append(input);
+      row.insertBefore(label, row.querySelector('button'));
+    }
     row.querySelector('button').onclick = () => { row.remove(); if (!list.children.length) add(); };
     list.append(row);
   }
@@ -308,18 +308,13 @@ function fillBackend(form, cfg) {
   if (!list.children.length) add();
   fields.querySelector(':scope > .actions button').onclick = () => add();
   fields.querySelector('[name=spool_timeout_seconds]').value = cfg.spool_timeout_seconds || 5;
-  fields.querySelector('[name=spool_transfer_timeout_seconds]').value = cfg.spool_transfer_timeout_seconds || 60;
-  fields.querySelector('[name=local_queue]').checked = !!cfg.local_queue;
-  mode.value = cfg.windows_backend || 'auto';
-  mode.onchange = () => { fields.hidden = fields.disabled = mode.value !== 'spooler'; };
-  mode.onchange();
-}
+  fields.querySelector('[name=spool_transfer_timeout_seconds]').value = cfg.spool_transfer_timeout_seconds || 60;}
 
 function fill(prefix, cfg) {
   if (state.windows) fillBackend($(prefix === 'c_' ? 'settingsForm' : 'setupForm'), cfg);
   const set = (id, v) => { const el = $(prefix + id); if (el) el.value = v ?? ''; };
   set('server', cfg.server_url); set('site', cfg.site); set('agent', cfg.agent_id);
-  set('host', cfg.host); set('port', cfg.base_port); set('poll', cfg.poll_seconds);
+  set('poll', cfg.poll_seconds);
 }
 
 function render(st) {
@@ -348,7 +343,7 @@ function render(st) {
   const body = $('printers');
   body.replaceChildren(...a.printers.map((p) => {
     const tr = document.createElement('tr');
-    for (const [v, mono] of [[p.model, false], [p.id, true], [p.port || '—', true], [p.state || L.never, false]]) {
+    for (const [v, mono] of [[p.model, false], [p.id, true], [p.state || L.never, false]]) {
       const td = document.createElement('td');
       td.textContent = v;
       if (mono) td.className = 'mono';
@@ -377,10 +372,12 @@ function formBody(form) {
   for (const [k, v] of new FormData(form)) {
     out[k] = (k === 'base_port' || k === 'poll_seconds' || k === 'spool_timeout_seconds' || k === 'spool_transfer_timeout_seconds') ? (Number(v) || 0) : String(v).trim();
   }
-  if (out.windows_backend === 'spooler') {
-    out.local_queue = form.querySelector('[name=local_queue]').checked;
+  if (state.windows) {
     out.windows_queues = Array.from(form.querySelectorAll('.queues > div'), row => ({
-      name: row.querySelector('input').value.trim(), format: row.querySelector('select').value
+      name: row.querySelector('input').value.trim(), format: row.querySelector('select').value,
+        media_width_mm: Number(row.querySelector('.media_width_mm').value),
+        media_height_mm: Number(row.querySelector('.media_height_mm').value),
+        dpi: Number(row.querySelector('.dpi').value)
     }));
   }
   return out;

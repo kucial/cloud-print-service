@@ -261,7 +261,7 @@ paths:
         - Fleet Visibility
       summary: Dispatch Test Page
       description: |
-        Prints a built-in test page for the printer's kind: an alignment label (ZPL),
+        Prints a built-in test page for the printer's kind: an alignment label (ZPL) or one compact label (EPL),
         a receipt with Chinese text, a QR code, a barcode and a cut (ESC/POS), or an
         A4 page with a border and rulers (PDF, or PCL). Admin only.
       security:

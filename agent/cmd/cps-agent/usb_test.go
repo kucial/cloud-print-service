@@ -259,10 +259,7 @@ func TestUSBRescanPicksUpLatePrinterWithoutDisturbingServed(t *testing.T) {
 	}
 
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	a, err := newAgent(Config{ServerURL: "http://127.0.0.1:1", AgentID: "pc7", Token: "tok", BasePort: 0}, "", log)
-	if err != nil {
-		t.Fatal(err)
-	}
+	a := &agent{cfg: Config{ServerURL: "http://127.0.0.1:1", AgentID: "pc7", Token: "tok"}, log: log}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(func() {
 		cancel()
