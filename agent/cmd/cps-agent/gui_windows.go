@@ -40,7 +40,7 @@ func serviceBlocks() string {
 		return ""
 	}
 	windows.CloseServiceHandle(h)
-	return "The cps-agent Windows service is installed and serves this PC's printers. " +
+	return "The cps-agent Windows service is installed. " +
 		"Remove it (cps-agent.exe -uninstall, as Administrator) to use the desktop app instead."
 }
 

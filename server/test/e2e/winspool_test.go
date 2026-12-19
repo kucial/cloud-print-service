@@ -32,7 +32,7 @@ func TestWindowsSpoolSubmission(t *testing.T) {
 	token := reg["token"].(string)
 	key := f.issuedClientKey(t, "erp")
 	const payload = "N\nA10,10,0,1,1,1,N,\"OK\"\nP1\n"
-	for _, mode := range []string{"accepted", "ack lost", "rejected", "short write"} {
+	for _, mode := range []string{"accepted", "ack lost", "rejected", "short write", "temporary", "retry exhausted", "conflicting reply", "missing proof"} {
 		if mode != "accepted" {
 			if status, out := f.do("POST", agentapi.PathRegister, token, req); status != http.StatusOK {
 				t.Fatalf("register: %v", out)
@@ -44,43 +44,62 @@ func TestWindowsSpoolSubmission(t *testing.T) {
 			t.Fatalf("submit: %d %+v", code, out)
 		}
 		jobID := out["job_id"].(string)
-		_ = ln.(*net.TCPListener).SetDeadline(time.Now().Add(3 * time.Second))
-		c, err := ln.Accept()
-		if err != nil {
-			t.Fatal(err)
-		}
-		_ = c.SetDeadline(time.Now().Add(2 * time.Second))
-		s, err := agentapi.NewStream(c, agentapi.SpoolKey(token, id), true)
-		if err != nil {
-			t.Fatal(err)
-		}
-		frame, err := s.ReadFrame("job", 1024)
-		if err != nil || !bytes.Equal(frame, []byte(jobID+"\nepl\n"+payload)) {
-			t.Fatalf("unexpected document %q: %v", frame, err)
-		}
-		result := agentapi.SpoolResult{JobID: 93, Bytes: len(payload)}
 		want := domain.JobFailed
+		attempts := 1
 		switch mode {
-		case "accepted":
-			want = domain.JobSpooled
-		case "rejected":
-			result = agentapi.SpoolResult{Rejected: true, Error: "no installed queue"}
-		case "short write":
-			result.Bytes--
-			result.Error = "short write"
+		case "temporary":
+			attempts = 2
+		case "retry exhausted":
+			attempts = 3
 		}
-		if mode != "ack lost" {
-			reply, _ := json.Marshal(result)
-			if err = s.WriteFrame("result", reply); err != nil {
+		for attempt := 1; attempt <= attempts; attempt++ {
+			_ = ln.(*net.TCPListener).SetDeadline(time.Now().Add(3 * time.Second))
+			c, err := ln.Accept()
+			if err != nil {
 				t.Fatal(err)
 			}
+			_ = c.SetDeadline(time.Now().Add(2 * time.Second))
+			s, err := agentapi.NewStream(c, agentapi.SpoolKey(token, id), true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			frame, err := s.ReadFrame("job", 1024)
+			if err != nil || !bytes.Equal(frame, []byte(jobID+"\nepl\n"+payload)) {
+				t.Fatalf("unexpected document %q: %v", frame, err)
+			}
+			result := agentapi.SpoolResult{JobID: 93, Bytes: len(payload)}
+			switch mode {
+			case "temporary", "retry exhausted":
+				if mode == "temporary" && attempt == attempts {
+					want = domain.JobSpooled
+				} else {
+					result = agentapi.SpoolResult{Rejected: true, Retryable: true, Error: "queue unavailable"}
+				}
+			case "conflicting reply":
+				result = agentapi.SpoolResult{Rejected: true, Retryable: true, Error: "already started", JobID: 93}
+			case "missing proof":
+				result = agentapi.SpoolResult{Retryable: true, Error: "helper timed out"}
+			case "accepted":
+				want = domain.JobSpooled
+			case "rejected":
+				result = agentapi.SpoolResult{Rejected: true, Error: "no installed queue"}
+			case "short write":
+				result.Bytes--
+				result.Error = "short write"
+			}
+			if mode != "ack lost" {
+				reply, _ := json.Marshal(result)
+				if err = s.WriteFrame("result", reply); err != nil {
+					t.Fatal(err)
+				}
+			}
+			c.Close()
 		}
-		c.Close()
 		j := f.waitJob(key, jobID, domain.JobSpooled, domain.JobSentUnknown, domain.JobFailed, domain.JobPrinted)
-		if j["state"] != string(want) || j["attempts"] != float64(1) {
+		if j["state"] != string(want) || j["attempts"] != float64(attempts) {
 			t.Fatalf("%s: %+v", mode, j)
 		}
-		if (j["submission_uncertain"] == true) != (mode == "ack lost" || mode == "short write") {
+		if (j["submission_uncertain"] == true) != (mode == "ack lost" || mode == "short write" || mode == "conflicting reply" || mode == "missing proof") {
 			t.Fatalf("incorrect uncertainty flag: %+v", j)
 		}
 		if mode == "accepted" && (j["spooler_job_id"] != float64(93) || !strings.Contains(j["state_detail"].(string), "job 93")) {

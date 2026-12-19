@@ -50,6 +50,7 @@ func runGUI(configPath string) int {
 		lvlVar.Set(lvl)
 	}
 	log := slog.New(slog.NewTextHandler(teeWriter(outs), &slog.HandlerOptions{Level: lvlVar}))
+	slog.SetDefault(log)
 	log.Info("cps-agent desktop starting", "version", version, "config", configPath)
 
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -181,7 +182,7 @@ func trayLine(st supervisorState) string {
 	case phaseNeedsSetup:
 		return "not set up: open the panel"
 	case phaseBlocked:
-		return "not running: the Windows service serves this PC"
+		return "not running: Windows service installed"
 	case phaseAuthError:
 		return "credential rejected (401): open panel to re-enroll"
 	case phaseError:

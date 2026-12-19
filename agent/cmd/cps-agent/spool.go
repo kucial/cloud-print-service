@@ -59,6 +59,12 @@ func (c *Config) validateBackend(platform string) error {
 	if c.SpoolTimeoutSeconds < 1 || c.SpoolTimeoutSeconds > 60 {
 		return errors.New("spool_timeout_seconds must be 1 to 60")
 	}
+	if c.SpoolTransferTimeoutSeconds == 0 {
+		c.SpoolTransferTimeoutSeconds = 60
+	}
+	if c.SpoolTransferTimeoutSeconds < 1 || c.SpoolTransferTimeoutSeconds > 600 {
+		return errors.New("spool_transfer_timeout_seconds must be 1 to 600")
+	}
 	seen := map[string]bool{}
 	for i := range c.WindowsQueues {
 		q := &c.WindowsQueues[i]
@@ -98,8 +104,9 @@ func (a *agent) spoolBackends() []Backend {
 	for i, q := range a.cfg.WindowsQueues {
 		out = append(out, &spoolBackend{
 			q: q, port: a.cfg.BasePort + i,
-			timeout: time.Duration(a.cfg.SpoolTimeoutSeconds) * time.Second,
-			slot:    make(chan struct{}, 1), submit: submitWindows,
+			timeout:         time.Duration(a.cfg.SpoolTimeoutSeconds) * time.Second,
+			transferTimeout: time.Duration(a.cfg.SpoolTransferTimeoutSeconds) * time.Second,
+			slot:            make(chan struct{}, 1), submit: submitWindows,
 		})
 	}
 	return out
@@ -113,11 +120,12 @@ var submitWindows spoolSubmit
 var spoolWorkers = make(chan struct{}, 4)
 
 type spoolBackend struct {
-	q       windowsQueue
-	port    int // fixed by queue order, including retries after a failed bind
-	timeout time.Duration
-	slot    chan struct{}
-	submit  spoolSubmit
+	q               windowsQueue
+	port            int // fixed by queue order, including retries after a failed bind
+	timeout         time.Duration
+	transferTimeout time.Duration
+	slot            chan struct{}
+	submit          spoolSubmit
 }
 
 func (b *spoolBackend) Name() string  { return "winspool/" + b.q.Name }
@@ -160,7 +168,7 @@ func (b *spoolBackend) reserve() bool {
 func (b *spoolBackend) release() { <-spoolWorkers; <-b.slot }
 
 func (a *agent) serveSpool(ctx context.Context, p *localPrinter, b *spoolBackend, c net.Conn) {
-	_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
 	token := a.dispatchToken()
 	if token == "" {
 		return
@@ -176,6 +184,7 @@ func (a *agent) serveSpool(ctx context.Context, p *localPrinter, b *spoolBackend
 	if err != nil {
 		return
 	}
+	_ = c.SetReadDeadline(time.Now().Add(b.transferTimeout))
 	frame, err := stream.ReadFrame("job", agentapi.MaxSpoolBytes+160)
 	if err != nil || a.dispatchToken() != token {
 		return
@@ -192,7 +201,7 @@ func (a *agent) serveSpool(ctx context.Context, p *localPrinter, b *spoolBackend
 			result = b.submit(jobCtx, b.q.Name, string(name), data)
 			cancel()
 		}
-		a.log.Info("Windows RAW submission", "printer_id", p.PrinterID, "queue", b.q.Name, "request_id", string(name), "spool_job_id", result.JobID, "bytes", result.Bytes, "duration", time.Since(started), "error", result.Error)
+		a.log.Info("Windows RAW submission", "printer_id", p.PrinterID, "queue", b.q.Name, "request_id", string(name), "spool_job_id", result.JobID, "bytes", result.Bytes, "duration", time.Since(started), "retryable", result.Retryable, "error", result.Error)
 	}
 	_ = c.SetWriteDeadline(time.Now().Add(3 * time.Second))
 	reply, _ := json.Marshal(result)
@@ -201,14 +210,42 @@ func (a *agent) serveSpool(ctx context.Context, p *localPrinter, b *spoolBackend
 	}
 }
 
-// Reject common device-wide actions even when embedded in a batch. This is
-// defense in depth. RAW input must still come from trusted print clients.
+// Scan ASCII command prefixes in place, including commands embedded in a
+// batch. This is a precaution for shared queues, not a full ZPL parser.
 func unsafeSharedZPL(data []byte) bool {
-	upper := bytes.ToUpper(data)
-	for _, cmd := range []string{"~JA", "~JR", "~JC", "^JU", "^ID", "^CC", "~CC", "^CT", "~CT", "! U1", "~HI", "~HS"} {
-		if bytes.Contains(upper, []byte(cmd)) {
-			return true
+	field := false
+	for i := 0; i+2 < len(data); i++ {
+		switch data[i] {
+		case '^', '~':
+			cmd := [3]byte{data[i], upperASCII(data[i+1]), upperASCII(data[i+2])}
+			switch string(cmd[:]) {
+			case "^FD", "^FV":
+				field = true
+			case "^FS", "^XA", "^XZ":
+				field = false
+			case "~JA", "~JR", "~JC", "^JU", "^ID", "^CC", "~CC", "^CT", "~CT",
+				"~HI", "~HS", "^HS", "^HH", "^HW", "^XF":
+				return true
+			}
+		case '\r', '\n':
+			// A new line can start an SGD command even after malformed ZPL.
+			field = false
+		case '!':
+			if field || (data[i+1] != ' ' && data[i+1] != '\t') {
+				continue
+			}
+			rest := bytes.TrimLeft(data[i+1:], " \t")
+			if len(rest) >= 2 && upperASCII(rest[0]) == 'U' && rest[1] == '1' {
+				return true
+			}
 		}
 	}
-	return printer.IsHostQuery(string(upper))
+	return false
+}
+
+func upperASCII(c byte) byte {
+	if c >= 'a' && c <= 'z' {
+		return c - ('a' - 'A')
+	}
+	return c
 }

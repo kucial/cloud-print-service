@@ -9,7 +9,6 @@ import (
 	"io"
 	"runtime"
 	"strings"
-	"sync"
 	"time"
 	"unsafe"
 
@@ -115,10 +114,6 @@ func instanceKey(path string) string {
 	return path
 }
 
-// Keep a path reserved until the driver has relinquished every request, even
-// if a scan or job has already given up. At most one stalled worker per path.
-var activePorts sync.Map
-
 type winPort struct {
 	h        windows.Handle
 	path     string
@@ -134,7 +129,7 @@ func openUSBPort(path string) (usbPort, error) {
 		return nil, err
 	}
 	key := strings.ToLower(path)
-	if _, busy := activePorts.LoadOrStore(key, struct{}{}); busy {
+	if _, busy := activePorts.LoadOrStore(key, time.Time{}); busy {
 		return nil, errUSBPending
 	}
 	h, err := windows.CreateFile(name,
@@ -233,7 +228,7 @@ func (w *winPort) io(op usbOp, p []byte, timeout time.Duration) (int, error) {
 		if err != nil {
 			cause := err
 			var count int
-			count, err, w.detached = cancelUSB(func() (int, error) {
+			count, err, w.detached = cancelUSB(w.path, func() (int, error) {
 				_ = windows.CancelIoEx(w.h, ov)
 				var transferred uint32
 				e := windows.GetOverlappedResult(w.h, ov, &transferred, true)

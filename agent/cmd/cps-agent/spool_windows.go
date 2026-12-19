@@ -60,6 +60,11 @@ func runSpoolChild(ctx context.Context, queue, id string, data []byte) agentapi.
 	cmd.WaitDelay = time.Second
 	cmd.Stdin = bytes.NewReader(data)
 	output, err := cmd.Output()
+	if err != nil && cmd.Process == nil {
+		return agentapi.SpoolResult{Rejected: true, Retryable: true, Error: err.Error()}
+	}
+	// Once the process starts, a timeout or missing reply cannot prove
+	// how far it got. Never infer a safe retry from a missing job ID.
 	if ctx.Err() != nil {
 		return agentapi.SpoolResult{Error: ctx.Err().Error()}
 	}
@@ -78,17 +83,39 @@ type printerInfo4 struct {
 	attributes   uint32
 }
 
+var errQueueMissing = errors.New("queue is not installed for the Windows agent account")
+
+func checkQueueSize(ok uintptr, size uint32, err error) error {
+	if ok == 0 && !errors.Is(err, windows.ERROR_INSUFFICIENT_BUFFER) {
+		return fmt.Errorf("EnumPrinters: %w", err)
+	}
+	if ok != 0 && size == 0 {
+		return errQueueMissing
+	}
+	if size == 0 || size > 16<<20 {
+		return fmt.Errorf("invalid EnumPrinters buffer size %d", size)
+	}
+	return nil
+}
+
+// Call only for completed operations that cannot have submitted a document.
+func queueFailure(err error) agentapi.SpoolResult {
+	permanent := errors.Is(err, errQueueMissing) || errors.Is(err, windows.ERROR_INVALID_PRINTER_NAME) ||
+		errors.Is(err, windows.ERROR_INVALID_DATATYPE) || errors.Is(err, windows.ERROR_INVALID_PARAMETER)
+	return agentapi.SpoolResult{Rejected: true, Retryable: !permanent, Error: err.Error()}
+}
+
 // Resolve only a local queue or an installed connection visible to this account.
 // Never pass arbitrary port names or remote targets straight to OpenPrinter.
 func installedQueue(name string) (string, error) {
 	const flags = 2 | 4 // PRINTER_ENUM_LOCAL | PRINTER_ENUM_CONNECTIONS
 	var size, count uint32
-	_, _, err := enumPrinters.Call(flags, 0, 4, 0, 0, uintptr(unsafe.Pointer(&size)), uintptr(unsafe.Pointer(&count)))
-	if size == 0 || size > 16<<20 {
-		return "", fmt.Errorf("EnumPrinters size %d: %w", size, err)
+	ok, _, err := enumPrinters.Call(flags, 0, 4, 0, 0, uintptr(unsafe.Pointer(&size)), uintptr(unsafe.Pointer(&count)))
+	if err := checkQueueSize(ok, size, err); err != nil {
+		return "", err
 	}
 	buf := make([]byte, size)
-	ok, _, err := enumPrinters.Call(flags, 0, 4, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)), uintptr(unsafe.Pointer(&size)), uintptr(unsafe.Pointer(&count)))
+	ok, _, err = enumPrinters.Call(flags, 0, 4, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)), uintptr(unsafe.Pointer(&size)), uintptr(unsafe.Pointer(&count)))
 	if ok == 0 {
 		return "", fmt.Errorf("EnumPrinters: %w", err)
 	}
@@ -101,15 +128,14 @@ func installedQueue(name string) (string, error) {
 			return n, nil
 		}
 	}
-	return "", errors.New("queue is not installed for the Windows agent account")
+	return "", errQueueMissing
 }
 
 func printWindowsRAW(queue, id string, data []byte) (result agentapi.SpoolResult) {
 	result.Rejected = true
 	name, err := installedQueue(queue)
 	if err != nil {
-		result.Error = err.Error()
-		return
+		return queueFailure(err)
 	}
 	q, err := windows.UTF16PtrFromString(name)
 	if err != nil {
@@ -119,8 +145,7 @@ func printWindowsRAW(queue, id string, data []byte) (result agentapi.SpoolResult
 	var h windows.Handle
 	ok, _, err := openPrinter.Call(uintptr(unsafe.Pointer(q)), uintptr(unsafe.Pointer(&h)), 0)
 	if ok == 0 {
-		result.Error = fmt.Sprintf("OpenPrinter: %v", err)
-		return
+		return queueFailure(fmt.Errorf("OpenPrinter: %w", err))
 	}
 	defer closePrinter.Call(uintptr(h))
 	doc, err := windows.UTF16PtrFromString("CPS " + id)
@@ -130,12 +155,11 @@ func printWindowsRAW(queue, id string, data []byte) (result agentapi.SpoolResult
 	}
 	raw, _ := windows.UTF16PtrFromString("RAW")
 	info := struct{ title, output, datatype *uint16 }{doc, nil, raw}
-	result.Rejected = false // from here on an interrupted call can have submitted work
 	job, _, err := startDoc.Call(uintptr(h), 1, uintptr(unsafe.Pointer(&info)))
 	if job == 0 {
-		result.Error = fmt.Sprintf("StartDocPrinter: %v", err)
-		return
+		return queueFailure(fmt.Errorf("StartDocPrinter: %w", err))
 	}
+	result.Rejected = false
 	result.JobID = uint32(job)
 	defer func() {
 		if result.Error != "" {

@@ -58,7 +58,8 @@ func (w *winSpool) SendDocument(ctx context.Context, doc Doc) (Sent, error) {
 		// A complete encrypted frame may have arrived. Never repeat submission.
 		return Sent{SpoolError: "Windows job transfer interrupted. Check the queue before resubmitting."}, nil
 	}
-	_ = c.SetDeadline(deadlineFor(ctx, time.Minute))
+	// Allow the full 60 s helper timeout plus the agent's reply window.
+	_ = c.SetDeadline(deadlineFor(ctx, 65*time.Second))
 	data, err := stream.ReadFrame("result", 4096)
 	var result agentapi.SpoolResult
 	sent := Sent{Bytes: len(doc.Data)}
@@ -67,10 +68,13 @@ func (w *winSpool) SendDocument(ctx context.Context, doc Doc) (Sent, error) {
 		return sent, nil
 	}
 	if result.Rejected && result.JobID == 0 && result.Bytes == 0 {
+		if result.Retryable && result.Error != "" {
+			return Sent{}, fmt.Errorf("Windows queue unavailable before submission: %s", result.Error)
+		}
 		return Sent{}, fmt.Errorf("%w: Windows queue: %s", ErrRejected, result.Error)
 	}
 	sent.SpoolerJobID = result.JobID
-	if result.Rejected || result.Error != "" || result.JobID == 0 || result.Bytes != len(doc.Data) {
+	if result.Rejected || result.Retryable || result.Error != "" || result.JobID == 0 || result.Bytes != len(doc.Data) {
 		sent.SpoolError = fmt.Sprintf("Windows submission uncertain (job %d, %d/%d bytes). %s Check the queue before resubmitting.", result.JobID, result.Bytes, len(doc.Data), result.Error)
 	}
 	return sent, nil

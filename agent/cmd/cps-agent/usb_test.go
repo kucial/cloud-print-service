@@ -395,15 +395,23 @@ func TestDiscoverySkipsBusyAndUnidentifiedUSB(t *testing.T) {
 }
 
 func TestUSBCancellationOwnership(t *testing.T) {
-	n, err, detached := cancelUSB(func() (int, error) { return 7, nil }, func() { t.Error("unexpected cleanup") }, time.Second)
+	const path = "fake-port"
+	n, err, detached := cancelUSB(path, func() (int, error) { return 7, nil }, func() { t.Error("unexpected cleanup") }, time.Second)
 	if n != 7 || err != nil || detached {
 		t.Fatalf("completion raced cancellation: %d %v %v", n, err, detached)
 	}
 	release := make(chan struct{})
 	cleaned := make(chan struct{})
-	_, err, detached = cancelUSB(func() (int, error) { <-release; return 0, io.ErrClosedPipe }, func() { close(cleaned) }, time.Millisecond)
+	_, err, detached = cancelUSB(path, func() (int, error) { <-release; return 0, io.ErrClosedPipe }, func() {
+		activePorts.Delete(path)
+		close(cleaned)
+	}, time.Millisecond)
 	if !detached || err != errUSBTimeout {
 		t.Fatalf("stalled cancellation: %v %v", err, detached)
+	}
+	sink := &usbSink{u: &usbPrinter{dev: usbDevice{Path: "FAKE-port"}, profile: printer.Profile{Driver: printer.DriverESCPR}}}
+	if st, err := sink.Status(context.Background()); err == nil || st.State != printer.StateOffline || !strings.Contains(st.Detail, "FAKE-port") {
+		t.Errorf("missing pending status: %+v, %v", st, err)
 	}
 	select {
 	case <-cleaned:
@@ -415,6 +423,9 @@ func TestUSBCancellationOwnership(t *testing.T) {
 	case <-cleaned:
 	case <-time.After(time.Second):
 		t.Fatal("late completion leaked handle")
+	}
+	if st, err := sink.Status(context.Background()); err != nil || st.State != printer.StateUnknown {
+		t.Fatalf("pending status survived cleanup: %+v, %v", st, err)
 	}
 }
 

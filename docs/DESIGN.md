@@ -158,6 +158,13 @@ also bind the sequence number. Windows submissions carry a single complete job
 and a single acknowledgement. Printer connections outside the agent keep their
 native protocols.
 
+The authenticated Windows result permits a bounded retry only when the agent
+explicitly reports both `Rejected` and `Retryable` with a nonempty error, a zero
+job ID and zero bytes. An older agent omits `Retryable`, so its rejections remain
+terminal. Once Windows returns a job ID, any later failure is uncertain even if
+the byte count is zero. A killed helper or missing reply cannot establish that
+submission never began. The server never resends these jobs automatically.
+
 The core `Driver` interface above is what every printer has. What only some have is an optional
 interface, found by type assertion:
 

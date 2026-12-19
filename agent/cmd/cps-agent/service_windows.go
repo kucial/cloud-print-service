@@ -45,19 +45,80 @@ func runServiceCommand(log *slog.Logger, install bool, configPath string) int {
 	return 0
 }
 
-func stopService(s *mgr.Service) {
-	// Always wait for the service to reach Stopped — even if Control(Stop) returns an
-	// error because it is already StopPending or StartPending.
-	if st, err := s.Query(); err == nil && st.State != svc.Stopped {
-		_, _ = s.Control(svc.Stop)
-		for i := 0; i < 30; i++ {
-			st, err = s.Query()
-			if err != nil || st.State == svc.Stopped {
-				break
-			}
-			time.Sleep(500 * time.Millisecond)
+type serviceControl interface {
+	Query() (svc.Status, error)
+	Control(svc.Cmd) (svc.Status, error)
+	Config() (mgr.Config, error)
+	UpdateConfig(mgr.Config) error
+	Start(...string) error
+}
+
+// Return whether we requested a stop, so a failed upgrade can restore service.
+func stopService(s serviceControl) (bool, error) {
+	deadline := time.Now().Add(15 * time.Second)
+	requested := false
+	for {
+		st, err := s.Query()
+		if err != nil {
+			return requested, fmt.Errorf("query service while stopping: %w", err)
 		}
+		if st.State == svc.Stopped {
+			return requested, nil
+		}
+		if !time.Now().Before(deadline) {
+			return requested, fmt.Errorf("service did not stop in 15s (state %d)", st.State)
+		}
+		if !requested && st.State != svc.StartPending && st.State != svc.StopPending {
+			_, err = s.Control(svc.Stop)
+			switch {
+			case err == nil:
+				requested = true
+			case errors.Is(err, windows.ERROR_SERVICE_NOT_ACTIVE), errors.Is(err, windows.ERROR_SERVICE_CANNOT_ACCEPT_CTRL):
+				// A state transition raced Query. Check again before continuing.
+			default:
+				return false, fmt.Errorf("stop service: %w", err)
+			}
+		}
+		time.Sleep(250 * time.Millisecond)
 	}
+}
+
+func updateService(s serviceControl, command string) error {
+	old, err := s.Config()
+	if err != nil {
+		return fmt.Errorf("read existing service config: %w", err)
+	}
+	cfg := old
+	cfg.BinaryPathName = command
+	cfg.DisplayName = serviceDisplay
+	cfg.Description = serviceDesc
+	cfg.StartType = mgr.StartAutomatic
+	cfg.DelayedAutoStart = true
+
+	// Windows applies a changed command at the next start. Keep the old
+	// process running while UpdateConfig performs its multiple SCM calls.
+	restore := func(cause error, restart bool) error {
+		if err := s.UpdateConfig(old); err != nil {
+			return errors.Join(cause, fmt.Errorf("restore service config: %w", err))
+		}
+		if restart {
+			if err := s.Start(); err != nil {
+				return errors.Join(cause, fmt.Errorf("restart previous service: %w", err))
+			}
+		}
+		return cause
+	}
+	if err := s.UpdateConfig(cfg); err != nil {
+		return restore(fmt.Errorf("update existing service config: %w", err), false)
+	}
+	wasRunning, err := stopService(s)
+	if err != nil {
+		return restore(err, false)
+	}
+	if err := s.Start(); err != nil {
+		return restore(fmt.Errorf("start updated service: %w", err), wasRunning)
+	}
+	return nil
 }
 
 func installService(log *slog.Logger, configPath string) error {
@@ -83,24 +144,13 @@ func installService(log *slog.Logger, configPath string) error {
 	created := false
 	if existing, err := m.OpenService(serviceName); err == nil {
 		s = existing
-		stopService(s)
-		cfg, err := s.Config()
-		if err != nil {
+		command := syscall.EscapeArg(exe) + " -service -config " + syscall.EscapeArg(configPath)
+		if err := updateService(s, command); err != nil {
 			_ = s.Close()
-			return fmt.Errorf("read existing service config: %w", err)
+			return err
 		}
-		cfg.BinaryPathName = syscall.EscapeArg(exe) + " -service -config " + syscall.EscapeArg(configPath)
-		cfg.DisplayName = serviceDisplay
-		cfg.Description = serviceDesc
-		cfg.StartType = mgr.StartAutomatic
-		cfg.DelayedAutoStart = true
-		if err := s.UpdateConfig(cfg); err != nil {
-			_ = s.Close()
-			if errors.Is(err, windows.ERROR_SERVICE_MARKED_FOR_DELETE) {
-				return fmt.Errorf("service %q is still being removed by Windows; close Services (services.msc) if open and retry: %w", serviceName, err)
-			}
-			return fmt.Errorf("update existing service config: %w", err)
-		}
+	} else if !errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
+		return fmt.Errorf("open existing service: %w", err)
 	} else {
 		s, err = m.CreateService(serviceName, exe, mgr.Config{
 			DisplayName:      serviceDisplay,
@@ -115,10 +165,15 @@ func installService(log *slog.Logger, configPath string) error {
 			return err
 		}
 		created = true
+		if err := s.Start(); err != nil {
+			deleteErr := s.Delete()
+			_ = s.Close()
+			return errors.Join(fmt.Errorf("start new service: %w", err), deleteErr)
+		}
 	}
+	defer s.Close()
 
-	// The agent exits when it finds no printer (unplugged at boot); restart it so a
-	// printer that comes back is picked up without a visit to the PC.
+	// Configure crash recovery only after the service accepts the start.
 	restart := mgr.RecoveryAction{Type: mgr.ServiceRestart, Delay: 30 * time.Second}
 	if err := s.SetRecoveryActions([]mgr.RecoveryAction{restart, restart, restart}, 24*60*60); err != nil {
 		log.Warn("could not set service recovery actions", "err", err)
@@ -133,18 +188,6 @@ func installService(log *slog.Logger, configPath string) error {
 		log.Warn("could not add firewall rule; the server may not reach this PC", "err", err, "output", string(out))
 	}
 
-	if err := s.Start(); err != nil {
-		if created {
-			_ = s.Delete()
-			_ = exec.Command("netsh", "advfirewall", "firewall", "delete", "rule", "name="+firewallRule).Run()
-		}
-		_ = s.Close()
-		if created {
-			return fmt.Errorf("installed but failed to start (rolled back): %w", err)
-		}
-		return fmt.Errorf("updated service but failed to start: %w", err)
-	}
-	_ = s.Close()
 	if created {
 		log.Info("service installed and started", "name", serviceName, "config", configPath, "log", serviceLogPath(configPath))
 	} else {
@@ -160,28 +203,50 @@ func uninstallService(log *slog.Logger) error {
 	}
 	defer m.Disconnect()
 	s, err := m.OpenService(serviceName)
-	if err != nil {
+	if errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
 		return fmt.Errorf("service %q is not installed", serviceName)
 	}
-
-	stopService(s)
-	if err := s.Delete(); err != nil {
+	if err != nil {
+		return fmt.Errorf("open service for removal: %w", err)
+	}
+	if _, err := stopService(s); err != nil {
 		_ = s.Close()
 		return err
 	}
-	// Close our handle immediately so SCM can finish removing the service entry.
-	_ = s.Close()
-	for i := 0; i < 20; i++ {
+	err = s.Delete()
+	_ = s.Close() // release our own handle before checking for removal
+	if err != nil && !errors.Is(err, windows.ERROR_SERVICE_MARKED_FOR_DELETE) {
+		return fmt.Errorf("delete service: %w", err)
+	}
+	if err := waitForServiceRemoval(func() error {
 		chk, err := m.OpenService(serviceName)
-		if err != nil {
-			break
+		if err == nil {
+			_ = chk.Close()
 		}
-		_ = chk.Close()
-		time.Sleep(250 * time.Millisecond)
+		return err
+	}); err != nil {
+		return err
 	}
 	_ = exec.Command("netsh", "advfirewall", "firewall", "delete", "rule", "name="+firewallRule).Run()
 	log.Info("service removed", "name", serviceName)
 	return nil
+}
+
+func waitForServiceRemoval(check func() error) error {
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		err := check()
+		if errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
+			return nil
+		}
+		if err != nil && !errors.Is(err, windows.ERROR_SERVICE_MARKED_FOR_DELETE) {
+			return fmt.Errorf("verify service removal: %w", err)
+		}
+		if !time.Now().Before(deadline) {
+			return fmt.Errorf("service %q still pending deletion after 5s, close Services (services.msc) and check again", serviceName)
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
 }
 
 // runAsService hands control to the service manager and runs the agent until it is

@@ -112,6 +112,7 @@ func main() {
 		}
 	}
 	log := slog.New(slog.NewTextHandler(logOut, &slog.HandlerOptions{Level: lvlVar}))
+	slog.SetDefault(log) // include platform USB diagnostics in the service log
 
 	// Uninstall needs no config and no hardware. Install comes after enrollment so the
 	// two can run as one step.

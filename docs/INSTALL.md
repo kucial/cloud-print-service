@@ -422,12 +422,25 @@ with the installed Windows names and remove any unused entry.
   `payload_base64` in JSON. No printer language setting is changed.
 - One CPS document becomes one Windows job, including a multi-label batch. The
   agent accepts up to 32 MiB per document, one active submission per queue and four
-  overall. The worker timeout is 1–60 seconds, default 5. Set the server confirmation
-  timeout long enough for the worker and network transfer.
+  overall. Authentication has a 5-second limit. After authentication the agent
+  allows 60 seconds to receive a document by default. Set **Receive timeout** or
+  `spool_transfer_timeout_seconds` (1–600 seconds) for slower links. The separate
+  `spool_timeout_seconds` limit applies to the Windows worker (1–60 seconds, default 5).
+  The agent allows 3 seconds to send the result.
+- The server defaults to `printer_write_timeout: "5s"` and `confirm_timeout: "10s"`.
+  For slow links, allow enough write time for the whole encrypted document and set
+  the agent's receive timeout at least as high. Set the server's confirmation timeout
+  long enough for connection setup, transfer, worker execution and the reply together.
 - The server and agent authenticate and encrypt spooler submissions using the
   enrolled credential. Use HTTPS for enrollment and registration to protect the
   credential. Limit RAW submission to trusted clients. The agent rejects common
-  ZPL control commands, but does not validate every printer language program.
+  ZPL control and host commands, including stored-format recall (`^XF`). Send
+  self-contained labels. The check can reject command-like binary data and does
+  not validate every printer language program.
+- CPS retries temporary failures only when it knows no job was submitted.
+  The agent can report a temporary failure during enumeration, queue opening
+  or a failed document start. A missing queue or invalid document fails immediately.
+  A lost acknowledgement or an interrupted helper leaves the outcome uncertain.
 - While CPS processes a job you may see `queued` or `sending`. You can cancel it
   before dispatch. Once submitted, manage the specific job in Windows. CPS sends
   no device-wide cancellation through the spooler.
@@ -618,6 +631,7 @@ libusb (`brew install libusb`, then `go build -tags usb_libusb ./agent/cmd/cps-a
 | Printer stays *not usable*, state `unknown` | the printer does not answer status queries | set it to ZPL mode; run `cpsctl diag <printer-id>` |
 | Agent logs `no local printers found` | no USB printer seen, a Zebra not in ZPL mode, or a printer whose device id does not say what it is | check the USB cable and driver; the log line names any printer that did not identify itself, with its device id |
 | Agent registered, printer *not usable* | heartbeats stopped, or the server cannot reach the agent's port | `cpsctl agent list` for the last heartbeat; allow ports 19100+ in the PC firewall |
+| Windows reports `USB cancellation pending` | a driver still owns an outstanding request | Check the output before resubmitting. The agent logs when the device path becomes available again. If it remains blocked, restart the agent and check the USB driver. |
 | Agent gets 401 | its credential was revoked, or the server's database was replaced or lost (e.g. `store_driver: "memory"` restart) | in the desktop app, click **Re-enroll…** or **Reset credential** on the 401 banner; for the CLI/service, re-enroll with a new token |
 | Server will not start: `cannot open the data store` | `data_path` is not writable by the server's user | fix the directory's owner, or point `data_path` / `CPS_DATA_PATH` elsewhere |
 | Labels print shifted or clipped | the printer's offset or calibration | print `cpsctl test <printer-id>`; adjust *label top* / *left shift* in the panel's Edit tab, or calibrate |

@@ -44,6 +44,7 @@
   }
   select:focus, input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
   .actions { display: flex; align-items: center; gap: 12px; margin-top: 16px; }
+  .backend fieldset > .actions { flex-wrap: wrap; }
   button.primary {
     background: var(--accent); color: #fff; border: 0; border-radius: 8px; padding: 8px 18px;
     font: inherit; font-weight: 600; cursor: pointer;
@@ -194,6 +195,7 @@ const I18N = {
     queue: 'Installed Windows queue name', format: 'RAW language', add: 'Add queue', remove: 'Remove',
     spoolHint: 'Use exact queue names visible to this account. Choose a language the printer understands. Requires an updated CPS server. Queue acceptance cannot confirm physical printing.',
     timeout: 'Spooler timeout (seconds)',
+    transferTimeout: 'Receive timeout (seconds)',
     title: 'Cloud Print agent',
     setupTitle: 'Connect this PC to the print server',
     setupHint: 'Ask your administrator for the server address and a one-time enrollment token (cpsctl agent enroll, or the admin console).',
@@ -222,6 +224,7 @@ const I18N = {
     queue: '已安装的 Windows 打印队列名称', format: 'RAW 打印语言', add: '添加队列', remove: '移除',
     spoolHint: '填写当前账户可见的完整队列名称，选择打印机支持的语言。需配合新版 CPS 服务端。进入队列不代表已完成打印。',
     timeout: '提交超时（秒）',
+    transferTimeout: '接收超时（秒）',
     title: '云打印代理',
     setupTitle: '将本机连接到打印服务器',
     setupHint: '请向管理员索取服务器地址和一次性注册令牌(cpsctl agent enroll 或管理后台)。',
@@ -280,7 +283,8 @@ function fillBackend(form, cfg) {
     <fieldset style="border:0;padding:0;margin:12px 0 0;min-width:0">
     <p class="hint">${L.spoolHint}</p><div class="queues"></div>
     <div class="actions"><button type="button" class="secondary">${L.add}</button>
-    <label>${L.timeout}<input type="number" name="spool_timeout_seconds" min="1" max="60" required></label></div>
+    <label>${L.timeout}<input type="number" name="spool_timeout_seconds" min="1" max="60" required></label>
+    <label>${L.transferTimeout}<input type="number" name="spool_transfer_timeout_seconds" min="1" max="600" required></label></div>
     </fieldset>`;
   const mode = box.querySelector('select'), fields = box.querySelector('fieldset');
   const list = fields.querySelector('.queues');
@@ -301,6 +305,7 @@ function fillBackend(form, cfg) {
   if (!list.children.length) add();
   fields.querySelector(':scope > .actions button').onclick = () => add();
   fields.querySelector('[name=spool_timeout_seconds]').value = cfg.spool_timeout_seconds || 5;
+  fields.querySelector('[name=spool_transfer_timeout_seconds]').value = cfg.spool_transfer_timeout_seconds || 60;
   mode.value = cfg.windows_backend || 'auto';
   mode.onchange = () => { fields.hidden = fields.disabled = mode.value !== 'spooler'; };
   mode.onchange();
@@ -366,7 +371,7 @@ async function refresh() {
 function formBody(form) {
   const out = {};
   for (const [k, v] of new FormData(form)) {
-    out[k] = (k === 'base_port' || k === 'poll_seconds' || k === 'spool_timeout_seconds') ? (Number(v) || 0) : String(v).trim();
+    out[k] = (k === 'base_port' || k === 'poll_seconds' || k === 'spool_timeout_seconds' || k === 'spool_transfer_timeout_seconds') ? (Number(v) || 0) : String(v).trim();
   }
   if (out.windows_backend === 'spooler') {
     out.windows_queues = Array.from(form.querySelectorAll('.queues > div'), row => ({

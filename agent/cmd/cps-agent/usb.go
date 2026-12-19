@@ -45,6 +45,10 @@ type usbPort interface {
 var errUSBPending = errors.New("USB cancellation pending; transfer outcome unknown")
 var errUSBTimeout = errors.New("usb i/o timeout")
 
+// Windows reserves a case-folded device path until CloseHandle. A nonzero
+// timestamp identifies a detached request still owned by the driver.
+var activePorts sync.Map // string -> time.Time
+
 // errNoReply is a query the printer took but did not answer in time.
 var errNoReply = errors.New("no reply")
 
@@ -190,6 +194,14 @@ func (s *usbSink) Write(ctx context.Context, p []byte) (int, error) {
 }
 
 func (s *usbSink) Status(ctx context.Context) (agentapi.Status, error) {
+	// Even a write-only device can have pending Windows I/O. Do not
+	// attempt another transfer or assume that unplugging released it.
+	if v, ok := activePorts.Load(strings.ToLower(s.u.dev.Path)); ok {
+		if since := v.(time.Time); !since.IsZero() {
+			err := fmt.Errorf("%w on %s since %s. Check output before resubmitting. If it persists, restart the agent", errUSBPending, s.u.dev.Path, since.Format(time.RFC3339))
+			return agentapi.Status{State: printer.StateOffline, ObservedAt: time.Now().UTC(), Detail: err.Error()}, err
+		}
+	}
 	return statusFor(ctx, s.u.profile, s.u.query)
 }
 
@@ -425,7 +437,7 @@ func identifiedUSBDevices(paths []string, skip map[string]bool, identify func(st
 // cancelUSB waits briefly for normal cancellation (including the quiet read
 // before a query). If the driver stalls, the worker takes ownership of cleanup.
 // The unbuffered handoff ensures exactly one side owns the handle.
-func cancelUSB(finish func() (int, error), cleanup func(), grace time.Duration) (int, error, bool) {
+func cancelUSB(path string, finish func() (int, error), cleanup func(), grace time.Duration) (int, error, bool) {
 	type result struct {
 		n   int
 		err error
@@ -438,12 +450,16 @@ func cancelUSB(finish func() (int, error), cleanup func(), grace time.Duration) 
 		case done <- result{n, err}:
 		case <-detach:
 			cleanup()
+			slog.Info("USB cancellation finished, released device path", "path", path, "bytes", n, "err", err)
 		}
 	}()
 	select {
 	case r := <-done:
 		return r.n, r.err, false
 	case <-time.After(grace):
+		// Publish before allowing cleanup to remove the reservation.
+		activePorts.Store(path, time.Now().UTC())
+		slog.Warn("USB cancellation still pending, keeping device path reserved", "path", path, "grace", grace)
 		close(detach)
 		return 0, errUSBTimeout, true
 	}

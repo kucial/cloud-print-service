@@ -21,19 +21,20 @@ import (
 
 // Config is the agent's on-disk state. Created on first enrollment.
 type Config struct {
-	WindowsBackend      string         `json:"windows_backend,omitempty"`
-	WindowsQueues       []windowsQueue `json:"windows_queues,omitempty"`
-	SpoolTimeoutSeconds int            `json:"spool_timeout_seconds,omitempty"`
-	ServerURL           string         `json:"server_url"`
-	AgentID             string         `json:"agent_id"`
-	Site                string         `json:"site"`
-	Token               string         `json:"token"` // agent-scoped credential; never logged
-	BasePort            int            `json:"base_port"`
-	Host                string         `json:"host"` // address the server can reach us on
-	PollSecs            int            `json:"poll_seconds"`
-	LogLevel            string         `json:"log_level,omitempty"` // debug | info | warn | error
-	Printers            []string       `json:"printers,omitempty"`  // pin to these printer ids (default: all found)
-	LogPayload          bool           `json:"-"`
+	WindowsBackend              string         `json:"windows_backend,omitempty"`
+	WindowsQueues               []windowsQueue `json:"windows_queues,omitempty"`
+	SpoolTimeoutSeconds         int            `json:"spool_timeout_seconds,omitempty"`
+	SpoolTransferTimeoutSeconds int            `json:"spool_transfer_timeout_seconds,omitempty"`
+	ServerURL                   string         `json:"server_url"`
+	AgentID                     string         `json:"agent_id"`
+	Site                        string         `json:"site"`
+	Token                       string         `json:"token"` // agent-scoped credential; never logged
+	BasePort                    int            `json:"base_port"`
+	Host                        string         `json:"host"` // address the server can reach us on
+	PollSecs                    int            `json:"poll_seconds"`
+	LogLevel                    string         `json:"log_level,omitempty"` // debug | info | warn | error
+	Printers                    []string       `json:"printers,omitempty"`  // pin to these printer ids (default: all found)
+	LogPayload                  bool           `json:"-"`
 }
 
 func (c *Config) defaults() {

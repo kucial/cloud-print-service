@@ -21,7 +21,10 @@ type SpoolResult struct {
 	JobID    uint32
 	Bytes    int
 	Error    string
-	Rejected bool // known to have failed before StartDocPrinter
+	Rejected bool // positive acknowledgement that no document was submitted
+	// Older servers treat every rejection as terminal. Only a rejected
+	// job with no ID and zero bytes may opt into the server's retry policy.
+	Retryable bool `json:"Retryable,omitempty"`
 }
 
 func DirectKey(token, printerID string) [32]byte {
