@@ -16,6 +16,7 @@ import {
   Cpu,
   Languages,
   BookOpen,
+  Wrench,
 } from 'lucide-react';
 import { TranslationKey } from '../i18n/en';
 
@@ -28,6 +29,7 @@ export type NavTab =
   | 'tokens'
   | 'preview'
   | 'ops'
+  | 'setup'
   | 'guide';
 
 interface HeaderProps {
@@ -59,6 +61,7 @@ export const Header: React.FC<HeaderProps> = ({ currentTab, setTab }) => {
     { id: 'tokens', labelKey: 'nav_tokens', icon: <Key size={15} /> },
     { id: 'preview', labelKey: 'nav_preview', icon: <Eye size={15} /> },
     { id: 'ops', labelKey: 'nav_ops', icon: <Activity size={15} /> },
+    { id: 'setup', labelKey: 'nav_setup', icon: <Wrench size={15} /> },
     { id: 'guide', labelKey: 'nav_guide', icon: <BookOpen size={15} /> },
   ];
 

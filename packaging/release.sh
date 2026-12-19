@@ -102,8 +102,8 @@ if $server; then
 			"Cloud Print Service ${version} (${goos}/${goarch}): the server (cps) and admin CLI (cpsctl)" \
 			"" \
 			"1. Copy config.example.json to config.json; replace the dev-key-... values with keys from" \
-			"   'openssl rand -hex 24', list your printers, and remove \"store_driver\": \"memory\"" \
-			"   so jobs and tokens are kept (SQLite, cps.db)." \
+			"   'openssl rand -hex 24', list your printers, and set \"data_path\" to a persistent path" \
+			"   (defaults to \$CPS_DATA_PATH or ./cps.db with SQLite)." \
 			"2. ./cps -config config.json, then open http://<server>:8080/ui/" \
 			"3. PDF conversion for label, receipt and PCL printers needs poppler (pdftoppm) on the PATH." \
 			"" \

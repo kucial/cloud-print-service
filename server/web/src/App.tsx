@@ -14,6 +14,7 @@ import { TokensView } from './views/TokensView';
 import { PreviewView } from './views/PreviewView';
 import { OpsView } from './views/OpsView';
 import { GuideView } from './views/GuideView';
+import { SetupGuideView } from './views/SetupGuideView';
 
 export const AppContent: React.FC = () => {
   const { isAuthenticated } = useApp();
@@ -29,6 +30,7 @@ export const AppContent: React.FC = () => {
       'tokens',
       'preview',
       'ops',
+      'setup',
       'guide',
     ];
     return validTabs.includes(hash) ? hash : 'overview';
@@ -61,6 +63,7 @@ export const AppContent: React.FC = () => {
         'tokens',
         'preview',
         'ops',
+        'setup',
         'guide',
       ];
       if (validTabs.includes(hash)) {
@@ -108,6 +111,7 @@ export const AppContent: React.FC = () => {
         {currentTab === 'tokens' && <TokensView />}
         {currentTab === 'preview' && <PreviewView />}
         {currentTab === 'ops' && <OpsView />}
+        {currentTab === 'setup' && <SetupGuideView setTab={handleTabChange} />}
         {currentTab === 'guide' && <GuideView setTab={handleTabChange} />}
       </main>
 

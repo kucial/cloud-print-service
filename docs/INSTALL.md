@@ -392,22 +392,34 @@ For direct USB, keep the vendor driver installed. Discovery checks again every
 30 seconds and skips busy devices. A device needs a readable IEEE-1284 ID and a
 Zebra must answer `~HI`. A print job takes priority over heartbeat status checks.
 
-**For queues shared with other applications**, upgrade the CPS server first, then
-select **Windows Print Spooler**. Drain any pending jobs before switching. Spooler
-printers have distinct IDs derived from the agent ID and queue name. Update your
-business system to use the new IDs reported by CPS.
+Choose **Windows Print Spooler** for queues shared with other
+Windows applications, EPL-only printers, or printers behind unidirectional USB-to-Parallel
+adapters (such as a Zebra 105SL on a Prolific PL2305 `VID_067B&PID_2305` cable) that return
+no IEEE-1284 Device ID and cannot answer `~HI`. Upgrade the CPS server first and drain any
+pending jobs before switching. Spooler printers have distinct IDs derived from the agent ID
+and queue name — update your business system to use the new IDs reported by CPS.
 
-Merge these fields into `agent.json` for two example queues. Replace the names
-with the installed Windows names and remove any unused entry.
+Merge the Windows backend, queues and timeout settings below into your existing
+`%ProgramData%\cps-agent\agent.json` (keeping `server_url`, `agent_id`, `site`, and
+`token`). Replace the queue names with the exact names installed in Windows and remove any
+unused entry:
 
 ```json
 {
+  "server_url": "http://10.0.3.10:8080",
+  "agent_id": "win7-pack01",
+  "site": "wh1",
+  "token": "<existing-enrolled-token>",
+  "base_port": 19100,
+  "host": "10.0.3.20",
+  "poll_seconds": 15,
   "windows_backend": "spooler",
   "windows_queues": [
-    {"name": "Packing Zebra", "format": "zpl"},
+    {"name": "ZDesigner 105SL 300DPI", "format": "zpl"},
     {"name": "Legacy Labels", "format": "epl"}
   ],
-  "spool_timeout_seconds": 5
+  "spool_timeout_seconds": 5,
+  "spool_transfer_timeout_seconds": 60
 }
 ```
 
@@ -629,7 +641,7 @@ libusb (`brew install libusb`, then `go build -tags usb_libusb ./agent/cmd/cps-a
 | Symptom | Likely cause | What to do |
 |---|---|---|
 | Printer stays *not usable*, state `unknown` | the printer does not answer status queries | set it to ZPL mode; run `cpsctl diag <printer-id>` |
-| Agent logs `no local printers found` | no USB printer seen, a Zebra not in ZPL mode, or a printer whose device id does not say what it is | check the USB cable and driver; the log line names any printer that did not identify itself, with its device id |
+| Agent logs `no local printers found` | no USB printer seen, a Zebra not in ZPL mode, a unidirectional USB-to-Parallel adapter (e.g. PL2305 `VID_067B&PID_2305`), or a printer with no IEEE-1284 Device ID | check the USB cable and driver; on Windows, if the printer works in the Windows print queue but returns no 1284 ID / `~HI`, switch to `windows_backend: "spooler"` (section 5) |
 | Agent registered, printer *not usable* | heartbeats stopped, or the server cannot reach the agent's port | `cpsctl agent list` for the last heartbeat; allow ports 19100+ in the PC firewall |
 | Windows reports `USB cancellation pending` | a driver still owns an outstanding request | Check the output before resubmitting. The agent logs when the device path becomes available again. If it remains blocked, restart the agent and check the USB driver. |
 | Agent gets 401 | its credential was revoked, or the server's database was replaced or lost (e.g. `store_driver: "memory"` restart) | in the desktop app, click **Re-enroll…** or **Reset credential** on the 401 banner; for the CLI/service, re-enroll with a new token |

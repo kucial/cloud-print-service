@@ -93,6 +93,7 @@ jobs:
           # ports. The other example printers stay unreachable, which flow.sh tolerates.
           jq --argjson p1 19100 --argjson p2 19101 '
             .addr = ":18080" |
+            .store_driver = "memory" |
             .printers |= map(
               if .printer_id == "sim-pack-01" then .port = $p1
               elif .printer_id == "sim-pack-02" then .port = $p2

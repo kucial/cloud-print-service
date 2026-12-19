@@ -27,6 +27,7 @@ function Wait-Until([scriptblock] $cond, [string] $what, [int] $seconds = 60) {
 
 $server = Get-Content server/config.example.json | ConvertFrom-Json
 $server.addr = ':18080'
+$server.store_driver = 'memory'
 $server.printers = @()
 $server.status_poll_interval = '1s'
 $server | ConvertTo-Json -Depth 10 | Set-Content "$work\cps.json"

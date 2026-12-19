@@ -1,7 +1,7 @@
 {
   "addr": ":8080",
-  "_store_note": "This demo config uses memory (nothing kept across restarts). Leave store_driver out for the default: sqlite at data_path ($CPS_DATA_PATH or ./cps.db).",
-  "store_driver": "memory",
+  "_store_note": "SQLite persists jobs, issued tokens, agent credentials, and panel edits across restarts at data_path ($CPS_DATA_PATH or ./cps.db). Use \"memory\" only for ephemeral demos/tests.",
+  "store_driver": "sqlite",
   "status_poll_interval": "15s",
   "status_stale_after": "45s",
   "printer_dial_timeout": "3s",
