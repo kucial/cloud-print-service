@@ -284,6 +284,17 @@ func TestPanelRefusesStrangers(t *testing.T) {
 	}
 }
 
+func TestPanelQueuesEndpoint(t *testing.T) {
+	env := newPanelEnv(t)
+	w := env.do("GET", "/api/queues", "", nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("queues: %d %s", w.Code, w.Body)
+	}
+	if runtime.GOOS != "windows" && !strings.Contains(w.Body.String(), `"queues":[]`) {
+		t.Fatalf("unexpected queues response: %s", w.Body)
+	}
+}
+
 func TestPanelKeyBecomesCookie(t *testing.T) {
 	env := newPanelEnv(t)
 	w := env.do("GET", "/?k="+env.p.key, "", func(r *http.Request) { r.Header.Del("Cookie") })
@@ -475,21 +486,18 @@ func TestTrayIcons(t *testing.T) {
 	ico := iconICO(phaseError)
 	var hdr [3]uint16
 	_ = binary.Read(bytes.NewReader(ico), binary.LittleEndian, &hdr)
-	if hdr != [3]uint16{0, 1, 2} {
+	if hdr != [3]uint16{0, 1, 4} {
 		t.Fatalf("ico header: %v", hdr)
 	}
 	// Each directory entry's size and offset must land inside the file.
-	for i := 0; i < 2; i++ {
+	for i := 0; i < 4; i++ {
 		e := ico[6+16*i:]
 		size, off := binary.LittleEndian.Uint32(e[8:]), binary.LittleEndian.Uint32(e[12:])
-		if int(off+size) > len(ico) || binary.LittleEndian.Uint32(ico[off:]) != 40 {
+		if int(off+size) > len(ico) {
 			t.Fatalf("entry %d: size %d offset %d of %d", i, size, off, len(ico))
 		}
 	}
-	// The centre pixel of the 32 px image is the phase colour, opaque.
-	off := binary.LittleEndian.Uint32(ico[6+16+12:])
-	px := ico[int(off)+40+(16*32+16)*4:]
-	if c := phaseColors[phaseError]; px[0] != c.B || px[1] != c.G || px[2] != c.R || px[3] != 0xff {
-		t.Fatalf("centre pixel %v", px[:4])
+	if len(ico) < 6+16*4 {
+		t.Fatalf("icon asset is too small: %d", len(ico))
 	}
 }

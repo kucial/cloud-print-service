@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"sort"
 	"strings"
 	"syscall"
 	"time"
@@ -148,27 +149,49 @@ func queueFailure(err error) agentapi.SpoolResult {
 // Resolve only a local queue or an installed connection visible to this account.
 // Never pass arbitrary port names or remote targets straight to OpenPrinter.
 func installedQueue(name string) (string, error) {
+	queues, err := installedQueues()
+	if err != nil {
+		return "", err
+	}
+	for _, queue := range queues {
+		if strings.EqualFold(queue, name) {
+			return queue, nil
+		}
+	}
+	return "", errQueueMissing
+}
+
+// installedQueues resolves only local queues and installed connections visible
+// to this account. It never returns arbitrary port names or remote targets.
+func installedQueues() ([]string, error) {
 	const flags = 2 | 4 // PRINTER_ENUM_LOCAL | PRINTER_ENUM_CONNECTIONS
 	var size, count uint32
 	ok, _, err := enumPrinters.Call(flags, 0, 4, 0, 0, uintptr(unsafe.Pointer(&size)), uintptr(unsafe.Pointer(&count)))
-	if err := checkQueueSize(ok, size, err); err != nil {
-		return "", err
+	if ok == 0 && !errors.Is(err, windows.ERROR_INSUFFICIENT_BUFFER) {
+		return nil, fmt.Errorf("EnumPrinters: %w", err)
+	}
+	if size == 0 {
+		return []string{}, nil
+	}
+	if size > 16<<20 {
+		return nil, fmt.Errorf("invalid EnumPrinters buffer size %d", size)
 	}
 	buf := make([]byte, size)
 	ok, _, err = enumPrinters.Call(flags, 0, 4, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)), uintptr(unsafe.Pointer(&size)), uintptr(unsafe.Pointer(&count)))
 	if ok == 0 {
-		return "", fmt.Errorf("EnumPrinters: %w", err)
+		return nil, fmt.Errorf("EnumPrinters: %w", err)
 	}
 	if uintptr(count) > uintptr(len(buf))/unsafe.Sizeof(printerInfo4{}) {
-		return "", errors.New("invalid printer list")
+		return nil, errors.New("invalid printer list")
 	}
+	queues := make([]string, 0, count)
 	for _, p := range unsafe.Slice((*printerInfo4)(unsafe.Pointer(&buf[0])), count) {
-		n := windows.UTF16PtrToString(p.name)
-		if strings.EqualFold(n, name) {
-			return n, nil
+		if n := windows.UTF16PtrToString(p.name); n != "" {
+			queues = append(queues, n)
 		}
 	}
-	return "", errQueueMissing
+	sort.Slice(queues, func(i, j int) bool { return strings.ToLower(queues[i]) < strings.ToLower(queues[j]) })
+	return queues, nil
 }
 
 func printWindowsRAW(queue, id string, data []byte) (result agentapi.SpoolResult) {

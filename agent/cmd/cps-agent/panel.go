@@ -65,6 +65,7 @@ func (p *panel) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", p.page)
 	mux.HandleFunc("GET /api/state", p.state)
+	mux.HandleFunc("GET /api/queues", p.queues)
 	mux.HandleFunc("POST /api/enroll", p.enrollHandler)
 	mux.HandleFunc("POST /api/config", p.config)
 	mux.HandleFunc("POST /api/reset", p.resetHandler)
@@ -138,7 +139,25 @@ type panelState struct {
 func (p *panel) current() Config {
 	cfg, _ := loadConfig(p.sup.path) // none yet: defaults below fill the form
 	cfg.defaults()
+	if runtime.GOOS == "windows" && cfg.WindowsBackend == "" && len(cfg.WindowsQueues) == 0 {
+		if names := autoDiscoveredQueueNames(); len(names) > 0 {
+			cfg.WindowsBackend = "spooler"
+			cfg.WindowsQueues = make([]windowsQueue, 0, len(names))
+			for _, name := range names {
+				cfg.WindowsQueues = append(cfg.WindowsQueues, windowsQueue{Name: name, Format: dualLabel})
+			}
+		}
+	}
 	return cfg
+}
+
+func (p *panel) queues(w http.ResponseWriter, r *http.Request) {
+	names, err := installedQueues()
+	if err != nil {
+		panelError(w, http.StatusInternalServerError, "cannot discover Windows print queues: "+err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string][]string{"queues": names})
 }
 
 func (p *panel) state(w http.ResponseWriter, r *http.Request) {
@@ -247,6 +266,24 @@ func applyForm(cfg *Config, f panelConfig) string {
 		cfg.SpoolTimeoutSeconds = f.SpoolTimeoutSeconds
 		if f.SpoolTransferTimeoutSeconds != 0 {
 			cfg.SpoolTransferTimeoutSeconds = f.SpoolTransferTimeoutSeconds
+		}
+	}
+	if runtime.GOOS == "windows" && cfg.WindowsBackend == "" && len(cfg.WindowsQueues) == 0 {
+		cfg.WindowsBackend = "spooler"
+	}
+	if runtime.GOOS == "windows" && cfg.WindowsBackend == "spooler" {
+		valid := cfg.WindowsQueues[:0]
+		for _, q := range cfg.WindowsQueues {
+			if strings.TrimSpace(q.Name) != "" {
+				valid = append(valid, q)
+			}
+		}
+		cfg.WindowsQueues = valid
+		if len(cfg.WindowsQueues) == 0 {
+			names := autoDiscoveredQueueNames()
+			for _, name := range names {
+				cfg.WindowsQueues = append(cfg.WindowsQueues, windowsQueue{Name: name, Format: dualLabel})
+			}
 		}
 	}
 	if err := cfg.validateBackend(runtime.GOOS); err != nil {

@@ -4,7 +4,6 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -59,18 +58,16 @@ func runGUI(configPath string) int {
 	sup := newSupervisor(configPath, log, ring)
 	sup.logLevel = lvlVar
 	sup.blocked = serviceBlocks
+	_, configErr := os.Stat(configPath)
+	firstRun := os.IsNotExist(configErr)
 	p := newPanel(sup, log)
-	panelURL, err := p.Listen(ctx)
+	open, closePanel, err := startNativePanel(ctx, p, configPath)
 	if err != nil {
-		log.Error("cannot start the panel", "err", err)
-		showError("CPS agent cannot start its settings page: " + err.Error())
+		log.Error("cannot start the settings panel", "err", err)
+		showError("CPS agent cannot start its settings panel: " + err.Error())
 		return 1
 	}
-	if runtime.GOOS != "windows" {
-		// Development builds run from a terminal: say where the panel is, there only
-		// (the key is not for the log file).
-		fmt.Fprintln(os.Stderr, "panel:", panelURL)
-	}
+	defer closePanel()
 	stopped := make(chan struct{})
 	go func() {
 		defer close(stopped)
@@ -80,12 +77,13 @@ func runGUI(configPath string) int {
 		<-ctx.Done()
 		systray.Quit()
 	}()
-
-	open := func() {
-		if err := openBrowser(panelURL); err != nil {
-			log.Warn("cannot open the browser", "err", err)
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		if firstRun || sup.State().Phase == phaseNeedsSetup {
+			open()
 		}
-	}
+	}()
+
 	systray.Run(func() { trayReady(ctx, sup, open, configPath) }, cancel)
 
 	cancel()

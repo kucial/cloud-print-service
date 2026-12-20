@@ -119,10 +119,6 @@ func main() {
 		exit(1)
 	}
 	cfg.defaults()
-	if err := cfg.validateBackend(runtime.GOOS); err != nil {
-		log.Error("invalid Windows printing configuration", "err", err)
-		exit(1)
-	}
 	if *server != "" {
 		cfg.ServerURL = *server
 	} else if *enroll != "" {
@@ -144,6 +140,34 @@ func main() {
 	}
 	if *logLevel != "" {
 		cfg.LogLevel = *logLevel
+	}
+	if runtime.GOOS == "windows" && *enroll != "" && cfg.WindowsBackend == "" && len(cfg.WindowsQueues) == 0 {
+		names := autoDiscoveredQueueNames()
+		cfg.WindowsBackend = "spooler"
+		for _, name := range names {
+			cfg.WindowsQueues = append(cfg.WindowsQueues, windowsQueue{Name: name, Format: dualLabel})
+		}
+	}
+	if runtime.GOOS == "windows" && cfg.WindowsBackend == "spooler" && len(cfg.WindowsQueues) > 0 {
+		if names := autoDiscoveredQueueNames(); len(names) == 1 {
+			found := false
+			for _, queue := range cfg.WindowsQueues {
+				if strings.EqualFold(strings.TrimSpace(queue.Name), names[0]) {
+					found = true
+					break
+				}
+			}
+			if !found {
+				cfg.WindowsQueues = []windowsQueue{{Name: names[0], Format: dualLabel}}
+				if saveErr := cfg.save(*configPath); saveErr != nil {
+					log.Warn("could not save discovered Windows queue", "err", saveErr)
+				}
+			}
+		}
+	}
+	if err := cfg.validateBackend(runtime.GOOS); err != nil {
+		log.Error("invalid Windows printing configuration", "err", err)
+		exit(1)
 	}
 	if cfg.LogLevel != "" {
 		if lvl, ok := parseLogLevel(cfg.LogLevel); ok {
