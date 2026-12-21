@@ -330,16 +330,19 @@ curl -H "Authorization: Bearer $WMS_TOKEN" http://&lt;server&gt;:8080/api/v1/job
 
       <li>
         <h3>Add USB printers (optional)</h3>
-        <p>Make a one-time enrollment token, then start the agent on the PC or router with that printer. The printer appears in the panel within about 30 seconds. In the panel, <b>Agents → Enroll agent</b> makes the token and shows the exact command for each kind of host. From a shell:</p>
-<pre><code>cpsctl agent enroll --id pc7 --site wh1 --ttl 24h</code></pre>
-        <p>Download the agent for that machine from the <a href="https://github.com/kucial/cloud-print-service/releases/latest">latest release</a>: <code>cps-agent-&lt;version&gt;-windows-amd64.zip</code>, <code>…-linux-amd64.tar.gz</code> (also arm64), or for ASUS routers <code>cps-agent-&lt;version&gt;-asuswrt.tar.gz</code> or, for the koolshare software center, <code>cpsagent-&lt;version&gt;-koolshare.tar.gz</code>. On Windows, run <code>cps-agent.exe -setup</code> to choose discovered printers and spooler queues, use <code>cps-agent-gui.exe</code>, or install the service. Windows agents always queue locally, then dispatch through <code>windows_backend</code>: <code>spooler</code> (named Windows Print Spooler queues) or <code>direct_usb</code> (write directly to the USB printer). Create <code>%ProgramData%\cps-agent\agent.json</code> from <code>examples/agent-windows.example.json</code> for the spooler backend or <code>examples/agent-windows-direct-usb.example.json</code> for direct USB (or use the Setup Guide) before enrolling:</p>
-<pre><code><span class="c">:: Windows, Administrator command prompt — configure windows_backend first (spooler needs windows_queues)</span>
-cps-agent.exe -enroll "&lt;token&gt;" -id pc7 -site wh1 -install
+        <p>Make a one-time enrollment token, then start the agent on the PC or router with that printer. The printer appears in the panel within about 30 seconds. In the panel, <b>Agents → Enroll agent</b> makes the token and shows the exact command for each kind of host.</p>
+        <h4>Windows</h4>
+        <p>Download <code>cps-agent-&lt;version&gt;-windows-amd64.zip</code>. Run <code>cps-agent.exe -setup</code> to choose discovered printers and spooler queues, use <code>cps-agent-gui.exe</code>, or install the service. Windows agents queue locally, then dispatch through <code>windows_backend</code>: <code>spooler</code> or <code>direct_usb</code>. For a manual setup, create <code>%ProgramData%\cps-agent\agent.json</code> from the appropriate Windows example before enrolling.</p>
+<pre><code><span class="c">:: Windows, Administrator command prompt</span>
+cps-agent.exe -setup -config "%ProgramData%\cps-agent\agent.json"
+cps-agent.exe -enroll "&lt;token&gt;" -id pc7 -site wh1 -install</code></pre>
 
-<span class="c"># Linux</span>
-CPS_AGENT_SERVER=http://&lt;server&gt;:8080 cps-agent -enroll &lt;token&gt; -id pc7 -site wh1 \
-  -config /etc/cps-agent/agent.json</code></pre>
-        <p>On an ASUS router or AiMesh node, use the koolshare plugin or the <code>/jffs</code> package over SSH. The steps for each are in the <a href="https://github.com/kucial/cloud-print-service/blob/main/docs/INSTALL.md#5-install-the-agent-usb-printers">install guide</a>.</p>
+        <h4>Linux</h4>
+        <p>Download <code>cps-agent-&lt;version&gt;-linux-amd64.tar.gz</code> or the arm64 archive. Configure the agent for its USB printer, then enroll it from the terminal:</p>
+<pre><code>CPS_AGENT_SERVER=http://&lt;server&gt;:8080 cps-agent -enroll &lt;token&gt; -id pc7 -site wh1   -config /etc/cps-agent/agent.json</code></pre>
+
+        <h4>ASUS routers</h4>
+        <p>Download <code>cps-agent-&lt;version&gt;-asuswrt.tar.gz</code>, or <code>cpsagent-&lt;version&gt;-koolshare.tar.gz</code> for the koolshare software center. Install the package over SSH or through the koolshare plugin. The platform-specific steps are in the <a href="https://github.com/kucial/cloud-print-service/blob/main/docs/INSTALL.md#5-install-the-agent-usb-printers">install guide</a>.</p>
       </li>
     </ol>
 
