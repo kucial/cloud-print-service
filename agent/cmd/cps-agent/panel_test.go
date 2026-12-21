@@ -284,17 +284,6 @@ func TestPanelRefusesStrangers(t *testing.T) {
 	}
 }
 
-func TestPanelQueuesEndpoint(t *testing.T) {
-	env := newPanelEnv(t)
-	w := env.do("GET", "/api/queues", "", nil)
-	if w.Code != http.StatusOK {
-		t.Fatalf("queues: %d %s", w.Code, w.Body)
-	}
-	if runtime.GOOS != "windows" && !strings.Contains(w.Body.String(), `"queues":[]`) {
-		t.Fatalf("unexpected queues response: %s", w.Body)
-	}
-}
-
 func TestPanelKeyBecomesCookie(t *testing.T) {
 	env := newPanelEnv(t)
 	w := env.do("GET", "/?k="+env.p.key, "", func(r *http.Request) { r.Header.Del("Cookie") })

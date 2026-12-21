@@ -63,6 +63,7 @@ GOROOT="$GOROOT_WIN7" GOTOOLCHAIN=local GOOS=windows GOARCH=amd64 CGO_ENABLED=0 
 	-o "$stage/cps-agent-gui.exe" ./agent/cmd/cps-agent
 
 cp "$root"/examples/agent-windows*.example.json "$stage/"
+cp "$root/usbmonitor.ps1" "$stage/"
 cp "$root/packaging/windows/cps-agent.manifest" "$stage/"
 {
 	echo "cps-agent ${version} (windows/amd64 — Windows 7 SP1 / Server 2008 R2 / Windows 8 / 10 / 11)"

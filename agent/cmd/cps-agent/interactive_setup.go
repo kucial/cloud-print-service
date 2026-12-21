@@ -2,21 +2,26 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"io"
+	"maps"
 	"strconv"
 	"strings"
 )
 
-type setupQueueChoice struct {
-	Display string
-	Queue   string
+type setupPrinterChoice struct {
+	Display     string
+	Selector    string
+	Model       string
+	NeedsFormat bool
 }
 
-// interactiveSetup collects the settings that are easy to get wrong in a Windows
+// interactiveSetup collects the settings that are easy to get wrong during an
 // installation. Discovery is supplied by the caller so the prompt logic remains
 // testable on every platform.
-func interactiveSetup(cfg Config, in io.Reader, out io.Writer, discoveredQueues, discoveredUSB []setupQueueChoice, suppliedToken string) (Config, string, error) {
+func interactiveSetup(cfg Config, in io.Reader, out io.Writer, discover discoveryFunc, suppliedToken, platform string) (Config, string, error) {
+	cfg.PrinterFormats = maps.Clone(cfg.PrinterFormats)
 	r := bufio.NewReader(in)
 	var err error
 	if cfg.ServerURL, err = promptValue(r, out, "Server address", cfg.ServerURL); err != nil {
@@ -29,84 +34,105 @@ func interactiveSetup(cfg Config, in io.Reader, out io.Writer, discoveredQueues,
 		return cfg, "", err
 	}
 
-	backend := strings.ToLower(strings.TrimSpace(cfg.WindowsBackend))
-	if backend == "" {
-		backend = "spooler"
-	}
-	if backend, err = promptChoice(r, out, "Backend", backend, []string{"spooler", "direct_usb"}); err != nil {
-		return cfg, "", err
-	}
-	cfg.WindowsBackend = backend
-	if backend == "direct_usb" {
-		cfg.Printers = selectPrinters(r, out, discoveredUSB)
-		token, err := setupToken(r, out, cfg, suppliedToken)
-		return cfg, token, err
-	}
-
-	choices := make([]setupQueueChoice, 0, len(discoveredQueues))
-	if len(discoveredQueues) > 0 {
-		for _, choice := range discoveredQueues {
-			if choice.Queue = strings.TrimSpace(choice.Queue); choice.Queue != "" {
-				if choice.Display = strings.TrimSpace(choice.Display); choice.Display == "" {
-					choice.Display = "Windows printer"
-				}
-				choices = append(choices, choice)
-			}
+	if platform == "windows" {
+		backend := strings.ToLower(strings.TrimSpace(cfg.WindowsBackend))
+		if backend == "" {
+			backend = "spooler"
 		}
+		if backend, err = promptChoice(r, out, "Backend", backend, []string{"spooler", "direct_usb"}); err != nil {
+			return cfg, "", err
+		}
+		cfg.WindowsBackend = backend
 	} else {
-		for _, choice := range discoveredQueues {
-			if choice.Queue = strings.TrimSpace(choice.Queue); choice.Queue != "" {
-				if choice.Display = strings.TrimSpace(choice.Display); choice.Display == "" {
-					choice.Display = "Windows printer"
-				}
-				choices = append(choices, choice)
-			}
-		}
+		fmt.Fprintln(out, "Backend: platform-native printer discovery")
+		cfg.WindowsBackend = ""
 	}
-	if len(choices) == 0 {
-		return cfg, "", fmt.Errorf("no Windows printers were discovered")
-	}
-	fmt.Fprintln(out, "Discovered printers:")
-	for i, choice := range choices {
-		fmt.Fprintf(out, "  %d. %s\n", i+1, choice.Display)
-	}
-	selection, err := promptValue(r, out, "Printer numbers (comma-separated, default all)", "")
+	devices, err := discover(context.Background(), cfg, nil)
 	if err != nil {
 		return cfg, "", err
 	}
-	indexes, err := parseQueueSelection(selection, len(choices))
-	if err != nil {
+	if err := selectPrinters(r, out, &cfg, interactivePrinterChoices(devices)); err != nil {
 		return cfg, "", err
-	}
-	cfg.Printers = make([]string, 0, len(indexes))
-	for _, index := range indexes {
-		cfg.Printers = append(cfg.Printers, choices[index].Queue)
 	}
 	token, err := setupToken(r, out, cfg, suppliedToken)
 	return cfg, token, err
 }
 
-func selectPrinters(r *bufio.Reader, out io.Writer, choices []setupQueueChoice) []string {
+func (c setupPrinterChoice) selected(cfg Config) bool {
+	return len(cfg.Printers) == 0 || configuredPrinter(cfg.Printers, c.Model, cfg.AgentID+"-"+c.Selector, c.Selector)
+}
+
+func emptyPrinterHint(backend string) string {
+	switch backend {
+	case "direct_usb":
+		return "No supported USB printers found. Selection kept. Use spooler for PL-2305 adapters."
+	case "spooler":
+		return "No uniquely matched USB printers found. Selection kept. Check Windows printer installation."
+	default:
+		return "No USB printers discovered. Keeping existing selection."
+	}
+}
+
+func selectPrinters(r *bufio.Reader, out io.Writer, cfg *Config, choices []setupPrinterChoice) error {
 	if len(choices) == 0 {
+		fmt.Fprintln(out, emptyPrinterHint(cfg.WindowsBackend))
+		if len(cfg.Printers) == 0 {
+			fmt.Fprintln(out, "An empty selection allows all supported printers.")
+		}
 		return nil
 	}
 	fmt.Fprintln(out, "Discovered printers:")
-	for i, choice := range choices {
-		fmt.Fprintf(out, "  %d. %s\n", i+1, choice.Display)
+	for i, c := range choices {
+		marker := " "
+		if c.selected(*cfg) {
+			marker = "*"
+		}
+		fmt.Fprintf(out, "  %s %d. %s\n", marker, i+1, c.Display)
 	}
-	selection, err := promptValue(r, out, "Printer numbers (comma-separated, default all)", "")
+	label := "Printer numbers (comma-separated, default all)"
+	if len(cfg.Printers) > 0 {
+		label = "Printer numbers (comma-separated, Enter keeps saved selection including offline printers)"
+	}
+	selection, err := promptValue(r, out, label, "")
 	if err != nil {
-		return nil
+		return err
 	}
-	indexes, err := parseQueueSelection(selection, len(choices))
-	if err != nil {
-		return nil
+	if selection != "" || len(cfg.Printers) == 0 {
+		indexes, err := parsePrinterSelection(selection, len(choices))
+		if err != nil {
+			return err
+		}
+		cfg.Printers = nil
+		for _, i := range indexes {
+			cfg.Printers = append(cfg.Printers, choices[i].Selector)
+		}
 	}
-	outIDs := make([]string, 0, len(indexes))
-	for _, i := range indexes {
-		outIDs = append(outIDs, choices[i].Queue)
+	for _, c := range choices {
+		if !c.NeedsFormat || !c.selected(*cfg) {
+			continue
+		}
+		formats := []string{"skip"}
+		for _, f := range rawFormats {
+			formats = append(formats, string(f))
+		}
+		def := cfg.PrinterFormats[c.Selector]
+		if def == "" {
+			def = "skip"
+		}
+		value, err := promptChoice(r, out, "RAW language for "+c.Display, def, formats)
+		if err != nil {
+			return err
+		}
+		if value == "skip" {
+			delete(cfg.PrinterFormats, c.Selector)
+			fmt.Fprintln(out, "Printer will remain unavailable until a RAW language is selected.")
+			continue
+		}
+		if err := cfg.setPrinterFormat(c.Selector, value); err != nil {
+			return err
+		}
 	}
-	return outIDs
+	return nil
 }
 
 func setupToken(r *bufio.Reader, out io.Writer, cfg Config, supplied string) (string, error) {
@@ -159,7 +185,7 @@ func promptChoice(r *bufio.Reader, out io.Writer, label, defaultValue string, ch
 	return "", fmt.Errorf("choose one of %s", strings.Join(choices, ", "))
 }
 
-func parseQueueSelection(value string, count int) ([]int, error) {
+func parsePrinterSelection(value string, count int) ([]int, error) {
 	value = strings.TrimSpace(value)
 	if value == "" || strings.EqualFold(value, "all") {
 		indexes := make([]int, count)
@@ -173,7 +199,7 @@ func parseQueueSelection(value string, count int) ([]int, error) {
 	for _, part := range strings.Split(value, ",") {
 		n, err := strconv.Atoi(strings.TrimSpace(part))
 		if err != nil || n < 1 || n > count {
-			return nil, fmt.Errorf("queue selection %q is invalid, choose numbers from 1 to %d", value, count)
+			return nil, fmt.Errorf("printer selection %q is invalid, choose numbers from 1 to %d", value, count)
 		}
 		if !seen[n-1] {
 			seen[n-1] = true
@@ -181,7 +207,7 @@ func parseQueueSelection(value string, count int) ([]int, error) {
 		}
 	}
 	if len(indexes) == 0 {
-		return nil, fmt.Errorf("select at least one Windows print queue")
+		return nil, fmt.Errorf("select at least one printer")
 	}
 	return indexes, nil
 }

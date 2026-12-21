@@ -65,7 +65,6 @@ func (p *panel) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", p.page)
 	mux.HandleFunc("GET /api/state", p.state)
-	mux.HandleFunc("GET /api/queues", p.queues)
 	mux.HandleFunc("POST /api/enroll", p.enrollHandler)
 	mux.HandleFunc("POST /api/config", p.config)
 	mux.HandleFunc("POST /api/reset", p.resetHandler)
@@ -143,15 +142,6 @@ func (p *panel) current() Config {
 		cfg.WindowsBackend = "spooler"
 	}
 	return cfg
-}
-
-func (p *panel) queues(w http.ResponseWriter, r *http.Request) {
-	names, err := installedQueues()
-	if err != nil {
-		panelError(w, http.StatusInternalServerError, "cannot discover Windows print queues: "+err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string][]string{"queues": names})
 }
 
 func (p *panel) state(w http.ResponseWriter, r *http.Request) {

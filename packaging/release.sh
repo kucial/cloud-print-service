@@ -50,6 +50,7 @@ for target in windows/amd64 windows/arm64 linux/amd64 linux/arm64; do
 			-ldflags="-H=windowsgui -s -w -X main.version=${version}" \
 			-o "$dist/$name/cps-agent-gui.exe" ./agent/cmd/cps-agent
 		cp "$root"/examples/agent-windows*.example.json "$dist/$name/"
+		cp "$root/usbmonitor.ps1" "$dist/$name/"
 		{
 			echo "cps-agent ${version} (${goos}/${goarch})"
 			cat "$root/packaging/windows-agent.txt"

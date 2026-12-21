@@ -89,29 +89,35 @@ func listUSBPrinters() ([]usbDevice, error) {
 }
 
 func listUSBPrintersFiltered(skipPaths map[string]bool) ([]usbDevice, error) {
+	return windowsDirectInventory(skipPaths, nil)
+}
+
+// Direct mode uses the current interface list as its presence snapshot.
+// Reuse known metadata for live paths without reopening a printing device.
+func listWindowsDirect(live map[string]*usbPrinter) ([]usbDevice, error) {
+	return windowsDirectInventory(nil, live)
+}
+
+func windowsDirectInventory(skip map[string]bool, live map[string]*usbPrinter) ([]usbDevice, error) {
 	paths, err := listDeviceInterfaces(&guidUSBPrint, windows.CM_GET_DEVICE_INTERFACE_LIST_PRESENT)
 	if err != nil {
 		return nil, err
 	}
-	return identifiedUSBDevices(paths, skipPaths, func(path string) (usbDevice, error) {
-		port, err := openUSBPort(path)
-		if err != nil {
-			return usbDevice{}, err
+	return identifiedUSBDevices(paths, skip, func(path string) (usbDevice, error) {
+		if u := live[path]; u != nil {
+			return u.dev, nil
 		}
-		defer port.Close()
-		return usbDevice{Path: path, Key: instanceKey(path), ID1284: port.(*winPort).deviceID()}, nil
+		return identifyWindowsUSB(path)
 	}), nil
 }
 
-// instanceKey pulls the instance id out of an interface path:
-// \\?\usb#vid_0a5f&pid_0080#<instance>#{28d78fad-…}. With a USB serial number the
-// instance is that serial; without one Windows derives it from the port.
-func instanceKey(path string) string {
-	parts := strings.Split(path, "#")
-	if len(parts) >= 3 {
-		return parts[2]
+func identifyWindowsUSB(path string) (usbDevice, error) {
+	port, err := openUSBPort(path)
+	if err != nil {
+		return usbDevice{}, err
 	}
-	return path
+	defer port.Close()
+	return usbDevice{Path: path, Key: instanceKey(path), ID1284: port.(*winPort).deviceID()}, nil
 }
 
 type winPort struct {
@@ -124,6 +130,9 @@ type winPort struct {
 func (w *winPort) setContext(ctx context.Context) { w.ctx = ctx }
 
 func openUSBPort(path string) (usbPort, error) {
+	if blockedUSB.MatchString(path) {
+		return nil, errors.New("PL-2305 requires Windows spooler")
+	}
 	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		return nil, err

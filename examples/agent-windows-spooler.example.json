@@ -5,6 +5,8 @@
   "poll_seconds": 15,
   "log_level": "info",
   "windows_backend": "spooler",
+  "printers": [],
+  "printer_formats": {},
   "spool_timeout_seconds": 5,
   "spool_transfer_timeout_seconds": 60
 }

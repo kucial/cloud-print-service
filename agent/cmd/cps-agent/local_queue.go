@@ -178,12 +178,15 @@ func (a *agent) runQueueWorker(ctx context.Context, id string) {
 		case <-time.After(delay):
 		}
 		delay = 500 * time.Millisecond
-		if a.dispatchToken() == "" {
-			continue
-		}
+		// A rescan can replace the route and suspend dispatch together.
+		// Read both under one lock so a past registration cannot authorize it.
 		a.mu.RLock()
+		registered := a.registered && a.cfg.Token != ""
 		lp := a.printers[id]
 		a.mu.RUnlock()
+		if !registered {
+			continue
+		}
 		var b queuedBackend
 		if lp != nil {
 			b = lp.backend.(queuedBackend)

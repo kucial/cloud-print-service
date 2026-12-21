@@ -55,12 +55,12 @@ func TestLocalRecovery(t *testing.T) {
 	}
 }
 func TestDualLabelLanguages(t *testing.T) {
-	q := windowsQueue{Name: "dual", Format: dualLabel, WidthMM: 60, HeightMM: 40, DPI: 203}
+	q := newSpoolBackend(Config{}, discoveredPrinter{Profile: spoolProfile(dualLabel)})
 	c := Config{WindowsBackend: "spooler"}
 	if err := c.validateBackend("windows"); err != nil {
 		t.Fatal(err)
 	}
-	if !q.accepts("epl") || !q.accepts("zpl") || q.accepts("pdf") || q.accepts("zpl+epl") || len(q.profile().Formats) != 2 {
+	if !q.acceptsFormat("epl") || !q.acceptsFormat("zpl") || q.acceptsFormat("pdf") || q.acceptsFormat("zpl+epl") || len(q.Profile().Formats) != 2 {
 		t.Fatal(q)
 	}
 	db, err := openLocal(filepath.Join(t.TempDir(), "agent.json"), c)
@@ -69,7 +69,7 @@ func TestDualLabelLanguages(t *testing.T) {
 	}
 	defer db.db.Close()
 	calls := 0
-	b := &spoolBackend{q: q, timeout: time.Second, submit: func(ctx context.Context, name, id string, data []byte) agentapi.SpoolResult {
+	b := &spoolBackend{printer: q.printer, timeout: time.Second, submit: func(ctx context.Context, name, id string, data []byte) agentapi.SpoolResult {
 		calls++
 		return agentapi.SpoolResult{Bytes: len(data), JobID: 1}
 	}}
@@ -137,11 +137,7 @@ func TestOutboundQueueOneConnection(t *testing.T) {
 	}
 	defer a.local.db.Close()
 	n := 0
-	oldQueues := listInstalledQueues
-	t.Cleanup(func() { listInstalledQueues = oldQueues })
-	listInstalledQueues = func() ([]string, error) { return []string{"Fake"}, nil }
-	b := a.spoolBackends(context.Background())[0].(*spoolBackend)
-	b.q.Format = "epl"
+	b := newSpoolBackend(c, discoveredPrinter{Key: "fake", Model: "Fake", spoolToken: "test", Profile: spoolProfile("epl")})
 	b.timeout = time.Second
 	b.ready = func(context.Context, string) bool { return true }
 	b.submit = func(_ context.Context, name, id string, data []byte) agentapi.SpoolResult {

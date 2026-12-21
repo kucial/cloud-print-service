@@ -23,11 +23,11 @@ business system, two networks). It is not a deployment manifest.
 |---|---|---|---|
 | business systems, browsers | server | 8080 (configurable) | API and panel |
 | server | network printers | 9100 | print data and status |
-| server | legacy or non-Windows agents | 19100 and up, one per agent printer | authenticated, encrypted print and status traffic |
+| server | legacy agent listeners | 19100 and up, one per agent printer | authenticated, encrypted print and status traffic |
 | agent PCs | server | 8080 | registration, heartbeats and job queue synchronization |
 | server | LAN multicast (mDNS) | 5353/udp | optional printer discovery |
 
-Windows agents (each Windows printer uses a local queue) open one outbound connection to the server. No inbound printer ports are required. For legacy listeners restrict incoming traffic to the CPS server.
+Current agents synchronize their local queues over outbound HTTP(S). No inbound printer ports are required. For legacy listeners restrict incoming traffic to the CPS server.
 
 **Upgrade the server and all agents together.** Drain pending jobs and pause new
 submissions during the upgrade. All agent listeners, including direct USB and
@@ -377,40 +377,55 @@ same printer.
 
 ### Windows: local queue and backend
 
-Every cps-agent platform saves each document in a persistent local SQLite queue before dispatch.
-Windows keeps spooler route names private to the agent and presents physical printer models during setup.
+The CLI and desktop app ask for the backend first, then show physical printers by model.
+Choose the printers to connect to CPS. Set paper size and DPI on the server.
 
-- `spooler` discovers installed physical printers and submits complete RAW jobs through their private spooler routes. The backend never reports `printed`.
-- `direct_usb` discovers USB printers and writes directly to the selected device. A complete write followed by fresh `printing -> idle` status can report `printed`.
+- **`spooler` (default)** reads installed printer and connected USB interface metadata.
+  The agent never opens a USB device or requests an IEEE-1284 ID in this mode. Windows
+  must have a unique USB association for the printer. If prompted, choose the RAW language
+  the **printer** supports. Choose `skip` in the CLI or deselect the printer in the desktop
+  app if unsure. A Windows driver alone cannot make the printer understand a RAW language.
+  Successful submission reports `spooled`. Physical output remains unconfirmed.
+- **`direct_usb`** reads IEEE-1284 IDs from eligible USB printers and requires a recognized
+  profile. It bypasses Windows print queues. A complete write followed by a fresh
+  `printing → idle` transition can report `printed`.
+- **PL-2305 USB-to-parallel adapters (`067B:2305`)** require `spooler`. A device ID request
+  has been observed to stall printing on this adapter. Direct USB skips it before opening it.
+  Avoid running separate USB ID probes.
 
-On Windows, omitting `windows_backend` defaults to `spooler`. The optional `printers` list selects physical printers to register. An empty list registers all discovered printers. Configure paper size and DPI in the server printer profile when needed. Existing `windows_queues` fields are ignored by JSON decoding and have no effect.
-
-The Windows desktop and CLI setup show physical printer models and let the operator select which printers connect to the server. Spooler route names are hidden. If a physical printer cannot be matched to a usable route, it remains unavailable until setup is completed.
+Both backends rescan every 30 seconds. Neither switches to the other when discovery fails.
+See [agent configuration](AGENT-QUEUE.md#choose-the-backend) for `printers` and `printer_formats`.
+Legacy `windows_queues` entries are ignored.
 
 ### Windows: service
 
 1. Copy `cps-agent.exe` to the PC, for example `C:\Program Files\cps-agent\`.
-2. Copy [`examples/agent-windows-spooler.example.json`](../examples/agent-windows-spooler.example.json) to `%ProgramData%\cps-agent\agent.json` and set `server_url`, `agent_id`, `site`, and `windows_backend`.
-3. Open a **Command Prompt as Administrator** in the agent folder and enroll:
+2. Open a **Command Prompt as Administrator** in the agent folder. Enter the server, site,
+   agent ID and one-time token when prompted.
 
    ```bat
-   cps-agent.exe -enroll "<token>" -id win7-pack01 -site wh1 -install
+   cps-agent.exe -setup -install -config "%ProgramData%\cps-agent\agent.json"
    ```
 
-   Enrollment saves the credential. The service starts with Windows and requires outbound access to CPS.
-4. Check the selected physical printers in the panel. `cpsctl agent list` shows the agent and its last heartbeat.
+3. Check the selected printers in the panel. `cpsctl agent list` shows the last heartbeat.
+
+To edit an existing configuration, run the same command without `-install`. Setup saves
+and exits without opening the local queue. Restart the service to apply changes.
+For unattended installation, start from the [spooler example](../examples/agent-windows-spooler.example.json)
+and supply `-enroll "<token>" -install` with the same `-config` path.
 
 ### Linux
 
 The agent uses the kernel's USB printer devices (`/dev/usb/lp0`, …).
 
+Interactive setup lists USB printers by their IEEE-1284 metadata. Enter the server, site,
+agent ID and one-time token when prompted. Setup saves your selection and exits.
+
 ```bash
 sudo useradd --system --groups lp --no-create-home cps-agent
 sudo install -m 755 cps-agent /usr/local/bin/
 sudo install -d -m 700 -o cps-agent /etc/cps-agent
-sudo -u cps-agent env CPS_AGENT_SERVER=http://<server>:8080 CPS_AGENT_HOST=<this host's LAN IP> \
-  cps-agent -enroll <token> -id pc7 -site wh1 -config /etc/cps-agent/agent.json
-# Ctrl+C once it logs "registered with server", then run it as a service:
+sudo -u cps-agent cps-agent -setup -config /etc/cps-agent/agent.json
 ```
 
 `/etc/systemd/system/cps-agent.service`:
@@ -525,7 +540,7 @@ libusb (`brew install libusb`, then `go build -tags usb_libusb ./agent/cmd/cps-a
 | Printer stays *not usable*, state `unknown` | the printer does not answer status queries | set it to ZPL mode; run `cpsctl diag <printer-id>` |
 | Agent logs `no local printers found` | no USB printer seen, a Zebra not in ZPL mode, or a printer whose device id does not say what it is | check the USB cable and driver; the log line names any printer that did not identify itself, with its device id |
 | Agent registered, printer *not usable* | heartbeats stopped, queue sync failed, or no USB printer found in `direct_usb` mode | `cpsctl agent list` for the last heartbeat; check the server URL and outbound connectivity on Windows, and check the agent log for backend startup errors |
-| Agent will not start or enroll: `windows_backend` error | unknown backend or no discovered physical printer | set `windows_backend` to `spooler` or `direct_usb` and select a discovered printer |
+| Agent will not start or enroll: `windows_backend` error | unknown backend | set `windows_backend` to `spooler` or `direct_usb` and select a discovered printer |
 | Agent gets 401 | its credential was revoked, or the server's database was replaced or lost (e.g. `store_driver: "memory"` restart) | in the desktop app, click **Re-enroll…** or **Reset credential** on the 401 banner; for the CLI/service, re-enroll with a new token |
 | Server will not start: `cannot open the data store` | `data_path` is not writable by the server's user | fix the directory's owner, or point `data_path` / `CPS_DATA_PATH` elsewhere |
 | Labels print shifted or clipped | the printer's offset or calibration | print `cpsctl test <printer-id>`; adjust *label top* / *left shift* in the panel's Edit tab, or calibrate |

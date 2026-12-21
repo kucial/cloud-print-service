@@ -11,7 +11,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"sort"
 	"strings"
 	"syscall"
 	"time"
@@ -39,6 +38,17 @@ var (
 func init() {
 	submitWindows = runSpoolChild
 	spoolReady = windowsQueueReady
+	if len(os.Args) == 2 && os.Args[1] == "--internal-cps-discover" {
+		bindings, err := installedBindings()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		if json.NewEncoder(os.Stdout).Encode(bindings) != nil {
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	if len(os.Args) == 3 && os.Args[1] == "--internal-cps-idle" {
 		if idleQueue(os.Args[2]) {
 			os.Exit(0)
@@ -59,8 +69,8 @@ func init() {
 }
 
 // Query the Windows queue only. No USB probe, reset or cancellation.
-func idleQueue(name string) bool {
-	queue, err := installedQueue(name)
+func idleQueue(token string) bool {
+	queue, err := installedQueue(token)
 	if err != nil {
 		return false
 	}
@@ -79,24 +89,24 @@ func idleQueue(name string) bool {
 	ok, _, _ = spoolDLL.NewProc("EnumJobsW").Call(uintptr(h), 0, 1, 1, 0, 0, uintptr(unsafe.Pointer(&needed)), uintptr(unsafe.Pointer(&count)))
 	return ok != 0 && needed == 0 && count == 0
 }
-func windowsQueueReady(ctx context.Context, queue string) bool {
+func windowsQueueReady(ctx context.Context, token string) bool {
 	exe, err := os.Executable()
 	if err != nil {
 		return false
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, exe, "--internal-cps-idle", queue)
+	cmd := exec.CommandContext(ctx, exe, "--internal-cps-idle", token)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	return cmd.Run() == nil
 }
 
-func runSpoolChild(ctx context.Context, queue, id string, data []byte) agentapi.SpoolResult {
+func runSpoolChild(ctx context.Context, token, id string, data []byte) agentapi.SpoolResult {
 	exe, err := os.Executable()
 	if err != nil {
 		return agentapi.SpoolResult{Rejected: true, Error: err.Error()}
 	}
-	cmd := exec.CommandContext(ctx, exe, "--internal-cps-raw", queue, id)
+	cmd := exec.CommandContext(ctx, exe, "--internal-cps-raw", token, id)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	cmd.WaitDelay = time.Second
 	cmd.Stdin = bytes.NewReader(data)
@@ -119,9 +129,43 @@ func runSpoolChild(ctx context.Context, queue, id string, data []byte) agentapi.
 	return r
 }
 
-type printerInfo4 struct {
-	name, server *uint16
-	attributes   uint32
+// PRINTER_INFO_2W. Use pointer-sized fields so both Win32 and Win64
+// have the native alignment, including the unused pointers.
+type printerInfo2 struct {
+	server, name, share, port, driver                                    *uint16
+	unused                                                               [8]uintptr
+	attributes, priority, defaultPriority, start, end, status, jobs, ppm uint32
+}
+
+func listSpoolPrinters(ctx context.Context) ([]discoveredPrinter, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, exe, "--internal-cps-discover")
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	cmd.WaitDelay = time.Second
+	data, err := cmd.Output()
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if err != nil {
+		if e, ok := err.(*exec.ExitError); ok && len(e.Stderr) != 0 {
+			return nil, fmt.Errorf("Windows printer discovery: %s", strings.TrimSpace(string(e.Stderr)))
+		}
+		return nil, err
+	}
+	var bindings []spoolBinding
+	if err = json.Unmarshal(data, &bindings); err != nil {
+		return nil, err
+	}
+	var printers []discoveredPrinter
+	for _, b := range bindings {
+		printers = append(printers, b.printer())
+	}
+	return printers, nil
 }
 
 var errQueueMissing = errors.New("queue is not installed for the Windows agent account")
@@ -146,57 +190,60 @@ func queueFailure(err error) agentapi.SpoolResult {
 	return agentapi.SpoolResult{Rejected: true, Retryable: !permanent, Error: err.Error()}
 }
 
-// Resolve only a local queue or an installed connection visible to this account.
-// Never pass arbitrary port names or remote targets straight to OpenPrinter.
-func installedQueue(name string) (string, error) {
-	queues, err := installedQueues()
+// Both the idle check and the RAW submission child take a fresh snapshot.
+// Never call OpenPrinter with a name received from the parent.
+func installedQueue(token string) (string, error) {
+	bindings, err := installedBindings()
 	if err != nil {
 		return "", err
 	}
-	for _, queue := range queues {
-		if strings.EqualFold(queue, name) {
-			return queue, nil
+	for _, b := range bindings {
+		if b.Token == token {
+			return b.queue, nil
 		}
 	}
 	return "", errQueueMissing
 }
 
-// installedQueues resolves only local queues and installed connections visible
-// to this account. It never returns arbitrary port names or remote targets.
-func installedQueues() ([]string, error) {
-	const flags = 2 | 4 // PRINTER_ENUM_LOCAL | PRINTER_ENUM_CONNECTIONS
+func installedBindings() ([]spoolBinding, error) {
+	const local = 2 // PRINTER_ENUM_LOCAL
 	var size, count uint32
-	ok, _, err := enumPrinters.Call(flags, 0, 4, 0, 0, uintptr(unsafe.Pointer(&size)), uintptr(unsafe.Pointer(&count)))
-	if ok == 0 && !errors.Is(err, windows.ERROR_INSUFFICIENT_BUFFER) {
-		return nil, fmt.Errorf("EnumPrinters: %w", err)
-	}
-	if size == 0 {
-		return []string{}, nil
-	}
-	if size > 16<<20 {
-		return nil, fmt.Errorf("invalid EnumPrinters buffer size %d", size)
+	ok, _, err := enumPrinters.Call(local, 0, 2, 0, 0, uintptr(unsafe.Pointer(&size)), uintptr(unsafe.Pointer(&count)))
+	if err := checkQueueSize(ok, size, err); err != nil {
+		if errors.Is(err, errQueueMissing) {
+			return nil, nil
+		}
+		return nil, err
 	}
 	buf := make([]byte, size)
-	ok, _, err = enumPrinters.Call(flags, 0, 4, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)), uintptr(unsafe.Pointer(&size)), uintptr(unsafe.Pointer(&count)))
+	ok, _, err = enumPrinters.Call(local, 0, 2, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)), uintptr(unsafe.Pointer(&size)), uintptr(unsafe.Pointer(&count)))
 	if ok == 0 {
 		return nil, fmt.Errorf("EnumPrinters: %w", err)
 	}
-	if uintptr(count) > uintptr(len(buf))/unsafe.Sizeof(printerInfo4{}) {
+	if uintptr(count) > uintptr(len(buf))/unsafe.Sizeof(printerInfo2{}) {
 		return nil, errors.New("invalid printer list")
 	}
-	queues := make([]string, 0, count)
-	for _, p := range unsafe.Slice((*printerInfo4)(unsafe.Pointer(&buf[0])), count) {
-		if n := windows.UTF16PtrToString(p.name); n != "" {
-			queues = append(queues, n)
+	var routes []spoolRoute
+	for _, p := range unsafe.Slice((*printerInfo2)(unsafe.Pointer(&buf[0])), count) {
+		if p.attributes&0x10 != 0 || p.name == nil || p.port == nil {
+			continue
+		} // PRINTER_ATTRIBUTE_NETWORK
+		name, port := windows.UTF16PtrToString(p.name), windows.UTF16PtrToString(p.port)
+		if strings.HasPrefix(name, `\\`) || strings.Contains(port, ",") {
+			continue
 		}
+		var driver string
+		if p.driver != nil {
+			driver = windows.UTF16PtrToString(p.driver)
+		}
+		routes = append(routes, spoolRoute{name: name, port: port, driver: driver})
 	}
-	sort.Slice(queues, func(i, j int) bool { return strings.ToLower(queues[i]) < strings.ToLower(queues[j]) })
-	return queues, nil
+	return resolveLocalRoutes(routes)
 }
 
-func printWindowsRAW(queue, id string, data []byte) (result agentapi.SpoolResult) {
+func printWindowsRAW(token, id string, data []byte) (result agentapi.SpoolResult) {
 	result.Rejected = true
-	name, err := installedQueue(queue)
+	name, err := installedQueue(token)
 	if err != nil {
 		return queueFailure(err)
 	}

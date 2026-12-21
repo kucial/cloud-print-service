@@ -53,7 +53,7 @@ func TestRegistrationWithoutPrintersExchangesBootstrapAndHeartbeats(t *testing.T
 			return jsonResp(http.StatusOK, struct{}{}), nil
 		})},
 	}
-	a.registerAndHeartbeat(ctx)
+	a.registerAndHeartbeat(ctx, a.rescan)
 	cfg, err := loadConfig(path)
 	if err != nil || cfg.Token != "durable" {
 		t.Fatalf("durable credential not persisted: %v", err)

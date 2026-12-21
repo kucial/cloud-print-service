@@ -26,17 +26,10 @@ func TestWindowsBackendSelection(t *testing.T) {
 		t.Fatal("unknown backend accepted")
 	}
 	other := Config{WindowsBackend: "spooler"}
-	if other.validateBackend("linux") == nil {
-		t.Fatal("unexpected platform fallback")
+	if err := other.validateBackend("linux"); err != nil || other.WindowsBackend != "" {
+		t.Fatalf("Windows backend was not ignored on Linux: cfg=%+v err=%v", other, err)
 	}
-	old := listInstalledQueues
-	t.Cleanup(func() { listInstalledQueues = old })
-	listInstalledQueues = func() ([]string, error) { return []string{"Packing", "Ship"}, nil }
-	a := &agent{cfg: Config{WindowsBackend: "spooler"}, log: slog.New(slog.NewTextHandler(io.Discard, nil))}
-	bs := a.spoolBackends(context.Background())
-	if len(bs) != 2 || profileOf(bs[0]).Driver != printer.DriverWinSpool {
-		t.Fatalf("unexpected backends: %v", bs)
-	}
+
 }
 
 func TestLegacyWindowsQueuesAreIgnored(t *testing.T) {
@@ -58,7 +51,7 @@ func TestSpoolWholeJob(t *testing.T) {
 	p := &localPrinter{Printer: agentapi.Printer{PrinterID: "pc-win-a"}}
 	raw := bytes.Repeat([]byte("^XA^FDlabel\x00^FS^XZ"), 5000)
 	calls := 0
-	b := &spoolBackend{q: windowsQueue{Name: "Queue", Format: "zpl"}, timeout: time.Second, transferTimeout: time.Minute, slot: make(chan struct{}, 1), submit: func(ctx context.Context, name, id string, data []byte) agentapi.SpoolResult {
+	b := &spoolBackend{printer: discoveredPrinter{spoolToken: "Queue", Profile: spoolProfile("zpl")}, timeout: time.Second, transferTimeout: time.Minute, slot: make(chan struct{}, 1), submit: func(ctx context.Context, name, id string, data []byte) agentapi.SpoolResult {
 		calls++
 		if _, ok := ctx.Deadline(); !ok || name != "Queue" || id != "req-1" || !bytes.Equal(data, raw) {
 			t.Error("incorrect submission")
@@ -123,9 +116,6 @@ func TestSharedZPLFilter(t *testing.T) {
 }
 
 func TestSpoolTransferTimeout(t *testing.T) {
-	oldQueues := listInstalledQueues
-	t.Cleanup(func() { listInstalledQueues = oldQueues })
-	listInstalledQueues = func() ([]string, error) { return []string{"Test"}, nil }
 	cfg := Config{WindowsBackend: "spooler"}
 	if err := cfg.validateBackend("windows"); err != nil || cfg.SpoolTransferTimeoutSeconds != 60 {
 		t.Fatalf("default transfer timeout: %v, %d", err, cfg.SpoolTransferTimeoutSeconds)
@@ -141,8 +131,7 @@ func TestSpoolTransferTimeout(t *testing.T) {
 			cfg.SpoolTransferTimeoutSeconds = 20
 			cfg.Token = "secret"
 			a := &agent{cfg: cfg, log: quiet, registered: true}
-			b := a.spoolBackends(context.Background())[0].(*spoolBackend)
-			b.q.Format = printer.FormatZPL
+			b := newSpoolBackend(cfg, discoveredPrinter{Key: "test", Model: "Test", Profile: spoolProfile(printer.FormatZPL)})
 			p := &localPrinter{Printer: agentapi.Printer{PrinterID: "pc-test"}}
 			submitted := false
 			b.submit = func(ctx context.Context, queue, id string, data []byte) agentapi.SpoolResult {

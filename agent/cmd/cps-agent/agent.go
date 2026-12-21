@@ -196,7 +196,7 @@ func (a *agent) Run(ctx context.Context) {
 	a.nextPort = a.cfg.BasePort
 	a.mu.Unlock()
 
-	backends, err := a.initialBackends(ctx)
+	backends, err := a.discoverBackends(ctx, false)
 	if err != nil {
 		a.log.Warn("no usable printer backends; will rescan periodically", "err", err, "interval", usbRescanInterval)
 		a.setStatus(phaseNoPrinters, err)
@@ -208,7 +208,7 @@ func (a *agent) Run(ctx context.Context) {
 		}
 	}
 
-	a.registerAndHeartbeat(ctx)
+	a.registerAndHeartbeat(ctx, a.rescan)
 	a.queueWG.Wait()
 	if a.cli != nil {
 		a.cli.CloseIdleConnections()
@@ -224,7 +224,7 @@ func names(bs []Backend) []string {
 	return out
 }
 
-// serveLocal opens a listening port per discovered printer.
+// serveLocal makes selected printers available for registration.
 func (a *agent) serveLocal(ctx context.Context, backends []Backend) error {
 	a.mu.Lock()
 	if a.printers == nil {
@@ -269,8 +269,12 @@ func (a *agent) addBackend(ctx context.Context, b Backend) bool {
 	if k, ok := b.(interface{ Key() string }); ok && k.Key() != "" {
 		key = k.Key()
 	}
+	model := b.Name()
+	if m, ok := b.(interface{ Model() string }); ok && m.Model() != "" {
+		model = m.Model()
+	}
 	id := fmt.Sprintf("%s-%s", a.cfg.AgentID, key)
-	if len(a.cfg.Printers) > 0 && !configuredPrinter(a.cfg.Printers, b.Name(), id, key) {
+	if len(a.cfg.Printers) > 0 && !configuredPrinter(a.cfg.Printers, model, id, key) {
 		return false
 	}
 
@@ -294,9 +298,8 @@ func (a *agent) addBackend(ctx context.Context, b Backend) bool {
 	}
 
 	var port int
-	if spool, ok := b.(*spoolBackend); ok {
-		port = spool.port
-	} else {
+	var ln net.Listener
+	if a.local == nil {
 		a.mu.Lock()
 		if a.nextPort == 0 {
 			a.nextPort = a.cfg.BasePort
@@ -306,22 +309,12 @@ func (a *agent) addBackend(ctx context.Context, b Backend) bool {
 			a.nextPort++
 		}
 		a.mu.Unlock()
-	}
-
-	var ln net.Listener
-	if a.local == nil {
 		ln, err = net.Listen("tcp", fmt.Sprintf(":%d", port))
 		if err != nil {
 			a.log.Error("cannot listen for the server", "port", port, "err", err)
 			_ = sink.Close()
 			return false
 		}
-	} else {
-		port = 0
-	}
-	model := b.Name()
-	if m, ok := b.(interface{ Model() string }); ok && m.Model() != "" {
-		model = m.Model()
 	}
 	prof := profileOf(b)
 	var id1284 string
@@ -336,14 +329,6 @@ func (a *agent) addBackend(ctx context.Context, b Backend) bool {
 			Host:         a.cfg.Host, Port: port, Enabled: true, Model: model,
 		},
 		profile: prof, backend: b, sink: sink, ln: ln,
-	}
-	if spool, ok := b.(*spoolBackend); ok {
-		p.MediaWidthMM = spool.q.WidthMM
-		p.MediaHeightMM = spool.q.HeightMM
-		p.DPI = spool.q.DPI
-		if p.DPI > 0 {
-			p.ResolutionSource = "declared"
-		}
 	}
 	a.mu.Lock()
 	if a.printers == nil {
@@ -362,29 +347,101 @@ func (a *agent) addBackend(ctx context.Context, b Backend) bool {
 	return true
 }
 
-func configuredPrinter(selectors []string, backend, id, key string) bool {
-	backend = strings.ToLower(strings.TrimSpace(backend))
-	route := strings.TrimPrefix(backend, "winspool/")
+func configuredPrinter(selectors []string, model, id, key string) bool {
+	model = strings.ToLower(strings.TrimSpace(model))
 	id = strings.ToLower(strings.TrimSpace(id))
 	key = strings.ToLower(strings.TrimSpace(key))
 	for _, raw := range selectors {
 		s := strings.ToLower(strings.TrimSpace(raw))
-		if s == backend || s == route || s == id || s == key {
+		if s == model || s == id || s == key {
 			return true
 		}
 	}
 	return false
 }
 
-// Only discovery runs in the worker. The registration loop owns listener
-// creation, so shutdown cannot race a late scan result.
-func (a *agent) scanUSB(ctx context.Context) <-chan []Backend {
-	results := make(chan []Backend, 1)
-	paths := a.servedUSBPaths()
+func (a *agent) discoverBackends(ctx context.Context, rescan bool) ([]Backend, error) {
+	if runtime.GOOS != "windows" {
+		if rescan {
+			return usbBackendsFiltered(ctx, a.log, a.servedUSBPaths()), nil
+		}
+		return openBackends(ctx, a.log)
+	}
+	cfg, live := a.windowsDiscoverySnapshot()
+	return windowsBackends(ctx, cfg, a.log, live, discoverPrinters)
+}
+
+func (a *agent) windowsDiscoverySnapshot() (Config, map[string]*usbPrinter) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	live := map[string]*usbPrinter{}
+	for _, p := range a.printers {
+		if u, ok := p.backend.(*usbPrinter); ok {
+			live[u.dev.Path] = u
+		}
+	}
+	return a.cfg, live
+}
+
+func (a *agent) rescan(ctx context.Context) ([]Backend, error) {
+	return a.discoverBackends(ctx, true)
+}
+
+type scanResult struct {
+	printers []Backend
+	err      error
+}
+
+// Only discovery runs in the worker. The registration loop owns changes to
+// the inventory. A slow driver must not block heartbeats or start another scan.
+func scanPrinters(ctx context.Context, rescan func(context.Context) ([]Backend, error)) <-chan scanResult {
+	results := make(chan scanResult, 1)
 	go func() {
-		results <- usbBackendsFiltered(ctx, a.log, paths)
+		printers, err := rescan(ctx)
+		results <- scanResult{printers, err}
 	}()
 	return results
+}
+
+// Windows discovery returns a complete snapshot. Removing a binding leaves
+// the printer's durable queue worker in place for receipts and cancellation.
+func (a *agent) reconcileWindows(ctx context.Context, found []Backend) bool {
+	current := make(map[string]Backend, len(found))
+	for _, b := range found {
+		key := b.(interface{ Key() string }).Key()
+		current[a.cfg.AgentID+"-"+key] = b
+	}
+	changed := false
+	a.mu.Lock()
+	// Even a newly reconnected printer may already have a queue worker.
+	// Do not grant that worker access to the route before registration.
+	for id := range current {
+		if a.printers[id] == nil {
+			changed = true
+			break
+		}
+	}
+	for id, p := range a.printers {
+		next := current[id]
+		if p.backend == next {
+			continue
+		}
+		if old, ok := p.backend.(*spoolBackend); ok {
+			if b, ok := next.(*spoolBackend); ok && old.printer.spoolToken == b.printer.spoolToken {
+				continue
+			}
+		}
+		delete(a.printers, id)
+		changed = true
+	}
+	if changed {
+		a.registered = false
+	}
+	a.mu.Unlock()
+	if changed {
+		a.addDiscovered(ctx, found)
+	}
+	return changed
 }
 
 func (a *agent) addDiscovered(ctx context.Context, backends []Backend) int {
@@ -649,7 +706,7 @@ const (
 var usbRescanInterval = 30 * time.Second
 
 // registerAndHeartbeat tells the server what we serve, then keeps it informed.
-func (a *agent) registerAndHeartbeat(ctx context.Context) {
+func (a *agent) registerAndHeartbeat(ctx context.Context, rescan func(context.Context) ([]Backend, error)) {
 	// Even an empty inventory must exchange the expiring bootstrap token
 	// and withdraw any stale printers from the previous run.
 	if err := a.register(ctx); err != nil {
@@ -664,9 +721,9 @@ func (a *agent) registerAndHeartbeat(ctx context.Context) {
 	t := time.NewTicker(interval)
 	defer t.Stop()
 
-	var scan <-chan []Backend
+	var scan <-chan scanResult
 	var rescanC <-chan time.Time
-	if usbRescanInterval > 0 && (runtime.GOOS != "windows" || a.cfg.WindowsBackend == "direct_usb") {
+	if usbRescanInterval > 0 {
 		rt := time.NewTicker(usbRescanInterval)
 		defer rt.Stop()
 		rescanC = rt.C
@@ -679,14 +736,24 @@ func (a *agent) registerAndHeartbeat(ctx context.Context) {
 			return
 		case <-rescanC:
 			if scan == nil {
-				scan = a.scanUSB(ctx)
+				scan = scanPrinters(ctx, rescan)
 			}
 		case found := <-scan:
 			scan = nil
-			if added := a.addDiscovered(ctx, found); added > 0 {
-				a.log.Info("discovered new USB printer(s) during rescan", "added", added)
+			if found.err != nil {
+				a.log.Warn("printer rescan failed", "err", found.err)
+				continue
+			}
+			var changed bool
+			if runtime.GOOS == "windows" {
+				changed = a.reconcileWindows(ctx, found.printers)
+			} else {
+				changed = a.addDiscovered(ctx, found.printers) > 0
+			}
+			if changed {
+				a.log.Info("printer inventory changed", "printers", a.printerCount())
 				if err := a.register(ctx); err != nil {
-					a.log.Warn("registration after USB rescan failed", "err", err)
+					a.log.Warn("registration after printer rescan failed", "err", err)
 				} else {
 					a.heartbeat(ctx)
 				}

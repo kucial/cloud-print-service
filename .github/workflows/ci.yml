@@ -130,7 +130,7 @@ jobs:
           $bin = "$env:RUNNER_TEMP\bin"
           go build -o "$bin\cps.exe" ./server/cmd/cps
           go build -o "$bin\vprint.exe" ./vprint/cmd/vprint
-          go build -o "$bin\cps-agent.exe" ./agent/cmd/cps-agent
+          go build -tags cps_smoke -o "$bin\cps-agent.exe" ./agent/cmd/cps-agent
       - name: service smoke
         shell: pwsh
         run: ./examples/agent-windows-smoke.ps1 -Bin "$env:RUNNER_TEMP\bin"

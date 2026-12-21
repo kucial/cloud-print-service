@@ -2,6 +2,7 @@
 #
 #   vprint (loopback only) <- temporary RAW queue <- cps-agent service <- CPS job
 #
+# Build cps-agent with -tags cps_smoke to bind only this loopback fixture.
 # Needs an elevated prompt (GitHub's windows runners are). Expects cps.exe, vprint.exe and
 # cps-agent.exe in $Bin. Run from the repo root:
 #   pwsh examples/agent-windows-smoke.ps1 -Bin C:\tmp\bin
@@ -11,15 +12,15 @@ $ErrorActionPreference = 'Stop'
 $api = 'http://127.0.0.1:18080/api/v1'
 $ops = @{ Authorization = 'Bearer dev-key-ops-0123456789abcdef' }
 $wms = @{ Authorization = 'Bearer dev-key-wms-0123456789abcdef' }
-$queue = 'cps-smoke-' + [guid]::NewGuid().ToString('N')
+$queue = 'cps-smoke-vprint'
 $port = $queue + '-port'
-$work = Join-Path $env:RUNNER_TEMP $queue
+$work = Join-Path $env:RUNNER_TEMP ($queue + '-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force $work | Out-Null
 if (Get-Service cps-agent -ErrorAction SilentlyContinue) { throw 'refusing to replace an existing cps-agent service' }
 $cfg = Join-Path $work 'agent.json'
 $driver = Get-PrinterDriver | Where-Object { $_.Name -in 'Generic / Text Only','Microsoft Print To PDF' } | Select-Object -First 1
 if (!$driver) { throw 'Windows smoke requires Generic / Text Only or Microsoft Print To PDF installed' }
-@{ windows_backend = 'spooler' } |
+@{ windows_backend = 'spooler'; printers = @('smoke') } |
   ConvertTo-Json -Depth 4 | Set-Content $cfg -Encoding ascii
 
 function Wait-Until([scriptblock] $cond, [string] $what, [int] $seconds = 60) {
@@ -52,6 +53,10 @@ try {
   $createdPort = $true
   Add-Printer -Name $queue -DriverName $driver.Name -PortName $port
   $createdPrinter = $true
+  $bindings = & "$Bin\cps-agent.exe" --internal-cps-discover | ConvertFrom-Json
+  if ($LASTEXITCODE -ne 0 -or @($bindings).Count -ne 1 -or $bindings.Key -ne 'smoke' -or $bindings.Model -ne 'ZDesigner GK888t') {
+    throw 'expected the isolated cps_smoke build and loopback fixture'
+  }
 
   $enroll = Invoke-RestMethod -Method Post "$api/admin/agents/enroll" -Headers $ops `
     -ContentType 'application/json' -Body '{"agent_id":"ci-win","site":"wh1","ttl":"1h"}'
@@ -69,7 +74,7 @@ try {
   } 'agent registered one local queue'
   $agent = (Invoke-RestMethod "$api/agents" -Headers $ops).items | Where-Object id -eq 'ci-win'
   $printer = $agent.printers[0]
-  if ($printer -notlike 'ci-win-win-*') { throw "unexpected printer $printer" }
+  if ($printer -ne 'ci-win-smoke') { throw "unexpected printer $printer" }
 
   $body = @{ printer_id = $printer; external_id = 'win-smoke-1'; zpl = '^XA^FO50,50^A0N,40,40^FDwindows^FS^XZ' } | ConvertTo-Json
   $job = Invoke-RestMethod -Method Post "$api/jobs" -Headers $wms -ContentType 'application/json' -Body $body

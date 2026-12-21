@@ -281,7 +281,7 @@ func TestUSBRescanPicksUpLatePrinterWithoutDisturbingServed(t *testing.T) {
 
 	// p2 powers on; rescan picks up p2 without touching p1.
 	p2Ready = true
-	if added := a.addDiscovered(ctx, <-a.scanUSB(ctx)); added != 1 {
+	if added := a.addDiscovered(ctx, usbBackendsFiltered(ctx, a.log, a.servedUSBPaths())); added != 1 {
 		t.Fatalf("rescanUSB added %d, want 1", added)
 	}
 	if p1.opens != p1OpensBefore {
@@ -477,12 +477,12 @@ func TestJobPreemptsHeartbeat(t *testing.T) {
 }
 
 func TestStalledRescanDoesNotStopHeartbeat(t *testing.T) {
-	origList, interval := listUSBFiltered, usbRescanInterval
-	defer func() { listUSBFiltered, usbRescanInterval = origList, interval }()
+	interval := usbRescanInterval
+	defer func() { usbRescanInterval = interval }()
 	usbRescanInterval = 10 * time.Millisecond
 	started := make(chan struct{}, 2)
 	release := make(chan struct{})
-	listUSBFiltered = func(map[string]bool) ([]usbDevice, error) {
+	rescan := func(context.Context) ([]Backend, error) {
 		started <- struct{}{}
 		<-release
 		return nil, nil
@@ -497,7 +497,7 @@ func TestStalledRescanDoesNotStopHeartbeat(t *testing.T) {
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	go func() { a.registerAndHeartbeat(ctx); close(done) }()
+	go func() { a.registerAndHeartbeat(ctx, rescan); close(done) }()
 	defer func() { cancel(); close(release); <-done }()
 	select {
 	case <-started:

@@ -66,6 +66,17 @@ That is the failure this service is built to prevent, so investigate before cont
 - A copy of the queue lives in `<config dir>/queue/` on the Windows PC. Keep `agent.json`
   and that directory together and never run two agents for one identity against it.
 
+### A Windows USB printer is missing
+
+- Check the selected backend and saved physical printers in `-setup`. Restart the service
+  after saving. Both backends rescan every 30 seconds.
+- With `spooler`, check that Windows has one installed local printer for the connected
+  USB device. Missing or conflicting USB Monitor associations prevent registration.
+  If setup asks for a RAW language, verify it against the printer manual.
+- For `067B:2305` USB-to-parallel adapters, keep `spooler` selected. Avoid USB ID
+  probes, including `usb1284.ps1`, which have stalled printing on this adapter.
+  `direct_usb` deliberately excludes it.
+
 ### Windows spooler jobs show `spooled` or `failed`
 
 - `spooled` means Windows returned a job ID and accepted the full document. Physical

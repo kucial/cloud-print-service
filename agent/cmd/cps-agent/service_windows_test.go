@@ -5,11 +5,20 @@ import (
 	"fmt"
 	"testing"
 	"testing/synctest"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/svc"
 	"golang.org/x/sys/windows/svc/mgr"
 )
+
+func TestWindowsBackendPrinterLayout(t *testing.T) {
+	var p printerInfo2
+	ptr := unsafe.Sizeof(uintptr(0))
+	if unsafe.Offsetof(p.driver) != 4*ptr || unsafe.Offsetof(p.attributes) != 13*ptr || unsafe.Sizeof(p) != 13*ptr+32 {
+		t.Fatal("PRINTER_INFO_2W layout mismatch")
+	}
+}
 
 func TestWindowsQueueFailures(t *testing.T) {
 	if err := checkQueueSize(1, 0, windows.ERROR_ACCESS_DENIED); !errors.Is(err, errQueueMissing) {

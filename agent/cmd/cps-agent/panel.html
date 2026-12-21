@@ -189,10 +189,9 @@
 <script>
 const I18N = {
   en: {
-    backend: 'Print backend', backendSpooler: 'Windows Print Spooler queue', backendDirectUSB: 'Direct USB printer',
+    backend: 'Print backend', backendSpooler: 'Windows Print Spooler', backendDirectUSB: 'Direct USB printer',
     directHint: 'Jobs are always stored in the local queue first. Direct USB writes to an attached USB printer through the Windows USB printer driver; no Windows queue is required.',
-    queue: 'Installed Windows queue name', format: 'RAW language', add: 'Add queue', remove: 'Remove',
-    spoolHint: 'Jobs are always stored in the local queue first. Use exact queue names visible to this account and a language the printer understands. Queue acceptance cannot confirm physical printing.',
+    spoolHint: 'Jobs are always stored in the local queue first, then handed to the selected physical printer through Windows Print Spooler. Spooler acceptance cannot confirm physical printing.',
     timeout: 'Spooler timeout (seconds)',
     title: 'Cloud Print agent',
     setupTitle: 'Connect this PC to the print server',
@@ -218,10 +217,9 @@ const I18N = {
     never: '—', ago: (s) => s < 60 ? `${s}s ago` : s < 3600 ? `${Math.floor(s/60)} min ago` : `${Math.floor(s/3600)} h ago`,
   },
   zh: {
-    backend: '打印后端', backendSpooler: 'Windows 打印假脱机队列', backendDirectUSB: '直连 USB 打印机',
+    backend: '打印后端', backendSpooler: 'Windows Print Spooler', backendDirectUSB: '直连 USB 打印机',
     directHint: '任务始终先写入本地队列。直连 USB 通过 Windows USB 打印驱动直接写入已连接的 USB 打印机，不需要 Windows 打印队列。',
-    queue: '已安装的 Windows 打印队列名称', format: 'RAW 打印语言', add: '添加队列', remove: '移除',
-    spoolHint: '任务始终先写入本地队列。请填写当前账户可见的完整队列名称并选择打印机支持的语言。进入队列不代表已完成打印。',
+    spoolHint: '任务始终先写入本地队列，再通过 Windows Print Spooler 交给选中的物理打印机。进入 Spooler 不代表已完成打印。',
     timeout: '提交超时（秒）',
     title: '云打印代理',
     setupTitle: '将本机连接到打印服务器',

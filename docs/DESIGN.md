@@ -180,13 +180,18 @@ On Windows the agent never accepts inbound printer connections. Every Windows pr
 is backed by a persistent local SQLite queue next to `agent.json`; `windows_backend`
 selects how a stored job is dispatched:
 
-- `spooler` discovers physical Windows printers and keeps each spooler route private to the
-  agent. Each selected printer has a worker and registers with `driver=winspool` and a `win-<hash>`
-  printer ID suffix. It submits the complete RAW document and reports `spooled` with
-  the Windows job ID, or `failed` before Windows accepted the job; an uncertain outcome
-  is `sent_unknown`. It never reports `printed`.
-- `direct_usb`: no queues are configured; the agent discovers USB printers as on Linux
-  and registers each with the USB profile's driver and an `<agent>-<usb-key>` ID. A
+Both providers use `<agent>-<usb-key>` and the same physical selection across setup,
+registration and 30-second rescans. A disconnected device loses its active route.
+Its SQLite jobs remain available for cancellation or dispatch after reconnection.
+
+- `spooler` runs bounded helpers to match installed local Windows printers to present
+  USB interfaces using cached USB Monitor metadata. Ambiguous associations are excluded.
+  The helper checks the binding again before submission. Discovery never opens USB.
+  A known model or an explicit `printer_formats` entry supplies native formats for
+  `driver=winspool`. A complete RAW submission reports `spooled` with the Windows job ID.
+  A definite rejection reports `failed` and uncertainty reports `sent_unknown`.
+- `direct_usb` skips `067B:2305` before opening a device and requires a recognized
+  IEEE-1284 profile. It registers the USB profile's driver. A
   stored job is written once to the device. A complete write followed by a fresh
   `printing -> idle` status reports `printed`; a partial write, missing status channel,
   idle-only status or status timeout reports `sent_unknown`; an open failure before any

@@ -56,7 +56,6 @@ var errNoReply = errors.New("no reply")
 var (
 	openUSB            = openUSBPort
 	listUSB            = listUSBPrinters
-	listUSBFiltered    func(skipPaths map[string]bool) ([]usbDevice, error)
 	usbProbeAttempts   = 3
 	usbProbeRetryDelay = 1 * time.Second
 )
@@ -351,18 +350,19 @@ func usbBackendsFiltered(ctx context.Context, log *slog.Logger, skipPaths map[st
 		devs []usbDevice
 		err  error
 	)
-	switch {
-	case listUSBFiltered != nil:
-		devs, err = listUSBFiltered(skipPaths)
-	case len(skipPaths) > 0 && isDefaultListUSB():
+	if len(skipPaths) > 0 && isDefaultListUSB() {
 		devs, err = listUSBPrintersFiltered(skipPaths)
-	default:
+	} else {
 		devs, err = listUSB()
 	}
 	if err != nil {
 		log.Warn("cannot list USB printers", "err", err)
 		return nil
 	}
+	return identifyUSBBackends(ctx, log, devs, skipPaths)
+}
+
+func identifyUSBBackends(ctx context.Context, log *slog.Logger, devs []usbDevice, skipPaths map[string]bool) []Backend {
 	var out []Backend
 	for _, d := range devs {
 		if ctx.Err() != nil {
@@ -542,7 +542,7 @@ func isTimeoutErr(err error) bool {
 func identifiedUSBDevices(paths []string, skip map[string]bool, identify func(string) (usbDevice, error)) []usbDevice {
 	var devices []usbDevice
 	for _, path := range paths {
-		if path == "" || skip[path] {
+		if path == "" || skip[path] || blockedUSB.MatchString(path) {
 			continue
 		}
 		d, err := identify(path)

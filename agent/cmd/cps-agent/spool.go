@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,40 +18,31 @@ import (
 // Configuration only. Each wire document still has exactly one native language.
 const dualLabel printer.Format = "zpl+epl"
 
-type windowsQueue struct {
-	WidthMM  float64        `json:"media_width_mm,omitempty"`
-	HeightMM float64        `json:"media_height_mm,omitempty"`
-	DPI      int            `json:"dpi,omitempty"`
-	Name     string         `json:"name"`
-	Format   printer.Format `json:"format"`
-}
+var rawFormats = []printer.Format{printer.FormatZPL, printer.FormatEPL, dualLabel, printer.FormatESCPOS, printer.FormatPCL, printer.FormatPostScript, printer.FormatPDF, printer.FormatESCPR}
 
-func (q windowsQueue) accepts(format string) bool {
-	if q.Format == dualLabel {
-		return format == string(printer.FormatZPL) || format == string(printer.FormatEPL)
-	}
-	return format == string(q.Format)
-}
-func (q windowsQueue) profile() printer.Profile {
+func spoolProfile(format printer.Format) printer.Profile {
 	kind := printer.KindLabel
-	switch q.Format {
+	switch format {
 	case dualLabel:
-		return printer.Profile{Kind: printer.KindLabel, Driver: printer.DriverWinSpool, Formats: []printer.Format{printer.FormatZPL, printer.FormatEPL}}
+		return printer.Profile{Kind: kind, Driver: printer.DriverWinSpool, Formats: []printer.Format{printer.FormatZPL, printer.FormatEPL}}
+	case printer.FormatZPL, printer.FormatEPL:
 	case printer.FormatESCPOS:
 		kind = printer.KindReceipt
-	case printer.FormatPCL, printer.FormatPostScript, printer.FormatPDF:
+	case printer.FormatPCL, printer.FormatPostScript, printer.FormatPDF, printer.FormatESCPR:
 		kind = printer.KindDocument
+	default:
+		return printer.Profile{}
 	}
-	return printer.Profile{Kind: kind, Driver: printer.DriverWinSpool, Formats: []printer.Format{q.Format}}
+	return printer.Profile{Kind: kind, Driver: printer.DriverWinSpool, Formats: []printer.Format{format}}
 }
 
 // On Windows every job goes through the persistent local queue first. The selected
 // backend only decides how the dispatcher hands a stored document to the printer.
 func (c *Config) validateBackend(platform string) error {
 	if platform != "windows" {
-		if c.WindowsBackend != "" {
-			return errors.New("Windows printing configuration requires Windows")
-		}
+		// Windows-only settings are inert on other platforms. Setup clears the
+		// field, and startup ignores it when selecting platform-native backends.
+		c.WindowsBackend = ""
 		return nil
 	}
 	c.WindowsBackend = strings.ToLower(strings.TrimSpace(c.WindowsBackend))
@@ -64,8 +54,12 @@ func (c *Config) validateBackend(platform string) error {
 		return errors.New("windows_backend must be spooler or direct_usb")
 	}
 	if c.WindowsBackend == "direct_usb" {
-		// Queues may remain in the file while direct USB is selected; they are unused.
 		return nil
+	}
+	for key, value := range c.PrinterFormats {
+		if strings.TrimSpace(key) == "" || spoolProfile(printer.Format(value)).Driver == "" {
+			return fmt.Errorf("invalid printer_formats entry for %q", key)
+		}
 	}
 	if c.SpoolTimeoutSeconds == 0 {
 		c.SpoolTimeoutSeconds = 5
@@ -82,62 +76,13 @@ func (c *Config) validateBackend(platform string) error {
 	return nil
 }
 
-func (a *agent) initialBackends(ctx context.Context) ([]Backend, error) {
-	if runtime.GOOS == "windows" || a.cfg.WindowsBackend != "" {
-		if a.cfg.WindowsBackend == "direct_usb" {
-			return usbBackends(ctx, a.log), nil
-		}
-		return a.spoolBackends(ctx), nil
+func newSpoolBackend(cfg Config, d discoveredPrinter) *spoolBackend {
+	return &spoolBackend{
+		printer: d, timeout: time.Duration(cfg.SpoolTimeoutSeconds) * time.Second,
+		transferTimeout: time.Duration(cfg.SpoolTransferTimeoutSeconds) * time.Second,
+		slot:            make(chan struct{}, 1), submit: submitWindows, ready: spoolReady,
 	}
-	return openBackends(ctx, a.log)
 }
-
-func (a *agent) spoolBackends(ctx context.Context) []Backend {
-	names, err := listInstalledQueues()
-	if err != nil {
-		a.log.Warn("cannot discover Windows printer queues", "err", err)
-		return nil
-	}
-	devices := usbBackends(ctx, a.log)
-	usedDevices := map[string]bool{}
-	out := make([]Backend, 0, len(names))
-	for i, name := range names {
-		q := windowsQueue{Name: name, Format: dualLabel}
-		b := &spoolBackend{
-			q: q, port: a.cfg.BasePort + i,
-			timeout:         time.Duration(a.cfg.SpoolTimeoutSeconds) * time.Second,
-			transferTimeout: time.Duration(a.cfg.SpoolTransferTimeoutSeconds) * time.Second,
-			slot:            make(chan struct{}, 1), submit: submitWindows, ready: spoolReady,
-		}
-		for _, d := range devices {
-			m, ok := d.(interface{ Model() string })
-			if !ok || !queueMatchesModel(name, m.Model()) {
-				continue
-			}
-			key := ""
-			if k, ok := d.(interface{ Key() string }); ok {
-				key = k.Key()
-			}
-			if key != "" && usedDevices[key] {
-				continue
-			}
-			b.profileOverride = profileOf(d)
-			b.model = m.Model()
-			b.physicalKey = key
-			if key != "" {
-				usedDevices[key] = true
-			}
-			if id, ok := d.(interface{ DeviceID1284() string }); ok {
-				b.deviceID = id.DeviceID1284()
-			}
-			break
-		}
-		out = append(out, b)
-	}
-	return out
-}
-
-var listInstalledQueues = installedQueues
 
 // Windows assigns this at process initialization. Keep the common path testable
 // with a fake, without loading a driver or touching an installed queue.
@@ -148,41 +93,22 @@ var spoolReady func(context.Context, string) bool
 var spoolWorkers = make(chan struct{}, 4)
 
 type spoolBackend struct {
-	q               windowsQueue
-	port            int // fixed by queue order, including retries after a failed bind
+	printer         discoveredPrinter
 	timeout         time.Duration
 	transferTimeout time.Duration
 	slot            chan struct{}
 	submit          spoolSubmit
 	ready           func(context.Context, string) bool
-	profileOverride printer.Profile
-	model           string
-	physicalKey     string
-	deviceID        string
 }
 
-func (b *spoolBackend) Name() string { return "winspool/" + b.q.Name }
-func (b *spoolBackend) Model() string {
-	if b.model != "" {
-		return b.model
-	}
-	return b.q.Name
-}
-func (b *spoolBackend) Key() string {
-	if b.physicalKey != "" {
-		return b.physicalKey
-	}
-	hash := sha256.Sum256([]byte(strings.ToLower(b.q.Name)))
-	return fmt.Sprintf("win-%x", hash[:8])
-}
-func (b *spoolBackend) Profile() printer.Profile {
-	if b.profileOverride.Driver != "" {
-		return b.profileOverride
-	}
-	return b.q.profile()
-}
-func (b *spoolBackend) DeviceID1284() string { return b.deviceID }
+func (b *spoolBackend) Name() string             { return "winspool/" + b.printer.Key }
+func (b *spoolBackend) Model() string            { return b.printer.Model }
+func (b *spoolBackend) Key() string              { return b.printer.Key }
+func (b *spoolBackend) Profile() printer.Profile { return b.printer.Profile }
 func (b *spoolBackend) Open(context.Context) (Sink, error) {
+	if b.printer.Profile.Driver != printer.DriverWinSpool || len(b.printer.Profile.Formats) == 0 || b.printer.spoolToken == "" {
+		return nil, errors.New("missing physical binding or RAW format")
+	}
 	if b.submit == nil {
 		return nil, fmt.Errorf("Windows spooler unavailable on %s", runtime.GOOS)
 	}
@@ -217,12 +143,6 @@ func (b *spoolBackend) release() { <-spoolWorkers; <-b.slot }
 // queuedBackend implementation: the local queue persists the document first, then the
 // spooler hands the complete RAW job to the configured Windows queue.
 func (b *spoolBackend) acceptsFormat(format string) bool {
-	if b.profileOverride.Driver == "" {
-		// The server-side physical-printer profile is authoritative when Windows
-		// cannot expose a native capability profile for the queue.
-		_, ok := printer.ParseFormat(format)
-		return ok
-	}
 	for _, f := range b.Profile().Formats {
 		if string(f) == format {
 			return true
@@ -236,7 +156,7 @@ func (b *spoolBackend) acceptsDocument(format string, data []byte) bool {
 }
 
 func (b *spoolBackend) available(ctx context.Context) bool {
-	return b.ready != nil && b.ready(ctx, b.q.Name)
+	return b.ready != nil && b.ready(ctx, b.printer.spoolToken)
 }
 
 func (b *spoolBackend) submitQueued(ctx context.Context, _ *localPrinter, id, _ string, data []byte) queueOutcome {
@@ -245,7 +165,7 @@ func (b *spoolBackend) submitQueued(ctx context.Context, _ *localPrinter, id, _ 
 	}
 	sub, cancel := context.WithTimeout(ctx, b.timeout)
 	defer cancel()
-	r := b.submit(sub, b.q.Name, id, data)
+	r := b.submit(sub, b.printer.spoolToken, id, data)
 	out := queueOutcome{State: "sent_unknown", WinID: r.JobID}
 	if r.Rejected && r.JobID == 0 && r.Bytes == 0 {
 		out = queueOutcome{State: "failed"}
@@ -282,14 +202,10 @@ func (a *agent) serveSpool(ctx context.Context, p *localPrinter, b *spoolBackend
 	result := agentapi.SpoolResult{Rejected: true, Error: "invalid RAW job or queue format"}
 	started := time.Now()
 	if ok && found && len(name) > 0 && len(name) <= 128 && !bytes.ContainsAny(name, "\x00\r") && b.acceptsDocument(string(format), data) && len(data) > 0 && len(data) <= agentapi.MaxSpoolBytes {
-		if b.q.Format == printer.FormatZPL && unsafeSharedZPL(data) {
-			result.Error = "printer control commands are disabled for shared queues"
-		} else {
-			jobCtx, cancel := context.WithTimeout(ctx, b.timeout)
-			result = b.submit(jobCtx, b.q.Name, string(name), data)
-			cancel()
-		}
-		a.log.Info("Windows RAW submission", "printer_id", p.PrinterID, "queue", b.q.Name, "request_id", string(name), "spool_job_id", result.JobID, "bytes", result.Bytes, "duration", time.Since(started), "retryable", result.Retryable, "error", result.Error)
+		jobCtx, cancel := context.WithTimeout(ctx, b.timeout)
+		result = b.submit(jobCtx, b.printer.spoolToken, string(name), data)
+		cancel()
+		a.log.Info("Windows RAW submission", "printer_id", p.PrinterID, "request_id", string(name), "spool_job_id", result.JobID, "bytes", result.Bytes, "duration", time.Since(started), "retryable", result.Retryable, "error", result.Error)
 	}
 	_ = c.SetWriteDeadline(time.Now().Add(3 * time.Second))
 	reply, _ := json.Marshal(result)

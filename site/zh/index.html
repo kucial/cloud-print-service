@@ -138,7 +138,7 @@
       <p class="hint">左右滑动查看完整架构图 →</p>
       <svg viewBox="0 0 980 516" role="img" aria-labelledby="infra-title infra-desc">
         <title id="infra-title">云打印服务架构</title>
-        <desc id="infra-desc">业务系统和运维人员通过 HTTP 调用 cps 服务端。服务端通过 9100 或 631 端口向网络打印机发送任务，并通过 mDNS 发现打印机。打包电脑或路由器上的 cps-agent 向服务端注册：Windows 代理先把任务写入本地队列，再通过出站连接拉取任务，并交给 Windows 打印假脱机队列或直接写 USB 打印机；Linux 与路由器代理监听端口，由服务端主动连接。</desc>
+        <desc id="infra-desc">业务系统和运维人员通过 HTTP 调用 cps 服务端。服务端通过 mDNS 发现网络打印机，通过 9100 或 631 端口发送任务。电脑或路由器上的代理向服务端注册，通过出站连接同步本地队列，向 USB 打印机派发任务。</desc>
         <defs>
           <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="head"/></marker>
         </defs>
@@ -201,8 +201,6 @@
         <path class="edge dash" d="M600 300 H830 V228" marker-end="url(#ah)"/>
         <text class="lbl" x="715" y="292" text-anchor="middle">mDNS 自动发现 · 5353/udp</text>
 
-        <path class="edge" d="M500 344 V396" marker-end="url(#ah)"/>
-        <text class="lbl" x="492" y="376" text-anchor="end">Linux · 主动连接 :19100+</text>
         <path class="edge" d="M600 400 V348" marker-end="url(#ah)"/>
         <text class="lbl" x="608" y="376">注册 · 同步 :8080</text>
 
@@ -320,14 +318,14 @@ curl -H "Authorization: Bearer $WMS_TOKEN" http://&lt;服务器&gt;:8080/api/v1/
         <h3>接入 USB 打印机（可选）</h3>
         <p>先生成一次性注册令牌，再在连着打印机的电脑或路由器上启动代理。约 30 秒后，打印机就会出现在面板里。在面板中点击 <b>设备 → 边缘节点 → 注册代理</b>，即可生成令牌，并给出各类设备可直接粘贴的命令。</p>
         <h4>Windows</h4>
-        <p>下载 <code>cps-agent-&lt;版本&gt;-windows-amd64.zip</code>。运行 <code>cps-agent.exe -setup</code> 交互式选择发现的物理打印机，也可以运行 <code>cps-agent-gui.exe</code> 或安装为系统服务。Windows 代理先写入本地队列，再通过 <code>windows_backend</code> 派发：<code>spooler</code> 或 <code>direct_usb</code>。手动配置时，请先根据对应示例创建 <code>%ProgramData%\cps-agent\agent.json</code>，再注册代理。</p>
-<pre><code><span class="c">:: Windows，以管理员身份打开命令提示符</span>
-cps-agent.exe -setup -config "%ProgramData%\cps-agent\agent.json"
-cps-agent.exe -enroll "&lt;令牌&gt;" -id pc7 -site wh1 -install</code></pre>
+        <p>下载并解压 <code>cps-agent-&lt;版本&gt;-windows-amd64.zip</code>。以管理员身份打开命令提示符，运行下方命令。按提示选择后端和要连接的打印机，首次注册时输入一次性令牌。</p>
+        <p>默认的 <code>spooler</code> 只读取 Windows 元数据。使用 PL-2305 转接器时请保留此选项。如果提示选择 RAW 语言，请先核对打印机手册，不确定时选 <code>skip</code>。<code>direct_usb</code> 直接读取 USB 设备 ID，跳过 PL-2305。纸张尺寸和 DPI 在服务端设置。</p>
+<pre><code>cps-agent.exe -setup -install -config "%ProgramData%\cps-agent\agent.json"</code></pre>
 
         <h4>Linux</h4>
-        <p>下载 <code>cps-agent-&lt;版本&gt;-linux-amd64.tar.gz</code> 或 arm64 压缩包。为 USB 打印机配置代理后，在终端中注册：</p>
-<pre><code>CPS_AGENT_SERVER=http://&lt;服务器&gt;:8080 cps-agent -enroll &lt;令牌&gt; -id pc7 -site wh1   -config /etc/cps-agent/agent.json</code></pre>
+        <p>下载 <code>cps-agent-&lt;版本&gt;-linux-amd64.tar.gz</code> 或 arm64 压缩包。首次运行时选择 USB 打印机并输入令牌。配置保存后程序会退出，使用第二条命令启动代理。</p>
+<pre><code>cps-agent -setup -config /etc/cps-agent/agent.json
+cps-agent -config /etc/cps-agent/agent.json</code></pre>
 
         <h4>华硕路由器</h4>
         <p>下载 <code>cps-agent-&lt;版本&gt;-asuswrt.tar.gz</code>，koolshare 软件中心使用 <code>cpsagent-&lt;版本&gt;-koolshare.tar.gz</code>。通过 SSH 安装软件包，或使用 koolshare 插件。各平台的详细步骤见<a href="https://github.com/kucial/cloud-print-service/blob/main/docs/INSTALL.md#5-install-the-agent-usb-printers">安装指南</a>。</p>
@@ -342,7 +340,6 @@ cps-agent.exe -enroll "&lt;令牌&gt;" -id pc7 -site wh1 -install</code></pre>
         <tr><th>来源</th><th>目标</th><th>端口</th><th>用途</th></tr>
         <tr><td>业务系统、浏览器</td><td>服务端</td><td><code>8080</code></td><td>API 和运维面板</td></tr>
         <tr><td>服务端</td><td>网络打印机</td><td><code>9100</code> / <code>631</code></td><td>打印数据与状态（RAW / IPP）</td></tr>
-        <tr><td>服务端</td><td>非 Windows 代理电脑</td><td><code>19100+</code></td><td>每台代理打印机一个端口，连接经过认证和加密。请在防火墙中允许服务端访问；Windows 代理无需入站端口</td></tr>
         <tr><td>代理电脑</td><td>服务端</td><td><code>8080</code></td><td>注册、心跳与本地队列同步</td></tr>
         <tr><td>服务端</td><td>局域网组播</td><td><code>5353/udp</code></td><td>可选的 mDNS 自动发现</td></tr>
       </table>

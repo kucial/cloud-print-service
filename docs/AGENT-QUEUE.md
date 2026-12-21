@@ -2,21 +2,43 @@
 
 Update the server before replacing an agent and drain existing work first. Every agent platform stores jobs in a persistent SQLite queue before dispatch. The agent configuration selects the backend and the physical printers that register with the server. Queue route names stay inside the agent.
 
-The queue database is created beside the agent config in a `queue/` directory. A fresh Windows service install must configure `windows_backend` in `%ProgramData%\cps-agent\agent.json` before enrollment. Spooler mode discovers installed physical printers automatically. Complete examples are provided in the Windows example files.
+The queue database is created beside the agent config in a `queue/` directory. Run `cps-agent -setup` on Windows, Linux, or macOS to enter the server, site, agent ID, enrollment token, and physical printer selections. Windows setup also asks whether to use the Windows spooler or direct USB. Linux and macOS setup lists USB printers. Setup saves the configuration and exits without opening the queue.
 
 ## Choose the backend
 
-`windows_backend` selects how a stored document reaches a printer. `spooler` discovers physical Windows printers and submits through private spooler routes. `direct_usb` discovers USB printers and writes through the Windows USB driver. The optional `printers` list selects physical printers to register. An empty list registers all discovered printers. Paper size and DPI can be configured on the server printer profile.
+All platforms use the same local SQLite queue and `printers` selection. An empty or
+omitted list allows every eligible printer, including future devices. Interactive setup
+saves the selected physical keys. Press Enter during reconfiguration to retain saved
+printers, including disconnected ones. The obsolete `local_queue` flag is ignored.
 
-The obsolete `local_queue` flag is ignored. Local queuing is enabled for every agent platform and backend.
+Windows chooses one discovery and dispatch backend. Both rescan every 30 seconds.
+Linux and macOS ignore `windows_backend`.
+
+- `spooler` (default) uses only Windows metadata. A present USB interface must map
+  uniquely to one installed local printer. The agent checks this association again before
+  submission. Missing or conflicting metadata leaves the printer unavailable.
+- `direct_usb` uses USB device IDs and known printer profiles. It skips PL-2305
+  adapters (`067B:2305`) before opening them. Use `spooler` for those adapters.
+
+If the spooler driver does not identify a known RAW language, setup asks for one.
+Until it is set, that printer cannot register. `printer_formats` is keyed by the same
+physical identifier as `printers`. For example, for a printer with key `SER42` that
+accepts ESC/POS, the relevant fields are
 
 ```json
 {
   "windows_backend": "spooler",
-  "printers": [],
+  "printers": ["SER42"],
+  "printer_formats": {"SER42": "escpos"},
   "spool_timeout_seconds": 5
 }
 ```
+
+Use only a language the printer natively accepts. Options are `zpl`, `epl`, `zpl+epl`,
+`escpos`, `pcl`, `postscript`, `pdf` and `escpr`. For devices without serial numbers,
+the key can depend on the USB socket. Recheck the selection if you change sockets or
+connect a different printer behind an adapter. Drain pending work before switching
+backends or changing a printer's language.
 
 ## Print one test label
 
@@ -47,7 +69,7 @@ If the agent restarts with a USB device disconnected, it registers its local que
 
 The agent asks for a fresh grant before each dispatch. Loss of connectivity stops new dispatches. Pauses and cancellations survive server restarts with SQLite. A granted job is `dispatching`. A lost grant reply or interrupted dispatch becomes `sent_unknown` on reconciliation and must be checked manually. Never replay automatically.
 
-- **Spooler backend:** a Windows job ID and a complete write mean `spooled`, with physical output unconfirmed; the job never reports `printed`. A definite pre-submission rejection is `failed`. A busy physical printer defers new grants, though Windows can still accept other applications' jobs between the idle check and submission.
+- **Spooler backend:** a Windows job ID and a complete write mean `spooled`, with physical output unconfirmed; the job never reports `printed`. A definite pre-submission rejection is `failed`. Pending Windows queue jobs defer new grants, though Windows can still accept other applications' jobs between the idle check and submission.
 - **Direct USB backend:** a complete write followed by a fresh printing → idle status transition reports `printed`. A partial write, a missing status reply, idle-only status, or protocols without completion status (ESC/POS, ESC/P-R, write-only devices) report `sent_unknown`. Failure to open the USB device before any byte is written reports `failed`. The agent never retries after bytes have been written.
 
 The agent checks backend availability before requesting a grant. Changing `windows_backend`, physical-printer selections, or agent identity changes which printers are registered; drain the queue and reconcile outstanding receipts first. Keep the queue database with its original agent configuration. Do not run two instances for the same identity.

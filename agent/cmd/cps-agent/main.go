@@ -1,8 +1,7 @@
 // Command cps-agent is the edge agent for label printers that are not on the network.
 //
-// Windows pulls documents into a durable queue and dispatches them through
-// the configured spooler or direct USB backend. Other platforms serve
-// printers on authenticated listeners. All agents register and heartbeat.
+// Agents pull documents into a durable local queue before dispatch.
+// Windows defaults to passive spooler discovery. Only direct_usb opens USB.
 //
 //	cpsctl agent enroll --site wh1 --id pc7-pack01        # → one-time token
 //	cps-agent -config agent.json -enroll <token>
@@ -11,10 +10,9 @@
 // double-click it, and a tray icon opens a local page that asks for the server and the
 // token, then shows the agent's status.
 //
-// On Windows, configure windows_backend in agent.json before installing:
+// On Windows, choose a backend and physical printers with -setup:
 //
-//	cps-agent.exe -enroll "<token>" -id pc7-pack01 -site wh1 -install
-//	cps-agent.exe -setup -config agent.json
+//	cps-agent.exe -setup -install -config "%ProgramData%\cps-agent\agent.json"
 //	cps-agent.exe -uninstall
 package main
 
@@ -54,7 +52,7 @@ func main() {
 		host       = flag.String("host", "", "override the address the server dials (default: config/host)")
 		logLevel   = flag.String("log-level", "", "log level: debug, info, warn, error (default: config/log_level or info)")
 		showVer    = flag.Bool("version", false, "print version and exit")
-		setup      = flag.Bool("setup", false, "interactive setup for server, backend and printers")
+		setup      = flag.Bool("setup", false, "interactive setup for server and physical printers, then exit")
 		install    = flag.Bool("install", false, "Windows: install as a service (requires admin)")
 		uninstall  = flag.Bool("uninstall", false, "Windows: remove the service")
 		service    = flag.Bool("service", false, "internal: run under the Windows service manager")
@@ -144,17 +142,10 @@ func main() {
 		cfg.LogLevel = *logLevel
 	}
 	enrollToken := *enroll
-	setupChanged := false
 	if *setup {
-		if runtime.GOOS != "windows" {
-			log.Error("interactive setup is only available on Windows")
-			exit(1)
-		}
 		before := cfg
-		choices := interactiveQueueChoices()
-		usbChoices := interactiveUSBChoices()
 		var setupErr error
-		cfg, enrollToken, setupErr = interactiveSetup(cfg, os.Stdin, os.Stdout, choices, usbChoices, enrollToken)
+		cfg, enrollToken, setupErr = interactiveSetup(cfg, os.Stdin, os.Stdout, discoverPrinters, enrollToken, runtime.GOOS)
 		if setupErr != nil {
 			log.Error("interactive setup failed", "err", setupErr)
 			exit(1)
@@ -163,7 +154,6 @@ func main() {
 			log.Error("a new enrollment token is required when changing the server or agent id")
 			exit(1)
 		}
-		setupChanged = true
 	}
 	if err := cfg.validateBackend(runtime.GOOS); err != nil {
 		log.Error("invalid Windows printing configuration", "err", err)
@@ -186,13 +176,12 @@ func main() {
 			exit(1)
 		}
 		log.Info("enrolled", "agent_id", cfg.AgentID, "config", *configPath)
-		setupChanged = true
 	}
 	if cfg.Token == "" {
 		log.Error("no credential: re-run with -enroll <token>")
 		exit(2)
 	}
-	if setupChanged && enrollToken == "" {
+	if *setup && enrollToken == "" {
 		if err := cfg.save(*configPath); err != nil {
 			log.Error("cannot write config", "err", err)
 			exit(1)
@@ -201,6 +190,10 @@ func main() {
 	}
 	if *install {
 		exit(runServiceCommand(log, true, *configPath))
+	}
+	if *setup {
+		log.Info("interactive setup complete", "config", *configPath, "next", "start cps-agent without -setup")
+		exit(0)
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
