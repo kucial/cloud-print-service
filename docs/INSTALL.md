@@ -529,8 +529,9 @@ cps-agent.exe -setup -config "$env:ProgramData\cps-agent\agent.json"
 
 The command prompts for the server, site, agent ID, backend and enrollment token. It
 shows discovered printer models and maps each selected printer to its Windows spooler
-queue, then asks for the native format of newly discovered printers. Enter printer
-numbers separated by commas, or press Enter to select all. For
+queue, then asks for the native format of newly discovered printers. When starting from
+the spooler example, the sample queue names are replaced by the installed queues found
+during this explicit setup. Enter printer numbers separated by commas, or press Enter to select all. For
 `direct_usb`, it displays the discovered USB printers and writes no `windows_queues`.
 Pass `-enroll <token>` to provide the token non-interactively while keeping the other
 prompts. Add `-install` after setup to install the configured agent as a Windows service.

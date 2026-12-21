@@ -54,3 +54,19 @@ func TestInteractiveSetupDirectUSBDisplaysUSBPrinters(t *testing.T) {
 		t.Fatalf("USB discovery missing from output: %s", output.String())
 	}
 }
+
+func TestInteractiveSetupUsesDiscoveredQueuesOverSampleNames(t *testing.T) {
+	input := strings.NewReader("\n\n\n\n\nzpl+epl\ntoken\n")
+	var output bytes.Buffer
+	cfg := Config{
+		ServerURL: "http://server:8080", Site: "wh1", AgentID: "pc1", WindowsBackend: "spooler",
+		WindowsQueues: []windowsQueue{{Name: "ZDesigner GK888t", Format: "zpl+epl"}},
+	}
+	cfg, _, err := interactiveSetup(cfg, input, &output, []setupQueueChoice{{Display: "Actual Zebra", Queue: "Actual Zebra Queue"}}, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.WindowsQueues) != 1 || cfg.WindowsQueues[0].Name != "Actual Zebra Queue" {
+		t.Fatalf("queues = %+v", cfg.WindowsQueues)
+	}
+}

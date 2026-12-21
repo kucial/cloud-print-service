@@ -52,7 +52,16 @@ func interactiveSetup(cfg Config, in io.Reader, out io.Writer, discoveredQueues,
 	}
 
 	choices := make([]setupQueueChoice, 0, len(cfg.WindowsQueues))
-	if len(cfg.WindowsQueues) > 0 {
+	if len(discoveredQueues) > 0 {
+		for _, choice := range discoveredQueues {
+			if choice.Queue = strings.TrimSpace(choice.Queue); choice.Queue != "" {
+				if choice.Display = strings.TrimSpace(choice.Display); choice.Display == "" {
+					choice.Display = choice.Queue
+				}
+				choices = append(choices, choice)
+			}
+		}
+	} else if len(cfg.WindowsQueues) > 0 {
 		for _, q := range cfg.WindowsQueues {
 			if name := strings.TrimSpace(q.Name); name != "" {
 				choices = append(choices, setupQueueChoice{Display: name, Queue: name})
