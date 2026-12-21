@@ -12,8 +12,9 @@ version control, and you have an admin credential (`cpsctl`) or access to the pa
 3. `cpsctl agent list` — any packing PCs that stopped heart-beating?
 4. `cpsctl discover list` — anything new on the network that should not be there?
 
-The panel at `/ui/` shows all of this live (fleet cards, Needs attention, Agents,
-Discovery) with a live event stream; it is the fastest way to watch a site recover.
+The panel at `/ui/` shows all of this live with fleet cards, Needs attention,
+Devices → Edge agents, and Devices → Network discovery, plus a live event stream.
+It is the fastest way to watch a site recover.
 
 ## Common symptoms and what to do
 
@@ -22,7 +23,7 @@ Discovery) with a live event stream; it is the fastest way to watch a site recov
 - The printer is probably `not usable`. `cpsctl printers` and look at the state column.
 - `media_out` / `ribbon_out` / `head_error` → restock, or call the site.
 - `offline` → the network path is down, or the printer is off. Check the site first.
-- `disabled` → someone disabled it in config, in the panel (**Printers → Disable**), or via `cpsctl disable <printer-id>`. That is on purpose; find out why before running `cpsctl enable <printer-id>`.
+- `disabled` → someone disabled it in config, in the panel (**Devices → Printers → Disable**), or via `cpsctl disable <printer-id>`. That is on purpose; find out why before running `cpsctl enable <printer-id>`.
 
 ### A label printed twice
 
@@ -60,7 +61,7 @@ That is the failure this service is built to prevent, so investigate before cont
   `GET /api/v1/admin/agents/{agent_id}/queue`, then `POST .../queue/resume`.
 - `cancel_pending` waits for the agent to remove the payload; if the agent is offline it
   clears when the agent reconnects. Cancel a queued job with
-  `POST /api/v1/admin/agents/{agent_id}/queue/{job_id}/cancel` or the panel's **Agents →
+  `POST /api/v1/admin/agents/{agent_id}/queue/{job_id}/cancel` or the panel's **Devices → Edge agents →
   Agent queue**.
 - A copy of the queue lives in `<config dir>/queue/` on the Windows PC. Keep `agent.json`
   and that directory together and never run two agents for one identity against it.

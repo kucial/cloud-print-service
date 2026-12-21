@@ -33,7 +33,7 @@ any test.
 | M4 | mDNS discovery + adoption | **done (unit + probe tested; live sweep needs a warehouse LAN)** | candidates API, panel + CLI, `vprint -mdns`; see §6 for what blocked live proof on this host |
 | M5 | Agent v1 (driver-share tier) | **done** | end-to-end against `vprint`, no hardware |
 | M6 | Real USB (printer-class driver) | **built** | pure Go via `usbprint.sys` (Windows) / `usblp` (Linux); opt-in libusb on macOS (`-tags usb_libusb`). Verified end to end on a real GK888t over libusb; Windows/Linux paths unit-tested only |
-| M7 | Harden: runbook, agent-loss recovery, metrics polish | **done** | [RUNBOOK.md](RUNBOOK.md); `FailOnAgentLost` + panel Agents/Discovery views; metrics for scans/adoptions; agent-loss e2e test |
+| M7 | Harden: runbook, agent-loss recovery, metrics polish | **done** | [RUNBOOK.md](RUNBOOK.md); `FailOnAgentLost` + panel Devices → Edge agents / Devices → Network discovery views; metrics for scans/adoptions; agent-loss e2e test |
 | M8 | Receipt (ESC/POS) and office (IPP, PCL/PostScript) printers | **done against virtual printers** | drivers `escpos9100`, `ipp`, `pdl9100`; agent classifies USB printers by device id; PDF/PNG/JPEG converted per printer (poppler in Docker); `vprint -language escpos|ipp|pdl`. No real receipt or office printer tried yet (§5) |
 | M9 | Epson inkjets (ESC/P-R) | **done on a real Epson L355 over Wi-Fi** | driver `escpr9100` (raw 9100, never queried: status is reachability); `pkg/escpr` encodes colour raster at 360 dpi on A4, black ink only for grey jobs; PDF/PNG/JPEG converted to it; discovery identifies Epsons from their TXT record and sends `~HI` only to printers that may be Zebras; the agent serves ESC/P-R USB printers and probes no other maker's printer. Verified: encoder test page and a colour PNG through the job API (adopted from discovery). Also verified: the PDF test page through `cps-agent` on a router, to the printer on USB |
 
@@ -103,7 +103,7 @@ CI (`.github/workflows/ci.yml`): gofmt, vet, `CGO_ENABLED=0` build of all five b
 | ESC/P-R and ESC/POS cannot confirm output | ESC/P-R gives no status on port 9100. ESC/POS readiness cannot establish completion. Both end in `sent_unknown` after dispatch. | Check physical output and resolve manually. |
 | ESC/P-R prints A4 only, at normal quality | one paper size and quality are built in | add Letter/A5 and draft/high as printer settings when asked |
 | An IPP job holds the printer's queue while followed | the per-printer worker waits for the job's outcome (up to `track_timeout`, 10 min) before the next job | send while following, if office printers prove slow |
-| Document preview has no panel button | `POST /api/v1/admin/printers/{id}/preview` returns the converted first page as a PNG; the panel's Preview tab is still ZPL-only | add a document upload to the Preview tab |
+| Document preview has no panel button | `POST /api/v1/admin/printers/{id}/preview` returns the converted first page as a PNG; the panel's Printing → ZPL preview page is still ZPL-only | add a document upload to the Printing → ZPL preview page |
 | PDF to an IPP printer without PDF | only single-page PDFs go as JPEG; URF/PWG raster is not produced | add a PWG raster encoder if such printers turn up |
 | Job callback to ERP | events are on the bus | expose a webhook |
 
@@ -149,7 +149,7 @@ and record what it advertises (that is the M0 deliverable: service type, TXT key
 
 | Gap closed by this round | Where |
 |---|---|
-| Panel shows Agents + Discovery | `web/dist/app.js`, routes added |
+| Panel shows Devices → Edge agents and Devices → Network discovery | `web/dist/app.js`, routes added |
 | Agent-loss fails queued jobs loudly | `internal/job/agent_loss.go`, `TestAgentLossFailsQueuedJobs` |
 | Runbook for operators | [RUNBOOK.md](RUNBOOK.md) |
 | Print sockets are per-job (reboot-safe) | `internal/driver/zebra.go` |

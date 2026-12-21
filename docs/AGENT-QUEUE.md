@@ -20,7 +20,7 @@ The obsolete `local_queue` flag is ignored. Local queuing is enabled for every a
 
 ## Print one test label
 
-Choose **Agents → Agent queue → Print Test Label** or use **Printers → Test**. Each request creates one job. The panel displays the job ID and follows its status for up to a minute. If local delivery is paused the job waits for release. Check Jobs before requesting another label.
+Choose **Devices → Edge agents → Agent queue → Print Test Label** or use **Devices → Printers → Test**. Each request creates one job. The panel displays the job ID and follows its status for up to a minute. If local delivery is paused the job waits for release. Check Printing → Print jobs before requesting another label.
 
 Physical printer discovery supplies the native formats used by the server. Configure paper size and DPI in the server printer profile when needed. The test label uses that profile and reports the same spooler or direct-USB outcome as a normal job.
 

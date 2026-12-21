@@ -74,7 +74,7 @@ export const GuideView: React.FC<GuideViewProps> = ({ setTab }) => {
     }
   };
 
-  const authSnippet = `# CLI alternative (or issue in the Tokens tab)
+  const authSnippet = `# CLI alternative (or issue in the System → API tokens page)
 cpsctl token issue --client-id wms --ttl 365d
 
 export CPS="${baseUrl}"

@@ -145,7 +145,7 @@
       <p class="hint">Scroll sideways to see the whole chart →</p>
       <svg viewBox="0 0 980 516" role="img" aria-labelledby="infra-title infra-desc">
         <title id="infra-title">Cloud Print Service infrastructure</title>
-        <desc id="infra-desc">Business systems and operators call the cps server over HTTP. The server prints to network printers on port 9100 or 631 and finds them over mDNS. A cps-agent on a packing PC or router registers with the server: Windows agents queue jobs locally, pull them over an outbound connection and dispatch them through Windows Print Spooler queues or direct USB, while Linux and router agents listen for direct connections from the server.</desc>
+        <desc id="infra-desc">Business systems and operators call the cps server over HTTP. The server prints to network printers on port 9100 or 631 and finds them over mDNS. A cps-agent on a packing PC or router registers with the server: Windows agents queue jobs locally, pull them over an outbound connection and dispatch them through the Windows spooler or direct USB, while Linux and router agents listen for direct connections from the server.</desc>
         <defs>
           <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="head"/></marker>
         </defs>
@@ -294,14 +294,14 @@ export CPSCTL_URL=http://127.0.0.1:8080 CPSCTL_ADMIN_KEY=&lt;admin-key&gt;   <sp
       <li>
         <h3>Check it</h3>
         <p class="callout" style="margin:0 0 12px"><b>Prefer clicking?</b> Steps 3–5 can all be done in the dashboard instead: <a href="#dashboard-setup">set up with the dashboard</a>.</p>
-        <p>Open <code>http://&lt;server&gt;:8080/ui/</code> and log in with the admin key. Printers found by discovery wait under <b>Discovery</b> for you to adopt them. From a shell:</p>
+        <p>Open <code>http://&lt;server&gt;:8080/ui/</code> and log in with the admin key. Printers found by discovery wait under <b>Devices → Network discovery</b> for you to adopt them. From a shell:</p>
 <pre><code>curl http://&lt;server&gt;:8080/healthz      <span class="c"># 200 OK</span>
 cpsctl printers                        <span class="c"># each printer, usable or why not</span></code></pre>
       </li>
 
       <li>
         <h3>Give your business system a token</h3>
-        <p>Each system gets its own token. It is shown once and stored hashed, and it can be rotated or revoked at any time. Issue it in the panel under <b>Tokens</b>, or from a shell:</p>
+        <p>Each system gets its own token. It is shown once and stored hashed, and it can be rotated or revoked at any time. Issue it in the panel under <b>System → API tokens</b>, or from a shell:</p>
 <pre><code>cpsctl token issue --client-id wms --ttl 365d
 export WMS_TOKEN=cps_live_…            <span class="c"># the secret it printed, used below</span></code></pre>
       </li>
@@ -330,9 +330,9 @@ curl -H "Authorization: Bearer $WMS_TOKEN" http://&lt;server&gt;:8080/api/v1/job
 
       <li>
         <h3>Add USB printers (optional)</h3>
-        <p>Make a one-time enrollment token, then start the agent on the PC or router with that printer. The printer appears in the panel within about 30 seconds. In the panel, <b>Agents → Enroll agent</b> makes the token and shows the exact command for each kind of host.</p>
+        <p>Make a one-time enrollment token, then start the agent on the PC or router with that printer. The printer appears in the panel within about 30 seconds. In the panel, <b>Devices → Edge agents → Enroll agent</b> makes the token and shows the exact command for each kind of host.</p>
         <h4>Windows</h4>
-        <p>Download <code>cps-agent-&lt;version&gt;-windows-amd64.zip</code>. Run <code>cps-agent.exe -setup</code> to choose discovered printers and spooler queues, use <code>cps-agent-gui.exe</code>, or install the service. Windows agents queue locally, then dispatch through <code>windows_backend</code>: <code>spooler</code> or <code>direct_usb</code>. For a manual setup, create <code>%ProgramData%\cps-agent\agent.json</code> from the appropriate Windows example before enrolling.</p>
+        <p>Download <code>cps-agent-&lt;version&gt;-windows-amd64.zip</code>. Run <code>cps-agent.exe -setup</code> to choose the discovered physical printers, use <code>cps-agent-gui.exe</code>, or install the service. Windows agents queue locally, then dispatch through <code>windows_backend</code>: <code>spooler</code> or <code>direct_usb</code>. For a manual setup, create <code>%ProgramData%\cps-agent\agent.json</code> from the appropriate Windows example before enrolling.</p>
 <pre><code><span class="c">:: Windows, Administrator command prompt</span>
 cps-agent.exe -setup -config "%ProgramData%\cps-agent\agent.json"
 cps-agent.exe -enroll "&lt;token&gt;" -id pc7 -site wh1 -install</code></pre>
@@ -375,33 +375,33 @@ cps-agent.exe -enroll "&lt;token&gt;" -id pc7 -site wh1 -install</code></pre>
         
       </li>
       <li>
-        <div class="ds-text"><h4>Check your printers</h4><p>Printers lists every printer with a plain <b>Usable</b> yes/no and why. <b>Details</b> shows what the printer reports about itself; <b>Test</b> prints an alignment label sized to its media.</p></div>
-        <figure class="shot"><a href="img/en/printer-detail.webp" target="_blank" rel="noopener"><img src="img/en/printer-detail.webp" width="2000" height="1250" loading="lazy" decoding="async" alt="A printer's details: status, endpoint, roll size, the raw status reply and its last job"></a></figure>
+        <div class="ds-text"><h4>Check your printers</h4><p><b>Devices → Printers</b> lists every printer with a plain <b>Usable</b> yes/no and why. <b>Details</b> shows what the printer reports about itself; <b>Test</b> prints an alignment label sized to its media.</p></div>
+        <figure class="shot"><a href="img/en/printer-detail.webp" target="_blank" rel="noopener"><img src="img/en/printer-detail.webp" width="2000" height="1250" loading="lazy" decoding="async" alt="Printer details showing Media Out status, endpoint, roll size, raw host status and reported fonts"></a></figure>
       </li>
       <li>
-        <div class="ds-text"><h4>Adopt printers it found</h4><p>Network printers that announce themselves (mDNS) wait under <b>Discovery</b>, already identified. <b>Adopt</b> makes one printable. To keep it after a restart, also add it to <code>config.json</code>.</p></div>
-        <figure class="shot"><a href="img/en/discovery.webp" target="_blank" rel="noopener"><img src="img/en/discovery.webp" width="2000" height="723" loading="lazy" decoding="async" alt="Discovery: two printers found on the network, each with Adopt and Dismiss"></a></figure>
+        <div class="ds-text"><h4>Adopt printers it found</h4><p>Network printers that announce themselves (mDNS) wait under <b>Devices → Network discovery</b>, already identified. <b>Adopt</b> makes one printable. To keep it after a restart, also add it to <code>config.json</code>.</p></div>
+        <figure class="shot"><a href="img/en/discovery.webp" target="_blank" rel="noopener"><img src="img/en/discovery.webp" width="2000" height="1250" loading="lazy" decoding="async" alt="Network discovery with a scan action and an empty candidate table"></a></figure>
       </li>
       <li>
-        <div class="ds-text"><h4>Give each business system a token</h4><p>Under <b>Tokens</b>, issue one per system (WMS, ERP…). The secret is shown once; rotate or revoke it here at any time.</p></div>
-        <figure class="shot"><a href="img/en/tokens.webp" target="_blank" rel="noopener"><img src="img/en/tokens.webp" width="2000" height="1181" loading="lazy" decoding="async" alt="Tokens: issue form and the list of tokens with role, expiry, status and uses"></a></figure>
+        <div class="ds-text"><h4>Give each business system a token</h4><p>Under <b>System → API tokens</b>, issue one per system (WMS, ERP…). The secret is shown once; rotate or revoke it here at any time.</p></div>
+        <figure class="shot"><a href="img/en/tokens.webp" target="_blank" rel="noopener"><img src="img/en/tokens.webp" width="2000" height="1250" loading="lazy" decoding="async" alt="Tokens: issue form and the list of tokens with role, expiry, status and uses"></a></figure>
       </li>
       <li>
-        <div class="ds-text"><h4>Add USB printers</h4><p><b>Agents → Enroll agent</b> makes a one-time token and shows the exact command for a Windows service, Linux or an ASUS router. The agent's printers join the fleet about 30 seconds later.</p></div>
-        <figure class="shot"><a href="img/en/enroll-agent.webp" target="_blank" rel="noopener"><img src="img/en/enroll-agent.webp" width="2000" height="1250" loading="lazy" decoding="async" alt="Enroll agent: the one-time token and ready-to-paste commands for each kind of host"></a></figure>
+        <div class="ds-text"><h4>Add USB printers</h4><p><b>Devices → Edge agents → Enroll agent</b> makes a one-time token and shows the exact command for a Windows service, Linux or an ASUS router. The agent's printers join the fleet about 30 seconds later.</p></div>
+        <figure class="shot"><a href="img/en/enroll-agent.webp" target="_blank" rel="noopener"><img src="img/en/enroll-agent.webp" width="2000" height="1250" loading="lazy" decoding="async" alt="Edge agent enrollment dialog with agent ID and site fields"></a></figure>
       </li>
       <li>
-        <div class="ds-text"><h4>Check a label before it prints</h4><p><b>Preview</b> renders ZPL with the same engine as the virtual printer. Nothing is sent to a printer.</p></div>
+        <div class="ds-text"><h4>Check a label before it prints</h4><p><b>Printing → ZPL preview</b> renders ZPL with the same engine as the virtual printer. Nothing is sent to a printer.</p></div>
         <figure class="shot"><a href="img/en/preview.webp" target="_blank" rel="noopener"><img src="img/en/preview.webp" width="2000" height="1250" loading="lazy" decoding="async" alt="Preview: ZPL on the left, the rendered 4x6 shipping label on the right"></a></figure>
       </li>
     </ol>
 
     <h3 style="margin-top:48px">Day to day</h3>
     <div class="shot-grid">
-      <figure class="shot"><a href="img/en/printers.webp" target="_blank" rel="noopener"><img src="img/en/printers.webp" width="2000" height="767" loading="lazy" decoding="async" alt="Printers: every printer with state, usable, queue and last seen"></a><figcaption><b>Printers</b>: filter by site, kind or status; test-print or open details.</figcaption></figure>
-      <figure class="shot"><a href="img/en/jobs.webp" target="_blank" rel="noopener"><img src="img/en/jobs.webp" width="2000" height="853" loading="lazy" decoding="async" alt="Jobs: state, client, business reference, payload size and timing"></a><figcaption><b>Jobs</b>: the jobs sent with your key, such as test prints: state, attempts, cancel, and resolve <code>sent_unknown</code>.</figcaption></figure>
-      <figure class="shot"><a href="img/en/agents.webp" target="_blank" rel="noopener"><img src="img/en/agents.webp" width="2000" height="723" loading="lazy" decoding="async" alt="Agents: each agent's site, host, version, address, printers and heartbeat"></a><figcaption><b>Agents</b>: each USB agent's host, version, printers and last heartbeat.</figcaption></figure>
-      <figure class="shot"><a href="img/en/ops.webp" target="_blank" rel="noopener"><img src="img/en/ops.webp" width="2000" height="1250" loading="lazy" decoding="async" alt="Ops: health, readiness and metrics"></a><figcaption><b>Ops</b>: health, readiness and Prometheus metrics in one place.</figcaption></figure>
+      <figure class="shot"><a href="img/en/printers.webp" target="_blank" rel="noopener"><img src="img/en/printers.webp" width="2000" height="1250" loading="lazy" decoding="async" alt="Registered printers table with IDs, display names, roll sizes, statuses, usability, queues and actions"></a><figcaption><b>Devices → Printers</b>: filter by site, kind or status; test-print or open details.</figcaption></figure>
+      <figure class="shot"><a href="img/en/jobs.webp" target="_blank" rel="noopener"><img src="img/en/jobs.webp" width="2000" height="1250" loading="lazy" decoding="async" alt="Jobs: state, client, business reference, payload size and timing"></a><figcaption><b>Printing → Print jobs</b>: the jobs sent with your key, such as test prints: state, attempts, cancel, and resolve <code>sent_unknown</code>.</figcaption></figure>
+      <figure class="shot"><a href="img/en/agents.webp" target="_blank" rel="noopener"><img src="img/en/agents.webp" width="2000" height="1250" loading="lazy" decoding="async" alt="Edge agents page with an enrollment action and an empty agent table"></a><figcaption><b>Devices → Edge agents</b>: each USB agent's host, version, printers and last heartbeat.</figcaption></figure>
+      <figure class="shot"><a href="img/en/ops.webp" target="_blank" rel="noopener"><img src="img/en/ops.webp" width="2000" height="1250" loading="lazy" decoding="async" alt="Ops: health, readiness and metrics"></a><figcaption><b>System → Operations</b>: health, readiness and Prometheus metrics in one place.</figcaption></figure>
     </div>
   </div>
 </section>

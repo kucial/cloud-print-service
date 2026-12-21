@@ -282,14 +282,14 @@ export CPSCTL_URL=http://127.0.0.1:8080 CPSCTL_ADMIN_KEY=&lt;管理员密钥&gt;
       <li>
         <h3>检查运行状态</h3>
         <p class="callout" style="margin:0 0 12px"><b>更习惯点鼠标？</b>第 3–5 步都可以改在运维面板中完成：<a href="#dashboard-setup">用运维面板完成配置</a>。</p>
-        <p>打开 <code>http://&lt;服务器&gt;:8080/ui/</code>，用管理员密钥登录。自动发现的打印机会出现在 <b>Discovery</b> 页，确认后即可纳管。命令行检查：</p>
+        <p>打开 <code>http://&lt;服务器&gt;:8080/ui/</code>，用管理员密钥登录。自动发现的打印机会出现在 <b>设备 → 网络发现</b> 页，确认后即可纳管。命令行检查：</p>
 <pre><code>curl http://&lt;服务器&gt;:8080/healthz      <span class="c"># 200 OK</span>
 cpsctl printers                        <span class="c"># 每台打印机是否可用，不可用的原因</span></code></pre>
       </li>
 
       <li>
         <h3>为业务系统签发令牌</h3>
-        <p>每个系统一个独立令牌。令牌只显示一次，服务端只保存其哈希，可随时轮换或吊销。可在面板的 <b>访问令牌</b> 页签中签发，也可用命令行：</p>
+        <p>每个系统一个独立令牌。令牌只显示一次，服务端只保存其哈希，可随时轮换或吊销。可在面板的 <b>系统 → 访问令牌</b> 页签中签发，也可用命令行：</p>
 <pre><code>cpsctl token issue --client-id wms --ttl 365d
 export WMS_TOKEN=cps_live_…            <span class="c"># 上一步输出的令牌，下面会用到</span></code></pre>
       </li>
@@ -318,9 +318,9 @@ curl -H "Authorization: Bearer $WMS_TOKEN" http://&lt;服务器&gt;:8080/api/v1/
 
       <li>
         <h3>接入 USB 打印机（可选）</h3>
-        <p>先生成一次性注册令牌，再在连着打印机的电脑或路由器上启动代理。约 30 秒后，打印机就会出现在面板里。在面板中点击 <b>边缘节点 → 注册代理</b>，即可生成令牌，并给出各类设备可直接粘贴的命令。</p>
+        <p>先生成一次性注册令牌，再在连着打印机的电脑或路由器上启动代理。约 30 秒后，打印机就会出现在面板里。在面板中点击 <b>设备 → 边缘节点 → 注册代理</b>，即可生成令牌，并给出各类设备可直接粘贴的命令。</p>
         <h4>Windows</h4>
-        <p>下载 <code>cps-agent-&lt;版本&gt;-windows-amd64.zip</code>。运行 <code>cps-agent.exe -setup</code> 交互式选择发现的打印机和假脱机队列，也可以运行 <code>cps-agent-gui.exe</code> 或安装为系统服务。Windows 代理先写入本地队列，再通过 <code>windows_backend</code> 派发：<code>spooler</code> 或 <code>direct_usb</code>。手动配置时，请先根据对应示例创建 <code>%ProgramData%\cps-agent\agent.json</code>，再注册代理。</p>
+        <p>下载 <code>cps-agent-&lt;版本&gt;-windows-amd64.zip</code>。运行 <code>cps-agent.exe -setup</code> 交互式选择发现的物理打印机，也可以运行 <code>cps-agent-gui.exe</code> 或安装为系统服务。Windows 代理先写入本地队列，再通过 <code>windows_backend</code> 派发：<code>spooler</code> 或 <code>direct_usb</code>。手动配置时，请先根据对应示例创建 <code>%ProgramData%\cps-agent\agent.json</code>，再注册代理。</p>
 <pre><code><span class="c">:: Windows，以管理员身份打开命令提示符</span>
 cps-agent.exe -setup -config "%ProgramData%\cps-agent\agent.json"
 cps-agent.exe -enroll "&lt;令牌&gt;" -id pc7 -site wh1 -install</code></pre>
@@ -363,33 +363,33 @@ cps-agent.exe -enroll "&lt;令牌&gt;" -id pc7 -site wh1 -install</code></pre>
         
       </li>
       <li>
-        <div class="ds-text"><h4>检查打印机</h4><p><b>打印机</b>页列出每台打印机，直接显示是否可用及原因。<b>详情</b>展示打印机上报的完整状态；<b>测试</b>按其纸张尺寸打印一张校准标签。</p></div>
-        <figure class="shot"><a href="../img/zh/printer-detail.webp" target="_blank" rel="noopener"><img src="../img/zh/printer-detail.webp" width="2000" height="1250" loading="lazy" decoding="async" alt="打印机详情：状态、网络地址、纸卷尺寸、原始状态回复及最近任务"></a></figure>
+        <div class="ds-text"><h4>检查打印机</h4><p><b>设备 → 打印机</b>页列出每台打印机，直接显示是否可用及原因。<b>详情</b>展示打印机上报的完整状态；<b>测试</b>按其纸张尺寸打印一张校准标签。</p></div>
+        <figure class="shot"><a href="../img/zh/printer-detail.webp" target="_blank" rel="noopener"><img src="../img/zh/printer-detail.webp" width="2000" height="1250" loading="lazy" decoding="async" alt="打印机详情：缺纸状态、网络地址、纸卷尺寸、原始主机状态及打印机字体"></a></figure>
       </li>
       <li>
-        <div class="ds-text"><h4>纳管自动发现的打印机</h4><p>通过 mDNS 广播的网络打印机会出现在<b>网络发现</b>页，并已自动识别型号。点击<b>纳管</b>即可开始打印。若要在重启后保留，请同时写入 <code>config.json</code>。</p></div>
-        <figure class="shot"><a href="../img/zh/discovery.webp" target="_blank" rel="noopener"><img src="../img/zh/discovery.webp" width="2000" height="723" loading="lazy" decoding="async" alt="网络发现：局域网中发现的两台打印机，可纳管或忽略"></a></figure>
+        <div class="ds-text"><h4>纳管自动发现的打印机</h4><p>通过 mDNS 广播的网络打印机会出现在<b>设备 → 网络发现</b>页，并已自动识别型号。点击<b>纳管</b>即可开始打印。若要在重启后保留，请同时写入 <code>config.json</code>。</p></div>
+        <figure class="shot"><a href="../img/zh/discovery.webp" target="_blank" rel="noopener"><img src="../img/zh/discovery.webp" width="2000" height="1250" loading="lazy" decoding="async" alt="网络发现：扫描操作及空的候选打印机列表"></a></figure>
       </li>
       <li>
-        <div class="ds-text"><h4>为每个业务系统签发令牌</h4><p>在<b>访问令牌</b>页为每个系统（WMS、ERP 等）各签发一个令牌。令牌只显示一次，可随时在此轮换或吊销。</p></div>
-        <figure class="shot"><a href="../img/zh/tokens.webp" target="_blank" rel="noopener"><img src="../img/zh/tokens.webp" width="2000" height="1249" loading="lazy" decoding="async" alt="访问令牌：签发表单，以及包含角色、有效期、状态和使用次数的令牌列表"></a></figure>
+        <div class="ds-text"><h4>为每个业务系统签发令牌</h4><p>在<b>系统 → 访问令牌</b>页为每个系统（WMS、ERP 等）各签发一个令牌。令牌只显示一次，可随时在此轮换或吊销。</p></div>
+        <figure class="shot"><a href="../img/zh/tokens.webp" target="_blank" rel="noopener"><img src="../img/zh/tokens.webp" width="2000" height="1250" loading="lazy" decoding="async" alt="访问令牌：签发表单，以及包含角色、有效期、状态和使用次数的令牌列表"></a></figure>
       </li>
       <li>
-        <div class="ds-text"><h4>接入 USB 打印机</h4><p><b>边缘节点 → 注册代理</b>会生成一次性令牌，并给出 Windows 服务、Linux 或华硕路由器可直接粘贴的命令。约 30 秒后，代理上的打印机即加入设备列表。</p></div>
-        <figure class="shot"><a href="../img/zh/enroll-agent.webp" target="_blank" rel="noopener"><img src="../img/zh/enroll-agent.webp" width="2000" height="1250" loading="lazy" decoding="async" alt="注册代理：一次性令牌，以及各类设备可直接粘贴的命令"></a></figure>
+        <div class="ds-text"><h4>接入 USB 打印机</h4><p><b>设备 → 边缘节点 → 注册代理</b>会生成一次性令牌，并给出 Windows 服务、Linux 或华硕路由器可直接粘贴的命令。约 30 秒后，代理上的打印机即加入设备列表。</p></div>
+        <figure class="shot"><a href="../img/zh/enroll-agent.webp" target="_blank" rel="noopener"><img src="../img/zh/enroll-agent.webp" width="2000" height="1250" loading="lazy" decoding="async" alt="注册边缘代理：节点 ID 和站点字段"></a></figure>
       </li>
       <li>
-        <div class="ds-text"><h4>打印前预览标签</h4><p><b>模板预览</b>使用与虚拟打印机相同的引擎渲染 ZPL，不会向任何打印机发送数据。</p></div>
+        <div class="ds-text"><h4>打印前预览标签</h4><p><b>打印 → 模板预览</b>使用与虚拟打印机相同的引擎渲染 ZPL，不会向任何打印机发送数据。</p></div>
         <figure class="shot"><a href="../img/zh/preview.webp" target="_blank" rel="noopener"><img src="../img/zh/preview.webp" width="2000" height="1250" loading="lazy" decoding="async" alt="模板预览：左侧为 ZPL，右侧为渲染出的 4x6 快递面单"></a></figure>
       </li>
     </ol>
 
     <h3 style="margin-top:48px">日常使用</h3>
     <div class="shot-grid">
-      <figure class="shot"><a href="../img/zh/printers.webp" target="_blank" rel="noopener"><img src="../img/zh/printers.webp" width="2000" height="769" loading="lazy" decoding="async" alt="打印机列表：每台打印机的状态、是否可用、排队数和最后上报时间"></a><figcaption><b>打印机</b>：按站点、类型或状态筛选；测试打印或查看详情。</figcaption></figure>
-      <figure class="shot"><a href="../img/zh/jobs.webp" target="_blank" rel="noopener"><img src="../img/zh/jobs.webp" width="2000" height="855" loading="lazy" decoding="async" alt="打印任务：状态、下发系统、业务单据号、报文大小与时间"></a><figcaption><b>打印任务</b>：使用当前密钥发送的任务（如测试打印）：状态、重试记录、取消，以及处理 <code>sent_unknown</code>。</figcaption></figure>
-      <figure class="shot"><a href="../img/zh/agents.webp" target="_blank" rel="noopener"><img src="../img/zh/agents.webp" width="2000" height="723" loading="lazy" decoding="async" alt="边缘节点：每个代理的站点、主机、版本、地址、打印机和心跳"></a><figcaption><b>边缘节点</b>：每个 USB 代理的主机、版本、打印机及最后心跳。</figcaption></figure>
-      <figure class="shot"><a href="../img/zh/ops.webp" target="_blank" rel="noopener"><img src="../img/zh/ops.webp" width="2000" height="1250" loading="lazy" decoding="async" alt="系统运维：健康检查、就绪状态与监控指标"></a><figcaption><b>系统运维</b>：健康检查、就绪状态与 Prometheus 指标集中查看。</figcaption></figure>
+      <figure class="shot"><a href="../img/zh/printers.webp" target="_blank" rel="noopener"><img src="../img/zh/printers.webp" width="2000" height="1250" loading="lazy" decoding="async" alt="打印机列表：打印机 ID、名称、纸张尺寸、状态、可用性、队列及操作按钮"></a><figcaption><b>设备 → 打印机</b>：按站点、类型或状态筛选；测试打印或查看详情。</figcaption></figure>
+      <figure class="shot"><a href="../img/zh/jobs.webp" target="_blank" rel="noopener"><img src="../img/zh/jobs.webp" width="2000" height="1250" loading="lazy" decoding="async" alt="打印任务：状态、下发系统、业务单据号、报文大小与时间"></a><figcaption><b>打印 → 打印任务</b>：使用当前密钥发送的任务（如测试打印）：状态、重试记录、取消，以及处理 <code>sent_unknown</code>。</figcaption></figure>
+      <figure class="shot"><a href="../img/zh/agents.webp" target="_blank" rel="noopener"><img src="../img/zh/agents.webp" width="2000" height="1250" loading="lazy" decoding="async" alt="边缘节点：注册代理操作及空的代理列表"></a><figcaption><b>设备 → 边缘节点</b>：每个 USB 代理的主机、版本、打印机及最后心跳。</figcaption></figure>
+      <figure class="shot"><a href="../img/zh/ops.webp" target="_blank" rel="noopener"><img src="../img/zh/ops.webp" width="2000" height="1250" loading="lazy" decoding="async" alt="系统运维：健康检查、就绪状态与监控指标"></a><figcaption><b>系统 → 系统运维</b>：健康检查、就绪状态与 Prometheus 指标集中查看。</figcaption></figure>
     </div>
   </div>
 </section>

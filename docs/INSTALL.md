@@ -150,7 +150,7 @@ The server looks for its config in this order: `-config <path>`, then `$CPS_CONF
 The built-in ZPL preview renderer (`zebrash`) bundles only Latin/symbol fonts (`0`, `B`,
 `GS`, DejaVu Sans Mono). If your ZPL templates reference custom or CJK fonts via `^CW` or
 `^A@` (for example `^CW1,E:SIMHEI.TTF`), register local `.ttf` files under `render` so
-`POST /api/v1/preview` and the panel's Preview tab can draw them:
+`POST /api/v1/preview` and the panel's Printing → ZPL preview page can draw them:
 
 ```json
 "render": {
@@ -350,7 +350,7 @@ language. Each appears on the server with its driver, kind and formats. Host-bas
 inkjets that need a vendor driver to render pages cannot be served. Every agent platform stores jobs in a local queue first, then dispatches through its selected
 backend. Windows spooler and direct USB use the same physical-printer selection model.
 
-On the server side, each agent needs a one-time enrollment token. In the panel, **Agents →
+On the server side, each agent needs a one-time enrollment token. In the panel, **Devices → Edge agents →
 Enroll agent** makes one and shows the command for each kind of host; or with `cpsctl`:
 
 ```bash
