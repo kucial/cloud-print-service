@@ -7,7 +7,7 @@ Windows service install must configure `windows_backend` in
 `%ProgramData%\cps-agent\agent.json` before `-enroll`/`-install`; otherwise registration is
 refused. `spooler` also requires at least one `windows_queues` entry; `direct_usb` requires
 none. Complete pre-enrollment files are provided in
-[`examples/agent-windows.example.json`](../examples/agent-windows.example.json) and
+[`examples/agent-windows-spooler.example.json`](../examples/agent-windows-spooler.example.json) and
 [`examples/agent-windows-direct-usb.example.json`](../examples/agent-windows-direct-usb.example.json).
 
 ```text
@@ -51,7 +51,7 @@ The agent reuses one HTTP connection to the configured host. Windows chooses the
 ```
 
 The full configuration, including timeouts, is in
-[`examples/agent-windows.example.json`](../examples/agent-windows.example.json). In desktop
+[`examples/agent-windows-spooler.example.json`](../examples/agent-windows-spooler.example.json). In desktop
 settings choose the backend first, then enter queue names and formats for `spooler`.
 `spool_timeout_seconds` limits one Windows spooler worker call (default 5, 1–60);
 `spool_transfer_timeout_seconds` (default 60, 1–600) is retained for compatibility with

@@ -13,7 +13,7 @@ Desktop
 
 Windows service
   For a fresh install, create %ProgramData%\cps-agent\agent.json from one example.
-  Use agent-windows.example.json for spooler and set the exact installed queue
+  Use agent-windows-spooler.example.json for spooler and set the exact installed queue
   names and native RAW languages. Use agent-windows-direct-usb.example.json
   for dedicated USB printers. Set the server URL, site and agent ID.
   For an upgrade, keep the existing agent.json, credentials and queue directory.

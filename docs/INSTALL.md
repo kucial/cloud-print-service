@@ -398,7 +398,7 @@ backend or queue names changes the registered printers; update business applicat
 use the new IDs.
 
 A complete spooler example is in
-[`examples/agent-windows.example.json`](../examples/agent-windows.example.json); a direct
+[`examples/agent-windows-spooler.example.json`](../examples/agent-windows-spooler.example.json); a direct
 USB example is in
 [`examples/agent-windows-direct-usb.example.json`](../examples/agent-windows-direct-usb.example.json).
 For a service, copy it to `%ProgramData%\cps-agent\agent.json` before the first
@@ -540,7 +540,7 @@ change queue selection during startup.
 ### Windows: service
 
 1. Copy `cps-agent.exe` to the PC, e.g. `C:\Program Files\cps-agent\`.
-2. Copy [`examples/agent-windows.example.json`](../examples/agent-windows.example.json) to
+2. Copy [`examples/agent-windows-spooler.example.json`](../examples/agent-windows-spooler.example.json) to
    `%ProgramData%\cps-agent\agent.json` and set `server_url`, `agent_id`, `site`,
    `windows_backend`, and, for `spooler`, the exact installed `windows_queues`.
 3. Open a **Command Prompt as Administrator** in the agent folder and enroll:
