@@ -19,7 +19,7 @@ if (Get-Service cps-agent -ErrorAction SilentlyContinue) { throw 'refusing to re
 $cfg = Join-Path $work 'agent.json'
 $driver = Get-PrinterDriver | Where-Object { $_.Name -in 'Generic / Text Only','Microsoft Print To PDF' } | Select-Object -First 1
 if (!$driver) { throw 'Windows smoke requires Generic / Text Only or Microsoft Print To PDF installed' }
-@{ windows_backend = 'spooler'; windows_queues = @(@{name = $queue; format = 'zpl'}) } |
+@{ windows_backend = 'spooler' } |
   ConvertTo-Json -Depth 4 | Set-Content $cfg -Encoding ascii
 
 function Wait-Until([scriptblock] $cond, [string] $what, [int] $seconds = 60) {

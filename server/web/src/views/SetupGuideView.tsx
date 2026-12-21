@@ -54,10 +54,6 @@ export const SetupGuideView: React.FC<SetupGuideViewProps> = ({ setTab }) => {
   "agent_id": "win7-pack01",
   "site": "wh1",
   "windows_backend": "spooler",
-  "windows_queues": [
-    { "name": "ZDesigner 105SL 300DPI", "format": "zpl+epl", "media_width_mm": 60, "media_height_mm": 40, "dpi": 203 },
-    { "name": "Legacy Labels", "format": "epl" }
-  ],
   "spool_timeout_seconds": 5,
   "spool_transfer_timeout_seconds": 60
 }`;

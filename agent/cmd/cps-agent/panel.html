@@ -278,50 +278,15 @@ function fillBackend(form, cfg) {
   box.innerHTML = `<label><span>${L.backend}</span><select name="windows_backend">
     <option value="spooler">${L.backendSpooler}</option>
     <option value="direct_usb">${L.backendDirectUSB}</option></select></label>
-    <p class="hint directHint hidden">${L.directHint}</p>
-    <fieldset style="border:0;padding:0;margin:12px 0 0;min-width:0">
-    <p class="hint">${L.spoolHint}</p><div class="queues"></div>
-    <div class="actions"><button type="button" class="secondary">${L.add}</button>
-    <label>${L.timeout}<input type="number" name="spool_timeout_seconds" min="1" max="60" required></label></div>
-    </fieldset>`;
+    <p class="hint backendHint"></p>
+    <label>${L.timeout}<input type="number" name="spool_timeout_seconds" min="1" max="60" required></label>`;
   const mode = box.querySelector('select');
-  const fields = box.querySelector('fieldset');
-  const list = fields.querySelector('.queues');
-  function add(q = {}) {
-    const row = document.createElement('div');
-    row.className = 'actions';
-    row.style.alignItems = 'end';
-    row.innerHTML = `<label style="flex:1">${L.queue}<input required></label>
-      <label>${L.format}<select></select></label><button class="secondary" type="button">${L.remove}</button>`;
-    row.querySelector('input').value = q.name || '';
-    const lang = row.querySelector('select');
-    for (const f of ['zpl','epl','zpl+epl','escpos','pcl','postscript','pdf']) lang.add(new Option(f.toUpperCase(), f));
-    lang.value = q.format || 'zpl';
-    row.style.flexWrap = 'wrap';
-    for (const [key, caption] of [['media_width_mm','W (mm)'],['media_height_mm','H (mm)'],['dpi','DPI']]) {
-      const label = document.createElement('label');
-      label.textContent = caption;
-      const input = document.createElement('input');
-      input.type = 'number'; input.step = key === 'dpi' ? '1' : '0.1'; input.min = '1';
-      input.className = key; input.value = q[key] || ''; input.style.width='80px';
-      label.append(input);
-      row.insertBefore(label, row.querySelector('button'));
-    }
-    row.querySelector('button').onclick = () => { row.remove(); if (!list.children.length) add(); };
-    list.append(row);
-  }
-  for (const q of cfg.windows_queues || []) add(q);
-  if (!list.children.length) add();
-  fields.querySelector(':scope > .actions button').onclick = () => add();
-  fields.querySelector('[name=spool_timeout_seconds]').value = cfg.spool_timeout_seconds || 5;
+  const hint = box.querySelector('.backendHint');
+  const timeout = box.querySelector('[name=spool_timeout_seconds]');
+  timeout.value = cfg.spool_timeout_seconds || 5;
   mode.value = (cfg.windows_backend || 'spooler').trim().toLowerCase();
   mode.required = true;
-  mode.onchange = () => {
-    const spool = mode.value === 'spooler';
-    fields.hidden = !spool;
-    fields.disabled = !spool;
-    box.querySelector('.directHint').classList.toggle('hidden', spool);
-  };
+  mode.onchange = () => { hint.textContent = mode.value === 'spooler' ? L.spoolHint : L.directHint; };
   mode.onchange();
 }
 
@@ -386,19 +351,6 @@ function formBody(form) {
   const out = {};
   for (const [k, v] of new FormData(form)) {
     out[k] = (k === 'base_port' || k === 'poll_seconds' || k === 'spool_timeout_seconds') ? (Number(v) || 0) : String(v).trim();
-  }
-  if (state.windows) {
-    const mode = form.querySelector('[name=windows_backend]');
-    if (!mode || mode.value === 'spooler') {
-      out.windows_queues = Array.from(form.querySelectorAll('.queues > div'), row => ({
-        name: row.querySelector('input').value.trim(), format: row.querySelector('select').value,
-          media_width_mm: Number(row.querySelector('.media_width_mm').value),
-          media_height_mm: Number(row.querySelector('.media_height_mm').value),
-          dpi: Number(row.querySelector('.dpi').value)
-      }));
-    } else {
-      out.windows_queues = null;
-    }
   }
   return out;
 }

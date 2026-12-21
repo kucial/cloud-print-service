@@ -382,33 +382,27 @@ func (ui *nativePanel) createQueueChecks() {
 	cfg := ui.panel.current()
 	if cfg.WindowsBackend == "direct_usb" {
 		setText(ui.hint, "Direct USB mode discovers printers automatically")
+	}
+	choices := interactiveUSBChoices()
+	if cfg.WindowsBackend != "direct_usb" {
+		choices = interactiveQueueChoices()
+	}
+	if len(choices) == 0 {
+		setText(ui.hint, "No physical printers found")
 		return
 	}
-	var names []string
-	if len(cfg.WindowsQueues) > 0 {
-		for _, q := range cfg.WindowsQueues {
-			if q.Name != "" {
-				names = append(names, q.Name)
-			}
-		}
-	} else {
-		names = autoDiscoveredQueueNames()
-	}
 	selected := map[string]bool{}
-	for _, q := range cfg.WindowsQueues {
-		selected[strings.ToLower(q.Name)] = true
+	for _, id := range cfg.Printers {
+		selected[strings.ToLower(id)] = true
 	}
 	font := uintptr(ui.normalFont)
-	for i, name := range names {
-		h := ui.createCheck(name, 1300+i, 60, 430+i*24, 650, 22)
+	for i, choice := range choices {
+		h := ui.createCheck(choice.Display, 1300+i, 60, 430+i*24, 650, 22)
 		sendMessage.Call(uintptr(h), wmSetFont, font, 1)
-		if selected[strings.ToLower(name)] || len(selected) == 0 {
+		if selected[strings.ToLower(choice.Queue)] || len(selected) == 0 {
 			sendMessage.Call(uintptr(h), bmSetCheck, bstChecked, 0)
 		}
-		ui.queues = append(ui.queues, nativeQueueCheck{handle: h, name: name})
-	}
-	if len(names) == 0 {
-		setText(ui.hint, "No matching Windows printer queue found")
+		ui.queues = append(ui.queues, nativeQueueCheck{handle: h, name: choice.Queue})
 	}
 }
 
@@ -487,11 +481,11 @@ func (ui *nativePanel) submit() {
 	setText(ui.status, "Connecting…")
 	setText(ui.connect, "Working…")
 	server, token, site, agentID := getText(ui.server), getText(ui.token), getText(ui.site), getText(ui.agent)
-	var queues []windowsQueue
+	var printers []string
 	for _, check := range ui.queues {
 		checked, _, _ := sendMessage.Call(uintptr(check.handle), bmGetCheck, 0, 0)
 		if checked == bstChecked {
-			queues = append(queues, windowsQueue{Name: check.name, Format: dualLabel})
+			printers = append(printers, check.name)
 		}
 	}
 	go func() {
@@ -501,11 +495,8 @@ func (ui *nativePanel) submit() {
 		if backend == "" {
 			backend = "spooler"
 		}
-		if backend == "direct_usb" {
-			queues = nil
-		}
 		f := panelConfig{ServerURL: server, Site: site, AgentID: agentID, WindowsBackend: backend,
-			WindowsQueues: queues, SpoolTimeoutSeconds: cfg.SpoolTimeoutSeconds,
+			Printers: printers, SpoolTimeoutSeconds: cfg.SpoolTimeoutSeconds,
 			SpoolTransferTimeoutSeconds: cfg.SpoolTransferTimeoutSeconds}
 		err := error(nil)
 		if msg := applyForm(&cfg, f); msg != "" {

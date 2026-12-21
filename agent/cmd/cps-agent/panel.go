@@ -114,16 +114,16 @@ func (p *panel) page(w http.ResponseWriter, r *http.Request) {
 
 // panelConfig is the config as the panel shows it: everything but the credential.
 type panelConfig struct {
-	WindowsBackend              string         `json:"windows_backend,omitempty"`
-	WindowsQueues               []windowsQueue `json:"windows_queues,omitempty"`
-	SpoolTimeoutSeconds         int            `json:"spool_timeout_seconds,omitempty"`
-	SpoolTransferTimeoutSeconds int            `json:"spool_transfer_timeout_seconds,omitempty"`
-	ServerURL                   string         `json:"server_url"`
-	AgentID                     string         `json:"agent_id"`
-	Site                        string         `json:"site"`
-	Host                        string         `json:"host"`
-	BasePort                    int            `json:"base_port"`
-	PollSecs                    int            `json:"poll_seconds"`
+	WindowsBackend              string   `json:"windows_backend,omitempty"`
+	Printers                    []string `json:"printers,omitempty"`
+	SpoolTimeoutSeconds         int      `json:"spool_timeout_seconds,omitempty"`
+	SpoolTransferTimeoutSeconds int      `json:"spool_transfer_timeout_seconds,omitempty"`
+	ServerURL                   string   `json:"server_url"`
+	AgentID                     string   `json:"agent_id"`
+	Site                        string   `json:"site"`
+	Host                        string   `json:"host"`
+	BasePort                    int      `json:"base_port"`
+	PollSecs                    int      `json:"poll_seconds"`
 }
 
 type panelState struct {
@@ -139,14 +139,8 @@ type panelState struct {
 func (p *panel) current() Config {
 	cfg, _ := loadConfig(p.sup.path) // none yet: defaults below fill the form
 	cfg.defaults()
-	if runtime.GOOS == "windows" && cfg.WindowsBackend == "" && len(cfg.WindowsQueues) == 0 {
-		if names := autoDiscoveredQueueNames(); len(names) > 0 {
-			cfg.WindowsBackend = "spooler"
-			cfg.WindowsQueues = make([]windowsQueue, 0, len(names))
-			for _, name := range names {
-				cfg.WindowsQueues = append(cfg.WindowsQueues, windowsQueue{Name: name, Format: dualLabel})
-			}
-		}
+	if runtime.GOOS == "windows" && cfg.WindowsBackend == "" {
+		cfg.WindowsBackend = "spooler"
 	}
 	return cfg
 }
@@ -165,7 +159,7 @@ func (p *panel) state(w http.ResponseWriter, r *http.Request) {
 	st := panelState{
 		Windows: runtime.GOOS == "windows",
 		Version: version, ConfigPath: p.sup.path, Enrolled: cfg.Token != "",
-		Config: panelConfig{WindowsBackend: cfg.WindowsBackend, WindowsQueues: cfg.WindowsQueues, SpoolTimeoutSeconds: cfg.SpoolTimeoutSeconds,
+		Config: panelConfig{WindowsBackend: cfg.WindowsBackend, Printers: cfg.Printers, SpoolTimeoutSeconds: cfg.SpoolTimeoutSeconds,
 			SpoolTransferTimeoutSeconds: cfg.SpoolTransferTimeoutSeconds, ServerURL: cfg.ServerURL, AgentID: cfg.AgentID, Site: cfg.Site,
 			Host: cfg.Host, BasePort: cfg.BasePort, PollSecs: cfg.PollSecs}, Status: p.sup.State(),
 		Logs: []string{},
@@ -261,30 +255,17 @@ func applyForm(cfg *Config, f panelConfig) string {
 	if f.WindowsBackend != "" {
 		cfg.WindowsBackend = f.WindowsBackend
 	}
-	if f.WindowsQueues != nil {
-		cfg.WindowsQueues = f.WindowsQueues
+	if f.Printers != nil {
+		cfg.Printers = f.Printers
+	}
+	if f.SpoolTimeoutSeconds != 0 {
 		cfg.SpoolTimeoutSeconds = f.SpoolTimeoutSeconds
-		if f.SpoolTransferTimeoutSeconds != 0 {
-			cfg.SpoolTransferTimeoutSeconds = f.SpoolTransferTimeoutSeconds
-		}
 	}
-	if runtime.GOOS == "windows" && cfg.WindowsBackend == "" && len(cfg.WindowsQueues) == 0 {
+	if f.SpoolTransferTimeoutSeconds != 0 {
+		cfg.SpoolTransferTimeoutSeconds = f.SpoolTransferTimeoutSeconds
+	}
+	if runtime.GOOS == "windows" && cfg.WindowsBackend == "" {
 		cfg.WindowsBackend = "spooler"
-	}
-	if runtime.GOOS == "windows" && cfg.WindowsBackend == "spooler" {
-		valid := cfg.WindowsQueues[:0]
-		for _, q := range cfg.WindowsQueues {
-			if strings.TrimSpace(q.Name) != "" {
-				valid = append(valid, q)
-			}
-		}
-		cfg.WindowsQueues = valid
-		if len(cfg.WindowsQueues) == 0 {
-			names := autoDiscoveredQueueNames()
-			for _, name := range names {
-				cfg.WindowsQueues = append(cfg.WindowsQueues, windowsQueue{Name: name, Format: dualLabel})
-			}
-		}
 	}
 	if err := cfg.validateBackend(runtime.GOOS); err != nil {
 		return err.Error()

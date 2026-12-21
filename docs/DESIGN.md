@@ -180,8 +180,8 @@ On Windows the agent never accepts inbound printer connections. Every Windows pr
 is backed by a persistent local SQLite queue next to `agent.json`; `windows_backend`
 selects how a stored job is dispatched:
 
-- `spooler` (default when `windows_queues` is configured): each named Windows Print
-  Spooler queue has a worker and registers with `driver=winspool` and a `win-<hash>`
+- `spooler` discovers physical Windows printers and keeps each spooler route private to the
+  agent. Each selected printer has a worker and registers with `driver=winspool` and a `win-<hash>`
   printer ID suffix. It submits the complete RAW document and reports `spooled` with
   the Windows job ID, or `failed` before Windows accepted the job; an uncertain outcome
   is `sent_unknown`. It never reports `printed`.
@@ -200,7 +200,7 @@ selected backend. A grant is never reissued automatically, and dispatch only pro
 when the backend reports itself available. Pause and cancellation are server state, so
 they survive restarts; cancellation before a grant moves `agent_queued` to
 `cancel_pending` until the agent removes the payload. The agent advertises
-`local_queue: true` for both backends. Switching backend, queue names or printer
+`local_queue: true` for every backend. Switching backend, physical-printer selections or printer
 identity changes the registered printers.
 
 The core `Driver` interface above is what every printer has. What only some have is an optional

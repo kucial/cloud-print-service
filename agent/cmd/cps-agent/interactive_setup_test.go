@@ -20,8 +20,20 @@ func TestParseQueueSelection(t *testing.T) {
 	}
 }
 
-func TestInteractiveSetupSelectsDisplayedPrinterAndKeepsQueueMetadata(t *testing.T) {
-	input := strings.NewReader("\n\n\n\n2\nzpl\ntoken\n")
+func TestConfiguredPrinterMatchesPhysicalAndSpoolerSelectors(t *testing.T) {
+	if !configuredPrinter([]string{"ZDesigner GK888t"}, "winspool/ZDesigner GK888t", "pc-usb1", "usb1") {
+		t.Fatal("spooler route selector did not match")
+	}
+	if !configuredPrinter([]string{"usb1"}, "usb/usb1", "pc-usb1", "usb1") {
+		t.Fatal("physical selector did not match")
+	}
+	if configuredPrinter([]string{"other"}, "winspool/ZDesigner GK888t", "pc-usb1", "usb1") {
+		t.Fatal("unrelated selector matched")
+	}
+}
+
+func TestInteractiveSetupSelectsDisplayedPrinter(t *testing.T) {
+	input := strings.NewReader("\n\n\n\n2\ntoken\n")
 	var output bytes.Buffer
 	cfg := Config{ServerURL: "http://server:8080", Site: "wh1", AgentID: "pc1", WindowsBackend: "spooler"}
 	cfg, token, err := interactiveSetup(cfg, input, &output, []setupQueueChoice{
@@ -31,7 +43,7 @@ func TestInteractiveSetupSelectsDisplayedPrinterAndKeepsQueueMetadata(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	if token != "token" || len(cfg.WindowsQueues) != 1 || cfg.WindowsQueues[0].Name != "Epson TM-T82" || cfg.WindowsQueues[0].Format != "zpl" {
+	if token != "token" || len(cfg.Printers) != 1 || cfg.Printers[0] != "Epson TM-T82" {
 		t.Fatalf("setup = %+v token=%q", cfg, token)
 	}
 	if !strings.Contains(output.String(), "Zebra GK888t") {
@@ -40,33 +52,32 @@ func TestInteractiveSetupSelectsDisplayedPrinterAndKeepsQueueMetadata(t *testing
 }
 
 func TestInteractiveSetupDirectUSBDisplaysUSBPrinters(t *testing.T) {
-	input := strings.NewReader("\n\n\ndirect_usb\ntoken\n")
+	input := strings.NewReader("\n\n\ndirect_usb\n\ntoken\n")
 	var output bytes.Buffer
 	cfg, token, err := interactiveSetup(Config{ServerURL: "http://server:8080", Site: "wh1", AgentID: "pc1"}, input, &output,
 		nil, []setupQueueChoice{{Display: "Zebra GK888t"}}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if token != "token" || cfg.WindowsBackend != "direct_usb" || len(cfg.WindowsQueues) != 0 {
+	if token != "token" || cfg.WindowsBackend != "direct_usb" || len(cfg.Printers) != 1 {
 		t.Fatalf("setup = %+v token=%q", cfg, token)
 	}
-	if !strings.Contains(output.String(), "Discovered USB printers") || !strings.Contains(output.String(), "Zebra GK888t") {
+	if !strings.Contains(output.String(), "Zebra GK888t") {
 		t.Fatalf("USB discovery missing from output: %s", output.String())
 	}
 }
 
-func TestInteractiveSetupUsesDiscoveredQueuesOverSampleNames(t *testing.T) {
-	input := strings.NewReader("\n\n\n\n\nzpl+epl\ntoken\n")
+func TestInteractiveSetupUsesDiscoveredPrinters(t *testing.T) {
+	input := strings.NewReader("\n\n\n\n\n token\n")
 	var output bytes.Buffer
 	cfg := Config{
 		ServerURL: "http://server:8080", Site: "wh1", AgentID: "pc1", WindowsBackend: "spooler",
-		WindowsQueues: []windowsQueue{{Name: "ZDesigner GK888t", Format: "zpl+epl"}},
 	}
 	cfg, _, err := interactiveSetup(cfg, input, &output, []setupQueueChoice{{Display: "Actual Zebra", Queue: "Actual Zebra Queue"}}, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cfg.WindowsQueues) != 1 || cfg.WindowsQueues[0].Name != "Actual Zebra Queue" {
-		t.Fatalf("queues = %+v", cfg.WindowsQueues)
+	if len(cfg.Printers) != 1 || cfg.Printers[0] != "Actual Zebra Queue" {
+		t.Fatalf("printers = %+v", cfg.Printers)
 	}
 }

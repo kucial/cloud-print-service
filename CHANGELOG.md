@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v0.3.2] - 2026-12-21
+
+### Breaking Changes
+- Windows agent configuration no longer accepts `windows_queues`. Existing config files ignore the obsolete field, while panel requests containing it are rejected. Select physical printers with `printers`; Windows spooler routes stay private.
+
+### Added
+- `cps-agent -setup` provides an interactive Windows CLI setup. It displays discovered printer models, maps selected printers to spooler queues, prompts for native formats, and supports direct USB setup.
+- Every agent platform now has a durable local queue, including local TCP-share backends.
+
+### Fixed
+- Windows startup and the native settings panel discover physical printers automatically and keep spooler routes private.
+- Physical printer selection consistently controls which agent printers register with the server.
+
 ## [v0.3.1] - 2026-12-21
 
 ### Added
@@ -146,7 +159,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Edge agent (`cps-agent`) for USB printers across Linux, macOS, Windows (service + GUI), and ASUS routers, plus mDNS LAN discovery and adoption.
 - Embedded operator panel (`/ui/`), OpenAPI 3.0 docs (`/docs/`, `/openapi.yaml`, `/openapi.json`), bilingual project site (`site/`), and GitHub Release / GHCR publishing workflow.
 
-[Unreleased]: https://github.com/kucial/cloud-print-service/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/kucial/cloud-print-service/compare/v0.3.2...HEAD
+[v0.3.2]: https://github.com/kucial/cloud-print-service/compare/v0.3.1...v0.3.2
 [v0.3.1]: https://github.com/kucial/cloud-print-service/compare/v0.3.0...v0.3.1
 [v0.3.0]: https://github.com/kucial/cloud-print-service/compare/v0.2.0...v0.3.0
 [v0.2.0]: https://github.com/kucial/cloud-print-service/compare/v0.1.9...v0.2.0

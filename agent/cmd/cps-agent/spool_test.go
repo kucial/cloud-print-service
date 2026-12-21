@@ -7,9 +7,6 @@ import (
 	"io"
 	"log/slog"
 	"net"
-	"net/http"
-	"path/filepath"
-	"runtime"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -19,93 +16,40 @@ import (
 )
 
 func TestWindowsBackendSelection(t *testing.T) {
-	for _, cfg := range []Config{
-		{},
-		{WindowsBackend: "usb"},
-		{WindowsBackend: "spooler"},
-		{WindowsQueues: []windowsQueue{{Name: "A"}, {Name: "a"}}},
-		{WindowsQueues: []windowsQueue{{Name: "A", Format: "invalid"}}},
-	} {
-		if cfg.validateBackend("windows") == nil {
-			t.Fatalf("invalid selection accepted: %+v", cfg)
+	for _, cfg := range []Config{{}, {WindowsBackend: "spooler"}, {WindowsBackend: "direct_usb"}} {
+		if err := cfg.validateBackend("windows"); err != nil {
+			t.Fatalf("valid selection rejected: %+v: %v", cfg, err)
 		}
 	}
-	cfg := Config{WindowsQueues: []windowsQueue{{Name: "Packing"}, {Name: "Ship", Format: printer.FormatEPL}}}
-	if cfg.validateBackend("linux") == nil {
+	bad := Config{WindowsBackend: "usb"}
+	if bad.validateBackend("windows") == nil {
+		t.Fatal("unknown backend accepted")
+	}
+	other := Config{WindowsBackend: "spooler"}
+	if other.validateBackend("linux") == nil {
 		t.Fatal("unexpected platform fallback")
 	}
-	if err := cfg.validateBackend("windows"); err != nil || cfg.WindowsBackend != "spooler" {
-		t.Fatalf("default backend: %v %q", err, cfg.WindowsBackend)
-	}
-	old := listUSB
-	defer func() { listUSB = old }()
-	scanned := false
-	listUSB = func() ([]usbDevice, error) { scanned = true; return nil, nil }
-	a := &agent{cfg: cfg, log: slog.New(slog.NewTextHandler(io.Discard, nil))}
-	bs, err := a.initialBackends(context.Background())
-	if err != nil || len(bs) != 2 || scanned || profileOf(bs[0]).Driver != printer.DriverWinSpool || profileOf(bs[0]).Formats[0] != printer.FormatZPL || profileOf(bs[1]).Formats[0] != printer.FormatEPL {
-		t.Fatalf("unexpected backends: %v, %v", bs, err)
-	}
-	direct := Config{WindowsBackend: "direct_usb", WindowsQueues: cfg.WindowsQueues}
-	if err := direct.validateBackend("windows"); err != nil {
-		t.Fatal(err)
-	}
-	a.cfg = direct
-	scanned = false
-	bs, err = a.initialBackends(context.Background())
-	if err != nil || len(bs) != 0 || !scanned {
-		t.Fatalf("direct USB should scan USB, not build spool queues: %v scanned=%v %v", bs, scanned, err)
+	old := listInstalledQueues
+	t.Cleanup(func() { listInstalledQueues = old })
+	listInstalledQueues = func() ([]string, error) { return []string{"Packing", "Ship"}, nil }
+	a := &agent{cfg: Config{WindowsBackend: "spooler"}, log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	bs := a.spoolBackends(context.Background())
+	if len(bs) != 2 || profileOf(bs[0]).Driver != printer.DriverWinSpool {
+		t.Fatalf("unexpected backends: %v", bs)
 	}
 }
-func TestMandatoryWindowsQueue(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("Windows queue")
-	}
+
+func TestLegacyWindowsQueuesAreIgnored(t *testing.T) {
 	var cfg Config
-	if err := json.Unmarshal([]byte(`{"local_queue":false,"windows_queues":[{"name":"Test"}]}`), &cfg); err != nil {
+	if err := json.Unmarshal([]byte(`{"windows_backend":"spooler","windows_queues":[{"name":"Test"}]}`), &cfg); err != nil {
 		t.Fatal(err)
 	}
-	if err := cfg.validateBackend("windows"); err != nil || cfg.WindowsBackend != "spooler" {
-		t.Fatalf("legacy config: %v %q", err, cfg.WindowsBackend)
+	if err := cfg.validateBackend("windows"); err != nil {
+		t.Fatal(err)
 	}
 	saved, _ := json.Marshal(cfg)
-	if bytes.Contains(saved, []byte("local_queue")) {
-		t.Fatal("legacy local_queue flag persisted")
-	}
-
-	busy, err := net.Listen("tcp", ":0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer busy.Close()
-	port := busy.Addr().(*net.TCPAddr).Port
-	old := submitWindows
-	submitWindows = func(context.Context, string, string, []byte) agentapi.SpoolResult {
-		t.Error("handshake submitted a job")
-		return agentapi.SpoolResult{}
-	}
-	defer func() { submitWindows = old }()
-	a := &agent{
-		cfgPath: filepath.Join(t.TempDir(), "agent.json"), cfg: Config{ServerURL: "http://localhost", AgentID: "pc", Token: "token", PollSecs: 1,
-			BasePort: port, WindowsQueues: []windowsQueue{{Name: "Test"}}},
-		log: quiet,
-		cli: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
-			return jsonResp(http.StatusOK, struct{}{}), nil
-		})},
-	}
-	// This test constructs the agent on non-Windows hosts. Apply the same
-	// queue defaults that newAgent would use on Windows.
-	if err := a.cfg.validateBackend("windows"); err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() { defer close(done); a.Run(ctx) }()
-	defer func() { cancel(); <-done }()
-	waitFor(t, "outbound registration", func() bool { return a.Snapshot().LastRegister != nil })
-	printers := a.Snapshot().Printers
-	if len(printers) != 1 || printers[0].Port != 0 {
-		t.Fatalf("unexpected listeners: %+v", printers)
+	if bytes.Contains(saved, []byte("windows_queues")) {
+		t.Fatal("legacy queue field persisted")
 	}
 }
 
@@ -179,7 +123,10 @@ func TestSharedZPLFilter(t *testing.T) {
 }
 
 func TestSpoolTransferTimeout(t *testing.T) {
-	cfg := Config{WindowsQueues: []windowsQueue{{Name: "test"}}}
+	oldQueues := listInstalledQueues
+	t.Cleanup(func() { listInstalledQueues = oldQueues })
+	listInstalledQueues = func() ([]string, error) { return []string{"Test"}, nil }
+	cfg := Config{WindowsBackend: "spooler"}
 	if err := cfg.validateBackend("windows"); err != nil || cfg.SpoolTransferTimeoutSeconds != 60 {
 		t.Fatalf("default transfer timeout: %v, %d", err, cfg.SpoolTransferTimeoutSeconds)
 	}
@@ -194,7 +141,8 @@ func TestSpoolTransferTimeout(t *testing.T) {
 			cfg.SpoolTransferTimeoutSeconds = 20
 			cfg.Token = "secret"
 			a := &agent{cfg: cfg, log: quiet, registered: true}
-			b := a.spoolBackends()[0].(*spoolBackend)
+			b := a.spoolBackends(context.Background())[0].(*spoolBackend)
+			b.q.Format = printer.FormatZPL
 			p := &localPrinter{Printer: agentapi.Printer{PrinterID: "pc-test"}}
 			submitted := false
 			b.submit = func(ctx context.Context, queue, id string, data []byte) agentapi.SpoolResult {

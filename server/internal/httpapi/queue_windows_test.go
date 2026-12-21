@@ -17,8 +17,8 @@ import (
 	"github.com/kucial/cloud-print-service/server/internal/job"
 )
 
-// Use a real agent executable against an isolated HTTP server. Both queue names
-// are fictitious and dispatch is paused before the agent registers.
+// Use a real agent executable against an isolated HTTP server. Dispatch is paused
+// before the agent registers, and Windows printer discovery supplies the inventory.
 func TestWindowsOutboundProcess(t *testing.T) {
 	exe := os.Getenv("CPS_TEST_QUEUE_AGENT")
 	if exe == "" {
@@ -43,7 +43,7 @@ func TestWindowsOutboundProcess(t *testing.T) {
 		h.ServeHTTP(w, r)
 	}))
 	defer ts.Close()
-	cfg := map[string]any{"agent_id": "pc", "server_url": ts.URL, "token": key, "poll_seconds": 1, "windows_queues": []map[string]string{{"name": "CPS fictitious A", "format": "epl"}, {"name": "CPS fictitious B", "format": "epl"}}}
+	cfg := map[string]any{"agent_id": "pc", "server_url": ts.URL, "token": key, "poll_seconds": 1, "windows_backend": "spooler"}
 	body, _ := json.Marshal(cfg)
 	path := filepath.Join(t.TempDir(), "config.json")
 	if err := os.WriteFile(path, body, 0600); err != nil {
@@ -76,8 +76,8 @@ func TestWindowsOutboundProcess(t *testing.T) {
 	stop := start()
 	wait(func() bool { mu.Lock(); defer mu.Unlock(); return beats >= 1 })
 	ag, ok := s.agents.Get("pc")
-	if !ok || len(ag.Printers) != 2 {
-		t.Fatal(ag)
+	if !ok || len(ag.Printers) == 0 {
+		t.Skip("no Windows physical printers discovered")
 	}
 	var ids []string
 	for _, p := range ag.Printers {
@@ -85,7 +85,11 @@ func TestWindowsOutboundProcess(t *testing.T) {
 		if pr.Spec().Port != 0 {
 			t.Fatal("inbound listener advertised")
 		}
-		j, _, err := svc.Submit(ctx, job.SubmitRequest{ClientID: "erp", PrinterID: p, ExternalID: p, Format: "epl", Payload: []byte("N\nP1\n")})
+		format := "zpl"
+		if len(pr.Spec().Formats) > 0 {
+			format = string(pr.Spec().Formats[0])
+		}
+		j, _, err := svc.Submit(ctx, job.SubmitRequest{ClientID: "erp", PrinterID: p, ExternalID: p, Format: format, Payload: []byte("^XA^XZ")})
 		if err != nil {
 			t.Fatal(err)
 		}

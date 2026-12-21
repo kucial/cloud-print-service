@@ -347,10 +347,8 @@ mode and tells printers apart by the
 printer's USB device id (maker, model, command set): a Zebra is confirmed with `~HI`, a
 receipt printer (ESC/POS) and an office printer (PCL/PostScript) are asked in their own
 language. Each appears on the server with its driver, kind and formats. Host-based
-inkjets that need a vendor driver to render pages cannot be served. On Windows the agent
-always stores jobs in a local queue first, then dispatches through the selected backend:
-Windows Print Spooler queues (`spooler`, the default) or direct USB (`direct_usb`, as on
-Linux). Both are described below.
+inkjets that need a vendor driver to render pages cannot be served. Every agent platform stores jobs in a local queue first, then dispatches through its selected
+backend. Windows spooler and direct USB use the same physical-printer selection model.
 
 On the server side, each agent needs a one-time enrollment token. In the panel, **Agents →
 Enroll agent** makes one and shows the command for each kind of host; or with `cpsctl`:
@@ -379,190 +377,28 @@ same printer.
 
 ### Windows: local queue and backend
 
-The Windows agent always saves each document in a persistent local SQLite queue before
-dispatch, then executes it through `windows_backend`:
+Every cps-agent platform saves each document in a persistent local SQLite queue before dispatch.
+Windows keeps spooler route names private to the agent and presents physical printer models during setup.
 
-- `spooler` (the default when `windows_queues` is present): submit the complete RAW job to
-  a named Windows Print Spooler queue. The agent never opens the USB device directly and
-  never reports `printed`; `spooled` means Windows accepted the job and returned a job ID.
-- `direct_usb`: write directly to the discovered USB printer, as the Linux agent does.
-  No Windows queues are required (leftover `windows_queues` are ignored). A complete write
-  followed by a fresh `printing -> idle` status confirms `printed`; without that evidence
-  the job ends `sent_unknown`.
+- `spooler` discovers installed physical printers and submits complete RAW jobs through their private spooler routes. The backend never reports `printed`.
+- `direct_usb` discovers USB printers and writes directly to the selected device. A complete write followed by fresh `printing -> idle` status can report `printed`.
 
-`windows_backend` is `spooler` or `direct_usb`. Omitting it is valid only when
-`windows_queues` is configured (it selects `spooler`); an omitted backend with no queues,
-`spooler` with no queues, and unknown values are rejected before enrollment. The legacy
-`local_queue` field is ignored. Upgrade the server first and drain pending jobs. Switching
-backend or queue names changes the registered printers; update business applications to
-use the new IDs.
+On Windows, omitting `windows_backend` defaults to `spooler`. The optional `printers` list selects physical printers to register. An empty list registers all discovered printers. Configure paper size and DPI in the server printer profile when needed. Existing `windows_queues` fields are ignored by JSON decoding and have no effect.
 
-A complete spooler example is in
-[`examples/agent-windows-spooler.example.json`](../examples/agent-windows-spooler.example.json); a direct
-USB example is in
-[`examples/agent-windows-direct-usb.example.json`](../examples/agent-windows-direct-usb.example.json).
-For a service, copy it to `%ProgramData%\cps-agent\agent.json` before the first
-`-enroll` or `-install`. For `spooler`, the agent validates that at least one queue is
-configured before it will enroll. Replace the example IDs, server URL and queue names
-with the exact names installed in Windows, and remove any unused queue entry. When
-updating an existing installation, merge the backend and queue settings into its
-`agent.json`, keeping `server_url`, `agent_id`, `site`, and `token`. The Windows desktop
-setup window discovers installed spooler queues and preselects matching queues when the
-configuration has no queue list. If Windows cannot expose a USB model or no queue name
-matches, it shows the installed queues so you can choose them manually. It preserves an
-existing `direct_usb` backend and shows that USB printers are discovered automatically.
-To switch an existing installation
-between `spooler` and `direct_usb`, edit `windows_backend` in `agent.json` first, then
-restart the desktop app or service. An explicit queue list is never replaced by automatic
-discovery.
-
-```json
-{
-  "server_url": "http://10.0.3.10:8080",
-  "agent_id": "win7-pack01",
-  "site": "wh1",
-  "poll_seconds": 15,
-  "windows_backend": "spooler",
-  "windows_queues": [
-    {"name": "Packing Zebra", "format": "zpl+epl", "media_width_mm": 60, "media_height_mm": 40, "dpi": 203},
-    {"name": "Legacy Labels", "format": "epl"}
-  ],
-  "spool_timeout_seconds": 5,
-  "spool_transfer_timeout_seconds": 60
-}
-```
-
-For `direct_usb`, omit `windows_queues` and set `"windows_backend": "direct_usb"`:
-
-```json
-{
-  "server_url": "http://10.0.3.10:8080",
-  "agent_id": "win7-pack01",
-  "site": "wh1",
-  "poll_seconds": 15,
-  "windows_backend": "direct_usb"
-}
-```
-
-- **Spooler backend:** select 1–32 queues visible to the account running the agent. The
-  service normally runs as LocalSystem and may see different queues from your desktop.
-  Configured queues register immediately. The worker checks the exact installed name and
-  opens the queue under that account when submitting each job.
-- Choose the printer's native RAW language. Supported values are `zpl` (default),
-  `epl` (including EPL2), `escpos`, `pcl`, `postscript` and `pdf`. Use PDF only
-  when the printer accepts PDF directly. Windows driver rendering is unavailable
-  in RAW mode. For EPL send `format=epl` on the raw endpoint or use `format` and
-  `payload_base64` in JSON. No printer language setting is changed.
-- Use `zpl+epl` only for devices that accept both languages. Each document still
-  uses one format. The admin test prefers ZPL and respects the optional pair
-  `media_width_mm` and `media_height_mm` and the declared `dpi`. An EPL-only
-  queue receives one short EPL test label. Direct USB printers advertise the formats
-  their discovered profile supports; a dedicated USB Zebra accepts full ZPL.
-- **Direct USB backend:** the agent discovers printers on USB using the same maker,
-  model and command-set rules as Linux and rescans while running. Printers appear with
-  the agent's ID and their USB identity. A missing or unplugged printer leaves its
-  queued jobs waiting; plugging it back resumes dispatch.
-- Each document can contain up to 32 MiB, including a multi-label batch. The agent
-  dispatches one job per printer at a time and runs up to four spooler workers.
-  `spool_timeout_seconds` limits the Windows spooler worker (1–60 seconds, default 5).
-  Direct USB allows 60 seconds to write and up to 10 seconds to confirm completion.
-  The agent allows 20 seconds for each outbound HTTP request. The legacy
-  `spool_transfer_timeout_seconds` setting has no effect on these requests.
-- Windows agents connect to the server using the enrolled credential. Use HTTPS
-  for enrollment, registration and queue synchronization to protect credentials
-  and documents. Limit submission to trusted clients. On the spooler backend the agent
-  rejects common ZPL control and host commands, including stored-format recall (`^XF`),
-  for shared Windows queues; send self-contained labels. The check can reject
-  command-like binary data and does not validate every printer language program.
-  Direct USB uses the same format rules as a dedicated Linux USB printer.
-- A busy or missing queue defers dispatch. Restore the queue or cancel the waiting
-  job. The agent rejects incompatible documents before storage. Once the server
-  grants dispatch, a lost acknowledgement or interrupted helper leaves the outcome
-  uncertain. CPS never grants the same job a second time.
-- While a job waits in `queued`, `agent_queued` or `cancel_pending`, you can cancel it
-  before dispatch. Once bytes have reached Windows or the printer, manage the specific
-  job in Windows or at the device; CPS sends no device-wide cancellation through the
-  spooler.
-- **Spooler results:** **`spooled`** means Windows returned a job ID, accepted the full
-  byte count and completed submission; `spooler_job_id` identifies the job within that
-  queue. Physical output remains unknown, and this backend never reports `printed`.
-  **`failed`** indicates a rejected submission before acceptance.
-- **Direct USB results:** **`printed`** means the complete document was written and the
-  printer then reported a fresh `printing -> idle` transition. Printers without a reliable
-  status channel (for example ESC/POS or ESC/P-R) or with an idle-only response end
-  **`sent_unknown`**, even after a complete write. An open failure before any bytes are
-  written ends **`failed`**; a partial write or status timeout ends **`sent_unknown`**.
-- If the state is `sent_unknown` or `submission_uncertain` is true, the Windows queue or
-  printer may still produce output. Check output before resubmitting. CPS never
-  automatically replays an uncertain submission, including after a restart.
-
-### Windows: desktop app
-
-1. Copy `cps-agent-gui.exe` from the Windows archive to the PC and double-click it. The
-   native Windows setup window opens; no browser is required.
-2. Enter the server address (`http://<server>:8080`), the token, and the site. The agent
-   ID defaults to the PC name; use the `--id` you gave `cpsctl agent enroll`.
-   **Connect** checks the token against the server right away and shows the reason if
-   it is refused.
-3. For `spooler`, select the discovered Windows queues. If the configured queue list is
-   explicit, those exact queues remain available even when USB model matching is
-   inconclusive. For `direct_usb`, set `windows_backend` to `direct_usb` in
-   `%ProgramData%\cps-agent\agent.json` before launching the GUI and leave
-   `windows_queues` empty. The native window preserves that backend and reports that USB
-   printers are discovered automatically.
-4. Click **Save settings**. Changing the server address or the agent ID asks for a new
-   token, because the credential belongs to both. The agent restarts when you save.
-5. The tray icon turns green once the agent is connected. Left-click it for the setup or
-   status window; right-click for **Start at login** and **Quit**.
-
-Grey means not set up, amber means no printer available, and red means the server cannot be reached. Config and log are in the
-same place as for the service (table below). If the service is installed, the desktop
-app stays idle and says so; remove the service first to switch.
-
-### Windows: interactive CLI setup
-
-For a terminal-based setup, run:
-
-```powershell
-cps-agent.exe -setup -config "$env:ProgramData\cps-agent\agent.json"
-```
-
-The command prompts for the server, site, agent ID, backend and enrollment token. It
-shows discovered printer models and maps each selected printer to its Windows spooler
-queue, then asks for the native format of newly discovered printers. When starting from
-the spooler example, the sample queue names are replaced by the installed queues found
-during this explicit setup. Enter printer numbers separated by commas, or press Enter to select all. For
-`direct_usb`, it displays the discovered USB printers and writes no `windows_queues`.
-Pass `-enroll <token>` to provide the token non-interactively while keeping the other
-prompts. Add `-install` after setup to install the configured agent as a Windows service.
-Without `-setup`, the CLI and service keep using the existing configuration and never
-change queue selection during startup.
+The Windows desktop and CLI setup show physical printer models and let the operator select which printers connect to the server. Spooler route names are hidden. If a physical printer cannot be matched to a usable route, it remains unavailable until setup is completed.
 
 ### Windows: service
 
-1. Copy `cps-agent.exe` to the PC, e.g. `C:\Program Files\cps-agent\`.
-2. Copy [`examples/agent-windows-spooler.example.json`](../examples/agent-windows-spooler.example.json) to
-   `%ProgramData%\cps-agent\agent.json` and set `server_url`, `agent_id`, `site`,
-   `windows_backend`, and, for `spooler`, the exact installed `windows_queues`.
+1. Copy `cps-agent.exe` to the PC, for example `C:\Program Files\cps-agent\`.
+2. Copy [`examples/agent-windows-spooler.example.json`](../examples/agent-windows-spooler.example.json) to `%ProgramData%\cps-agent\agent.json` and set `server_url`, `agent_id`, `site`, and `windows_backend`.
 3. Open a **Command Prompt as Administrator** in the agent folder and enroll:
 
    ```bat
    cps-agent.exe -enroll "<token>" -id win7-pack01 -site wh1 -install
    ```
 
-   Use the same agent ID and site you used to issue the token. Enrollment saves the credential in `agent.json`. The service starts with Windows and requires only outbound access to CPS.
-4. Check for `win7-pack01-win-<hash>` (spooler) or `win7-pack01-<USB identity>` (direct USB) in the panel. `cpsctl agent list` shows the agent and its last heartbeat.
-
-| | |
-|---|---|
-| config and credential | `%ProgramData%\cps-agent\agent.json` (readable by SYSTEM, Administrators and the enrolling user only) |
-| log | `%ProgramData%\cps-agent\agent.log` |
-| remove | `cps-agent.exe -uninstall` (Administrator) |
-| re-enroll (new server, or its database was lost) | `cps-agent.exe -server http://<server>:8080 -enroll <new-token> -install` (Administrator; updates and restarts the existing service in place) |
-
-To try the agent before installing the service, leave out `-install`: it runs in the
-window and logs there. Windows may show a SmartScreen warning because the executable is
-not code-signed yet ("More info → Run anyway").
+   Enrollment saves the credential. The service starts with Windows and requires outbound access to CPS.
+4. Check the selected physical printers in the panel. `cpsctl agent list` shows the agent and its last heartbeat.
 
 ### Linux
 
@@ -689,7 +525,7 @@ libusb (`brew install libusb`, then `go build -tags usb_libusb ./agent/cmd/cps-a
 | Printer stays *not usable*, state `unknown` | the printer does not answer status queries | set it to ZPL mode; run `cpsctl diag <printer-id>` |
 | Agent logs `no local printers found` | no USB printer seen, a Zebra not in ZPL mode, or a printer whose device id does not say what it is | check the USB cable and driver; the log line names any printer that did not identify itself, with its device id |
 | Agent registered, printer *not usable* | heartbeats stopped, queue sync failed, or no USB printer found in `direct_usb` mode | `cpsctl agent list` for the last heartbeat; check the server URL and outbound connectivity on Windows, and check the agent log for backend startup errors |
-| Agent will not start or enroll: `windows_backend` error | omitted backend with no `windows_queues`, unknown backend, or `spooler` with no queues | set `windows_backend` to `spooler` or `direct_usb`; `spooler` needs 1–32 queues, `direct_usb` needs none |
+| Agent will not start or enroll: `windows_backend` error | unknown backend or no discovered physical printer | set `windows_backend` to `spooler` or `direct_usb` and select a discovered printer |
 | Agent gets 401 | its credential was revoked, or the server's database was replaced or lost (e.g. `store_driver: "memory"` restart) | in the desktop app, click **Re-enroll…** or **Reset credential** on the 401 banner; for the CLI/service, re-enroll with a new token |
 | Server will not start: `cannot open the data store` | `data_path` is not writable by the server's user | fix the directory's owner, or point `data_path` / `CPS_DATA_PATH` elsewhere |
 | Labels print shifted or clipped | the printer's offset or calibration | print `cpsctl test <printer-id>`; adjust *label top* / *left shift* in the panel's Edit tab, or calibrate |
@@ -702,6 +538,6 @@ libusb (`brew install libusb`, then `go build -tags usb_libusb ./agent/cmd/cps-a
 Day-to-day operations are in [RUNBOOK.md](RUNBOOK.md).
 
 
-## Outbound Windows local queue
+## Outbound agent local queue
 
-The Windows agent always uses a persistent local queue before dispatching through the configured backend (`spooler` or `direct_usb`). All Windows printers share one outbound HTTP(S) connection to the configured server port. No inbound TCP 19100 listener is needed on Windows. See [agent queue setup and cancellation](AGENT-QUEUE.md) for buffering, cancellation and recovery.
+Every agent uses a persistent local queue before dispatching through its configured backend. Agent-managed printers use one outbound HTTP(S) connection to the server and no inbound printer listener. See [agent queue setup and cancellation](AGENT-QUEUE.md) for buffering, cancellation and recovery.

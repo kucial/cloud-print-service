@@ -6,8 +6,6 @@ import (
 	"io"
 	"strconv"
 	"strings"
-
-	"github.com/kucial/cloud-print-service/pkg/printer"
 )
 
 type setupQueueChoice struct {
@@ -40,53 +38,37 @@ func interactiveSetup(cfg Config, in io.Reader, out io.Writer, discoveredQueues,
 	}
 	cfg.WindowsBackend = backend
 	if backend == "direct_usb" {
-		cfg.WindowsQueues = nil
-		if len(discoveredUSB) > 0 {
-			fmt.Fprintln(out, "Discovered USB printers:")
-			for _, choice := range discoveredUSB {
-				fmt.Fprintf(out, "  - %s\n", choice.Display)
-			}
-		}
+		cfg.Printers = selectPrinters(r, out, discoveredUSB)
 		token, err := setupToken(r, out, cfg, suppliedToken)
 		return cfg, token, err
 	}
 
-	choices := make([]setupQueueChoice, 0, len(cfg.WindowsQueues))
+	choices := make([]setupQueueChoice, 0, len(discoveredQueues))
 	if len(discoveredQueues) > 0 {
 		for _, choice := range discoveredQueues {
 			if choice.Queue = strings.TrimSpace(choice.Queue); choice.Queue != "" {
 				if choice.Display = strings.TrimSpace(choice.Display); choice.Display == "" {
-					choice.Display = choice.Queue
+					choice.Display = "Windows printer"
 				}
 				choices = append(choices, choice)
-			}
-		}
-	} else if len(cfg.WindowsQueues) > 0 {
-		for _, q := range cfg.WindowsQueues {
-			if name := strings.TrimSpace(q.Name); name != "" {
-				choices = append(choices, setupQueueChoice{Display: name, Queue: name})
 			}
 		}
 	} else {
 		for _, choice := range discoveredQueues {
 			if choice.Queue = strings.TrimSpace(choice.Queue); choice.Queue != "" {
 				if choice.Display = strings.TrimSpace(choice.Display); choice.Display == "" {
-					choice.Display = choice.Queue
+					choice.Display = "Windows printer"
 				}
 				choices = append(choices, choice)
 			}
 		}
 	}
 	if len(choices) == 0 {
-		return cfg, "", fmt.Errorf("no Windows print queues were discovered")
+		return cfg, "", fmt.Errorf("no Windows printers were discovered")
 	}
 	fmt.Fprintln(out, "Discovered printers:")
 	for i, choice := range choices {
-		if choice.Display == choice.Queue {
-			fmt.Fprintf(out, "  %d. %s\n", i+1, choice.Display)
-		} else {
-			fmt.Fprintf(out, "  %d. %s (Windows queue: %s)\n", i+1, choice.Display, choice.Queue)
-		}
+		fmt.Fprintf(out, "  %d. %s\n", i+1, choice.Display)
 	}
 	selection, err := promptValue(r, out, "Printer numbers (comma-separated, default all)", "")
 	if err != nil {
@@ -96,34 +78,35 @@ func interactiveSetup(cfg Config, in io.Reader, out io.Writer, discoveredQueues,
 	if err != nil {
 		return cfg, "", err
 	}
-	existing := make(map[string]windowsQueue, len(cfg.WindowsQueues))
-	for _, q := range cfg.WindowsQueues {
-		existing[strings.ToLower(strings.TrimSpace(q.Name))] = q
-	}
-	cfg.WindowsQueues = make([]windowsQueue, 0, len(indexes))
+	cfg.Printers = make([]string, 0, len(indexes))
 	for _, index := range indexes {
-		q := existing[strings.ToLower(choices[index].Queue)]
-		if q.Name == "" {
-			q = windowsQueue{Name: choices[index].Queue, Format: dualLabel}
-			format, promptErr := promptChoice(r, out, "Native format for "+choices[index].Display, string(q.Format), setupFormats)
-			if promptErr != nil {
-				return cfg, "", promptErr
-			}
-			q.Format = printer.Format(format)
-		}
-		q.Name = choices[index].Queue
-		if q.Format == "" {
-			q.Format = dualLabel
-		}
-		cfg.WindowsQueues = append(cfg.WindowsQueues, q)
+		cfg.Printers = append(cfg.Printers, choices[index].Queue)
 	}
 	token, err := setupToken(r, out, cfg, suppliedToken)
 	return cfg, token, err
 }
 
-var setupFormats = []string{
-	string(printer.FormatZPL), string(printer.FormatEPL), string(dualLabel),
-	string(printer.FormatESCPOS), string(printer.FormatPCL), string(printer.FormatPostScript), string(printer.FormatPDF),
+func selectPrinters(r *bufio.Reader, out io.Writer, choices []setupQueueChoice) []string {
+	if len(choices) == 0 {
+		return nil
+	}
+	fmt.Fprintln(out, "Discovered printers:")
+	for i, choice := range choices {
+		fmt.Fprintf(out, "  %d. %s\n", i+1, choice.Display)
+	}
+	selection, err := promptValue(r, out, "Printer numbers (comma-separated, default all)", "")
+	if err != nil {
+		return nil
+	}
+	indexes, err := parseQueueSelection(selection, len(choices))
+	if err != nil {
+		return nil
+	}
+	outIDs := make([]string, 0, len(indexes))
+	for _, i := range indexes {
+		outIDs = append(outIDs, choices[i].Queue)
+	}
+	return outIDs
 }
 
 func setupToken(r *bufio.Reader, out io.Writer, cfg Config, supplied string) (string, error) {

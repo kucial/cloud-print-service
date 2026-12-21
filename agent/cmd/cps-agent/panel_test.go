@@ -173,7 +173,7 @@ func TestApplyDuringRunnerStartup(t *testing.T) {
 	rl := &runnerLog{}
 	starting, resume := make(chan struct{}), make(chan struct{})
 	s.newRunner = func(cfg Config) (runner, error) {
-		if len(cfg.WindowsQueues) == 0 {
+		if cfg.WindowsBackend == "" {
 			close(starting)
 			<-resume
 		}
@@ -185,7 +185,7 @@ func TestApplyDuringRunnerStartup(t *testing.T) {
 	defer func() { cancel(); <-done }()
 	<-starting
 
-	cfg.WindowsQueues = []windowsQueue{{Name: "Test"}}
+	cfg.WindowsBackend = "spooler"
 	applied := make(chan error, 1)
 	go func() { applied <- s.Apply(cfg) }()
 	select {
@@ -199,7 +199,7 @@ func TestApplyDuringRunnerStartup(t *testing.T) {
 		t.Fatal(err)
 	}
 	eventually(t, "spooler runner", func() bool {
-		return rl.count() == 2 && len(rl.last().cfg.WindowsQueues) == 1 && rl.running.Load() == 1
+		return rl.count() == 2 && rl.last().cfg.WindowsBackend == "spooler" && rl.running.Load() == 1
 	})
 }
 
@@ -314,9 +314,6 @@ func TestPanelSetupEnrollsAndNeverShowsTheCredential(t *testing.T) {
 	env := newPanelEnv(t)
 	form := func(token string) string {
 		fields := map[string]any{"server_url": env.server.URL + "/", "token": token, "site": "wh1", "agent_id": "pc7"}
-		if runtime.GOOS == "windows" {
-			fields["windows_queues"] = []windowsQueue{{Name: "Test"}}
-		}
 		b, _ := json.Marshal(fields)
 		return string(b)
 	}
@@ -359,9 +356,6 @@ func TestPanelSettings(t *testing.T) {
 	env := newPanelEnv(t)
 	_ = env.sup.Apply(Config{ServerURL: env.server.URL, AgentID: "pc7", Site: "wh1", Token: "agt_old"})
 	post := func(fields map[string]any) *httptest.ResponseRecorder {
-		if runtime.GOOS == "windows" {
-			fields["windows_queues"] = []windowsQueue{{Name: "Test"}}
-		}
 		b, _ := json.Marshal(fields)
 		return env.do("POST", "/api/config", string(b), nil)
 	}
@@ -446,7 +440,7 @@ func TestAgentUnauthorizedSetsAuthErrorPhase(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(&logs, nil))
 	cfg := Config{ServerURL: srv.URL, AgentID: "pc7", Token: "agt_lost"}
 	if runtime.GOOS == "windows" {
-		cfg.WindowsQueues = []windowsQueue{{Name: "Test"}}
+		cfg.WindowsBackend = "spooler"
 	}
 	a, err := newAgent(cfg, "", log)
 	if err != nil {

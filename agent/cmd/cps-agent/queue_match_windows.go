@@ -48,7 +48,7 @@ func interactiveQueueChoices() []setupQueueChoice {
 	}
 	choices := make([]setupQueueChoice, 0, len(queues))
 	for _, queue := range queues {
-		display := queue
+		display := "Windows printer"
 		for _, model := range models {
 			if queueMatchesModel(queue, model) {
 				display = model
@@ -80,7 +80,7 @@ func interactiveUSBChoices() []setupQueueChoice {
 			display = device.Key
 		}
 		if display != "" {
-			choices = append(choices, setupQueueChoice{Display: display})
+			choices = append(choices, setupQueueChoice{Display: display, Queue: device.Key})
 		}
 	}
 	return choices

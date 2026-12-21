@@ -165,13 +165,6 @@ func main() {
 		}
 		setupChanged = true
 	}
-	if runtime.GOOS == "windows" && enrollToken != "" && cfg.WindowsBackend == "" && len(cfg.WindowsQueues) == 0 {
-		names := autoDiscoveredQueueNames()
-		cfg.WindowsBackend = "spooler"
-		for _, name := range names {
-			cfg.WindowsQueues = append(cfg.WindowsQueues, windowsQueue{Name: name, Format: dualLabel})
-		}
-	}
 	if err := cfg.validateBackend(runtime.GOOS); err != nil {
 		log.Error("invalid Windows printing configuration", "err", err)
 		exit(1)

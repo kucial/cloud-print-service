@@ -69,10 +69,10 @@ That is the failure this service is built to prevent, so investigate before cont
 
 - `spooled` means Windows returned a job ID and accepted the full document. Physical
   output is still unknown, and the spooler backend never reports `printed`. Check the
-  queue and the paper tray.
+  physical printer and paper tray.
 - `failed` before submission is safe to investigate; `sent_unknown` or
-  `submission_uncertain: true` may still produce output. Check the Windows queue and
-  physical output before resubmitting.
+  `submission_uncertain: true` may still produce output. Check the physical printer and
+  output before resubmitting.
 
 ### Windows direct USB jobs show `sent_unknown`, `failed` or never dispatch
 
@@ -85,8 +85,7 @@ That is the failure this service is built to prevent, so investigate before cont
   `direct_usb` backend rescans USB devices while running. Its queued jobs wait until the
   printer is discovered again.
 - If the agent refuses to start or enroll with a `windows_backend` error, set
-  `windows_backend` to `spooler` (which requires 1–32 `windows_queues`) or `direct_usb`
-  (which requires none).
+  `windows_backend` to `spooler` or `direct_usb`. Both modes discover printers automatically.
 
 ### The printer shows `sent_unknown`
 
@@ -132,7 +131,7 @@ two.
   `MARKED_FOR_DELETE`.
 - **Windows desktop GUI agents:** Quit from the tray icon, replace `cps-agent-gui.exe`, and
   start it again.
-- Switching a Windows agent between `spooler` and `direct_usb`, or changing queue names or
+- Switching a Windows agent between `spooler` and `direct_usb`, or changing physical-printer selections or
   IDs, changes the registered printers. Drain pending jobs first, then update applications
   to use the new printer IDs.
 

@@ -172,27 +172,23 @@ func (p *localPrinter) query(ctx context.Context, cmd string) (string, error) {
 // Run starts everything and blocks until ctx is cancelled.
 func (a *agent) Run(ctx context.Context) {
 	a.ctx = ctx
-	if runtime.GOOS == "windows" {
-		q, err := openLocal(a.cfgPath, a.cfg)
-		if err != nil {
-			a.log.Error("open local queue", "err", err)
-			a.setStatus(phaseError, err)
-			return
-		}
-		a.local = q
-		defer q.db.Close()
-		// Resume receipts and cancellations even if a USB device is absent
-		// at startup. A later rescan attaches it to the same queue worker.
-		ids, err := q.unfinishedPrinters(ctx)
-		if err != nil {
-			a.setStatus(phaseError, err)
-			a.log.Error("read local queue", "err", err)
-			return
-		}
-		a.queueStarted = map[string]bool{}
-		for _, id := range ids {
-			a.startQueueWorker(ctx, id)
-		}
+	q, err := openLocal(a.cfgPath, a.cfg)
+	if err != nil {
+		a.log.Error("open local queue", "err", err)
+		a.setStatus(phaseError, err)
+		return
+	}
+	a.local = q
+	defer q.db.Close()
+	ids, err := q.unfinishedPrinters(ctx)
+	if err != nil {
+		a.setStatus(phaseError, err)
+		a.log.Error("read local queue", "err", err)
+		return
+	}
+	a.queueStarted = map[string]bool{}
+	for _, id := range ids {
+		a.startQueueWorker(ctx, id)
 	}
 	a.setStatus(phaseStarting, nil)
 	a.mu.Lock()
@@ -274,6 +270,9 @@ func (a *agent) addBackend(ctx context.Context, b Backend) bool {
 		key = k.Key()
 	}
 	id := fmt.Sprintf("%s-%s", a.cfg.AgentID, key)
+	if len(a.cfg.Printers) > 0 && !configuredPrinter(a.cfg.Printers, b.Name(), id, key) {
+		return false
+	}
 
 	a.mu.RLock()
 	_, exists := a.printers[id]
@@ -361,6 +360,20 @@ func (a *agent) addBackend(ctx context.Context, b Backend) bool {
 	a.acceptWG.Add(1)
 	go a.acceptLoop(ctx, p)
 	return true
+}
+
+func configuredPrinter(selectors []string, backend, id, key string) bool {
+	backend = strings.ToLower(strings.TrimSpace(backend))
+	route := strings.TrimPrefix(backend, "winspool/")
+	id = strings.ToLower(strings.TrimSpace(id))
+	key = strings.ToLower(strings.TrimSpace(key))
+	for _, raw := range selectors {
+		s := strings.ToLower(strings.TrimSpace(raw))
+		if s == backend || s == route || s == id || s == key {
+			return true
+		}
+	}
+	return false
 }
 
 // Only discovery runs in the worker. The registration loop owns listener
@@ -653,7 +666,7 @@ func (a *agent) registerAndHeartbeat(ctx context.Context) {
 
 	var scan <-chan []Backend
 	var rescanC <-chan time.Time
-	if usbRescanInterval > 0 && (a.local == nil || a.cfg.WindowsBackend == "direct_usb") {
+	if usbRescanInterval > 0 && (runtime.GOOS != "windows" || a.cfg.WindowsBackend == "direct_usb") {
 		rt := time.NewTicker(usbRescanInterval)
 		defer rt.Stop()
 		rescanC = rt.C

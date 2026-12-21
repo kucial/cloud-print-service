@@ -40,7 +40,50 @@ type tcpShare struct {
 	mu sync.Mutex
 	// Each printer gets one control connection for ^HI/^HS and one for data, mirroring
 	// the network driver: replies interleave, so mixing them corrupts both.
-	ctl net.Conn
+	ctl       net.Conn
+	queueSlot sync.Mutex
+}
+
+func (s *tcpShare) acceptsFormat(format string) bool {
+	for _, f := range s.profile.Formats {
+		if string(f) == format {
+			return true
+		}
+	}
+	return false
+}
+func (s *tcpShare) acceptsDocument(format string, _ []byte) bool { return s.acceptsFormat(format) }
+func (s *tcpShare) reserve() bool                                { return s.queueSlot.TryLock() }
+func (s *tcpShare) release()                                     { s.queueSlot.Unlock() }
+func (s *tcpShare) available(ctx context.Context) bool {
+	if _, err := s.Open(ctx); err != nil {
+		return false
+	}
+	return s.Close() == nil
+}
+func (s *tcpShare) submitQueued(ctx context.Context, lp *localPrinter, _ string, _ string, data []byte) queueOutcome {
+	if lp == nil {
+		return queueOutcome{State: "failed"}
+	}
+	lp.lockJob()
+	defer lp.job.Unlock()
+	js, ok := lp.sink.(interface {
+		WriteJob(context.Context, any, []byte) (int, error)
+		EndJob(any)
+	})
+	if !ok {
+		return queueOutcome{State: "failed"}
+	}
+	owner := &struct{}{}
+	n, err := js.WriteJob(ctx, owner, data)
+	js.EndJob(owner)
+	if err != nil && n == 0 {
+		return queueOutcome{State: "failed"}
+	}
+	if err != nil || n != len(data) {
+		return queueOutcome{State: "sent_unknown"}
+	}
+	return queueOutcome{State: "sent_unknown"}
 }
 
 func (s *tcpShare) Name() string             { return fmt.Sprintf("tcp-share/%s:%d", s.host, s.port) }

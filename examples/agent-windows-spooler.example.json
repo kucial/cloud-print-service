@@ -5,19 +5,6 @@
   "poll_seconds": 15,
   "log_level": "info",
   "windows_backend": "spooler",
-  "windows_queues": [
-    {
-      "name": "ZDesigner GK888t",
-      "format": "zpl+epl",
-      "media_width_mm": 60,
-      "media_height_mm": 40,
-      "dpi": 203
-    },
-    {
-      "name": "Legacy Labels",
-      "format": "epl"
-    }
-  ],
   "spool_timeout_seconds": 5,
   "spool_transfer_timeout_seconds": 60
 }

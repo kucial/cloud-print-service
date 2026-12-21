@@ -56,7 +56,7 @@ func TestLocalRecovery(t *testing.T) {
 }
 func TestDualLabelLanguages(t *testing.T) {
 	q := windowsQueue{Name: "dual", Format: dualLabel, WidthMM: 60, HeightMM: 40, DPI: 203}
-	c := Config{WindowsQueues: []windowsQueue{q}}
+	c := Config{WindowsBackend: "spooler"}
 	if err := c.validateBackend("windows"); err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +127,7 @@ func TestOutboundQueueOneConnection(t *testing.T) {
 		json.NewEncoder(w).Encode(out)
 	}))
 	defer ts.Close()
-	c := Config{AgentID: "pc", ServerURL: ts.URL, Token: "fake", WindowsQueues: []windowsQueue{{Name: "Fake", Format: "epl"}}}
+	c := Config{AgentID: "pc", ServerURL: ts.URL, Token: "fake", WindowsBackend: "spooler"}
 	path := filepath.Join(t.TempDir(), "agent.json")
 	a := &agent{cfg: c, cli: ts.Client(), log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	var err error
@@ -137,7 +137,11 @@ func TestOutboundQueueOneConnection(t *testing.T) {
 	}
 	defer a.local.db.Close()
 	n := 0
-	b := a.spoolBackends()[0].(*spoolBackend)
+	oldQueues := listInstalledQueues
+	t.Cleanup(func() { listInstalledQueues = oldQueues })
+	listInstalledQueues = func() ([]string, error) { return []string{"Fake"}, nil }
+	b := a.spoolBackends(context.Background())[0].(*spoolBackend)
+	b.q.Format = "epl"
 	b.timeout = time.Second
 	b.ready = func(context.Context, string) bool { return true }
 	b.submit = func(_ context.Context, name, id string, data []byte) agentapi.SpoolResult {

@@ -13,8 +13,8 @@ import (
 	"github.com/kucial/cloud-print-service/server/internal/observ"
 )
 
-// Agent is an enrolled edge process — typically one per packing PC — that makes local
-// USB printers reachable as loopback TCP endpoints and reports their state.
+// Agent is an enrolled edge process — typically one per packing PC — that reports
+// local printers and synchronizes durable jobs over HTTP.
 //
 // Agents register and push status over HTTP. The server connects back to each
 // printer listener using the credential bound to the winning registry claim.

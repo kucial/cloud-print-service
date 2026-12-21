@@ -3302,7 +3302,7 @@
           },
           "local_queue": {
             "type": "boolean",
-            "description": "Pull jobs into a durable local queue over an outbound agent connection, then dispatch through the configured Windows backend (spooler or direct USB) without an inbound printer listener"
+            "description": "Pull jobs into a durable local queue over an outbound agent connection, then dispatch through the agent backend without an inbound printer listener"
           }
         }
       },
