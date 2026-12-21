@@ -142,30 +142,30 @@ type nativeQueueCheck struct {
 }
 
 type nativePanel struct {
-	panel       *panel
-	config      string
-	hwnd        windows.Handle
-	server      windows.Handle
-	token       windows.Handle
-	site        windows.Handle
-	agent       windows.Handle
-	status      windows.Handle
-	hint        windows.Handle
-	header      windows.Handle
-	headerSub   windows.Handle
-	connect     windows.Handle
-	reset       windows.Handle
-	queues      []nativeQueueCheck
-	resultMu    sync.Mutex
-	result      nativeResult
-	busy        atomic.Bool
-	stopping    atomic.Bool
-	ready       chan struct{}
-	blueBrush   windows.Handle
-	bodyBrush   windows.Handle
-	footerBrush windows.Handle
-	normalFont  windows.Handle
-	titleFont   windows.Handle
+	panel        *panel
+	config       string
+	hwnd         windows.Handle
+	server       windows.Handle
+	token        windows.Handle
+	site         windows.Handle
+	agent        windows.Handle
+	status       windows.Handle
+	hint         windows.Handle
+	header       windows.Handle
+	headerSub    windows.Handle
+	connect      windows.Handle
+	reset        windows.Handle
+	queues       []nativeQueueCheck
+	resultMu     sync.Mutex
+	result       nativeResult
+	busy         atomic.Bool
+	stopping     atomic.Bool
+	ready        chan struct{}
+	blueBrush    windows.Handle
+	bodyBrush    windows.Handle
+	footerBrush  windows.Handle
+	normalFont   windows.Handle
+	titleFont    windows.Handle
 	subtitleFont windows.Handle
 }
 
@@ -177,6 +177,9 @@ func startNativePanel(ctx context.Context, p *panel, configPath string) (func(),
 	go ui.run(ctx)
 	select {
 	case <-ui.ready:
+		if ui.hwnd == 0 {
+			return nil, nil, fmt.Errorf("native settings window could not be created")
+		}
 		return func() { ui.show() }, func() { ui.stop() }, nil
 	case <-time.After(5 * time.Second):
 		return nil, nil, fmt.Errorf("native settings window did not start")
@@ -314,7 +317,9 @@ func nativeWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 			deleteObject.Call(uintptr(ui.footerBrush))
 		}
 		for _, font := range []windows.Handle{ui.normalFont, ui.titleFont, ui.subtitleFont} {
-			if font != 0 { deleteObject.Call(uintptr(font)) }
+			if font != 0 {
+				deleteObject.Call(uintptr(font))
+			}
 		}
 		postQuit.Call(0)
 		return 0
@@ -375,13 +380,19 @@ func (ui *nativePanel) populateFields() {
 
 func (ui *nativePanel) createQueueChecks() {
 	cfg := ui.panel.current()
-	names := autoDiscoveredQueueNames()
-	if len(names) == 0 {
+	if cfg.WindowsBackend == "direct_usb" {
+		setText(ui.hint, "Direct USB mode discovers printers automatically")
+		return
+	}
+	var names []string
+	if len(cfg.WindowsQueues) > 0 {
 		for _, q := range cfg.WindowsQueues {
 			if q.Name != "" {
 				names = append(names, q.Name)
 			}
 		}
+	} else {
+		names = autoDiscoveredQueueNames()
 	}
 	selected := map[string]bool{}
 	for _, q := range cfg.WindowsQueues {
@@ -486,7 +497,14 @@ func (ui *nativePanel) submit() {
 	go func() {
 		cfg := ui.panel.current()
 		before := cfg
-		f := panelConfig{ServerURL: server, Site: site, AgentID: agentID, WindowsBackend: "spooler",
+		backend := cfg.WindowsBackend
+		if backend == "" {
+			backend = "spooler"
+		}
+		if backend == "direct_usb" {
+			queues = nil
+		}
+		f := panelConfig{ServerURL: server, Site: site, AgentID: agentID, WindowsBackend: backend,
 			WindowsQueues: queues, SpoolTimeoutSeconds: cfg.SpoolTimeoutSeconds,
 			SpoolTransferTimeoutSeconds: cfg.SpoolTransferTimeoutSeconds}
 		err := error(nil)

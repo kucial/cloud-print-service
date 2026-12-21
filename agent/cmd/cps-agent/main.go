@@ -14,6 +14,7 @@
 // On Windows, configure windows_backend in agent.json before installing:
 //
 //	cps-agent.exe -enroll "<token>" -id pc7-pack01 -site wh1 -install
+//	cps-agent.exe -setup -config agent.json
 //	cps-agent.exe -uninstall
 package main
 
@@ -53,6 +54,7 @@ func main() {
 		host       = flag.String("host", "", "override the address the server dials (default: config/host)")
 		logLevel   = flag.String("log-level", "", "log level: debug, info, warn, error (default: config/log_level or info)")
 		showVer    = flag.Bool("version", false, "print version and exit")
+		setup      = flag.Bool("setup", false, "interactive setup for server, backend and printers")
 		install    = flag.Bool("install", false, "Windows: install as a service (requires admin)")
 		uninstall  = flag.Bool("uninstall", false, "Windows: remove the service")
 		service    = flag.Bool("service", false, "internal: run under the Windows service manager")
@@ -63,7 +65,7 @@ func main() {
 		fmt.Println("cps-agent", version, runtime.GOOS, runtime.GOARCH)
 		return
 	}
-	if guiMain != nil && *enroll == "" && !*install && !*uninstall && !*service {
+	if guiMain != nil && *enroll == "" && !*setup && !*install && !*uninstall && !*service {
 		os.Exit(guiMain(*configPath))
 	}
 
@@ -114,7 +116,7 @@ func main() {
 	}
 
 	cfg, err := loadConfig(*configPath)
-	if err != nil && (!os.IsNotExist(err) || (*enroll == "" && !*install)) {
+	if err != nil && (!os.IsNotExist(err) || (*enroll == "" && !*install && !*setup)) {
 		log.Error("cannot load config", "err", err, "hint", "run once with -enroll <token> to create it")
 		exit(1)
 	}
@@ -141,28 +143,33 @@ func main() {
 	if *logLevel != "" {
 		cfg.LogLevel = *logLevel
 	}
-	if runtime.GOOS == "windows" && *enroll != "" && cfg.WindowsBackend == "" && len(cfg.WindowsQueues) == 0 {
+	enrollToken := *enroll
+	setupChanged := false
+	if *setup {
+		if runtime.GOOS != "windows" {
+			log.Error("interactive setup is only available on Windows")
+			exit(1)
+		}
+		before := cfg
+		choices := interactiveQueueChoices()
+		usbChoices := interactiveUSBChoices()
+		var setupErr error
+		cfg, enrollToken, setupErr = interactiveSetup(cfg, os.Stdin, os.Stdout, choices, usbChoices, enrollToken)
+		if setupErr != nil {
+			log.Error("interactive setup failed", "err", setupErr)
+			exit(1)
+		}
+		if enrollToken == "" && cfg.Token != "" && (cfg.ServerURL != before.ServerURL || cfg.AgentID != before.AgentID) {
+			log.Error("a new enrollment token is required when changing the server or agent id")
+			exit(1)
+		}
+		setupChanged = true
+	}
+	if runtime.GOOS == "windows" && enrollToken != "" && cfg.WindowsBackend == "" && len(cfg.WindowsQueues) == 0 {
 		names := autoDiscoveredQueueNames()
 		cfg.WindowsBackend = "spooler"
 		for _, name := range names {
 			cfg.WindowsQueues = append(cfg.WindowsQueues, windowsQueue{Name: name, Format: dualLabel})
-		}
-	}
-	if runtime.GOOS == "windows" && cfg.WindowsBackend == "spooler" && len(cfg.WindowsQueues) > 0 {
-		if names := autoDiscoveredQueueNames(); len(names) == 1 {
-			found := false
-			for _, queue := range cfg.WindowsQueues {
-				if strings.EqualFold(strings.TrimSpace(queue.Name), names[0]) {
-					found = true
-					break
-				}
-			}
-			if !found {
-				cfg.WindowsQueues = []windowsQueue{{Name: names[0], Format: dualLabel}}
-				if saveErr := cfg.save(*configPath); saveErr != nil {
-					log.Warn("could not save discovered Windows queue", "err", saveErr)
-				}
-			}
 		}
 	}
 	if err := cfg.validateBackend(runtime.GOOS); err != nil {
@@ -176,8 +183,8 @@ func main() {
 			log.Warn("unknown log_level, keeping current level", "log_level", cfg.LogLevel)
 		}
 	}
-	if *enroll != "" {
-		if err := cfg.enrollWith(context.Background(), *enroll, log); err != nil {
+	if enrollToken != "" {
+		if err := cfg.enrollWith(context.Background(), enrollToken, log); err != nil {
 			log.Error("enrollment failed", "err", err)
 			exit(1)
 		}
@@ -186,10 +193,18 @@ func main() {
 			exit(1)
 		}
 		log.Info("enrolled", "agent_id", cfg.AgentID, "config", *configPath)
+		setupChanged = true
 	}
 	if cfg.Token == "" {
 		log.Error("no credential: re-run with -enroll <token>")
 		exit(2)
+	}
+	if setupChanged && enrollToken == "" {
+		if err := cfg.save(*configPath); err != nil {
+			log.Error("cannot write config", "err", err)
+			exit(1)
+		}
+		log.Info("saved interactive setup", "config", *configPath)
 	}
 	if *install {
 		exit(runServiceCommand(log, true, *configPath))

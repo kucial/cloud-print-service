@@ -406,8 +406,15 @@ For a service, copy it to `%ProgramData%\cps-agent\agent.json` before the first
 configured before it will enroll. Replace the example IDs, server URL and queue names
 with the exact names installed in Windows, and remove any unused queue entry. When
 updating an existing installation, merge the backend and queue settings into its
-`agent.json`, keeping `server_url`, `agent_id`, `site`, and `token`. The desktop app
-selects the backend and queues during setup and in Settings.
+`agent.json`, keeping `server_url`, `agent_id`, `site`, and `token`. The Windows desktop
+setup window discovers installed spooler queues and preselects matching queues when the
+configuration has no queue list. If Windows cannot expose a USB model or no queue name
+matches, it shows the installed queues so you can choose them manually. It preserves an
+existing `direct_usb` backend and shows that USB printers are discovered automatically.
+To switch an existing installation
+between `spooler` and `direct_usb`, edit `windows_backend` in `agent.json` first, then
+restart the desktop app or service. An explicit queue list is never replaced by automatic
+discovery.
 
 ```json
 {
@@ -491,23 +498,44 @@ For `direct_usb`, omit `windows_queues` and set `"windows_backend": "direct_usb"
 
 ### Windows: desktop app
 
-1. Copy `cps-agent-gui.exe` from the Windows archive to the PC and double-click it. A
-   page opens in the browser.
+1. Copy `cps-agent-gui.exe` from the Windows archive to the PC and double-click it. The
+   native Windows setup window opens; no browser is required.
 2. Enter the server address (`http://<server>:8080`), the token, and the site. The agent
    ID defaults to the PC name; use the `--id` you gave `cpsctl agent enroll`.
    **Connect** checks the token against the server right away and shows the reason if
    it is refused.
-3. Choose the backend. For `spooler`, enter each exact Windows queue name and native RAW language before connecting. For `direct_usb`, leave queues empty.
-4. The tray icon turns green once the agent is connected. Left-click it for the status
-   page (printers, last heartbeat, recent log); right-click for **Start at login** and
-   **Quit**.
-
-The **Settings** tab changes the site, backend, queues and heartbeat interval. Changing the server address or the agent ID asks for a new token, because
-the credential belongs to both. The agent restarts when you save.
+3. For `spooler`, select the discovered Windows queues. If the configured queue list is
+   explicit, those exact queues remain available even when USB model matching is
+   inconclusive. For `direct_usb`, set `windows_backend` to `direct_usb` in
+   `%ProgramData%\cps-agent\agent.json` before launching the GUI and leave
+   `windows_queues` empty. The native window preserves that backend and reports that USB
+   printers are discovered automatically.
+4. Click **Save settings**. Changing the server address or the agent ID asks for a new
+   token, because the credential belongs to both. The agent restarts when you save.
+5. The tray icon turns green once the agent is connected. Left-click it for the setup or
+   status window; right-click for **Start at login** and **Quit**.
 
 Grey means not set up, amber means no printer available, and red means the server cannot be reached. Config and log are in the
 same place as for the service (table below). If the service is installed, the desktop
 app stays idle and says so; remove the service first to switch.
+
+### Windows: interactive CLI setup
+
+For a terminal-based setup, run:
+
+```powershell
+cps-agent.exe -setup -config "$env:ProgramData\cps-agent\agent.json"
+```
+
+The command prompts for the server, site, agent ID, backend and enrollment token. It
+shows discovered printer models and maps each selected printer to its Windows spooler
+queue, then asks for the native format of newly discovered printers. Enter printer
+numbers separated by commas, or press Enter to select all. For
+`direct_usb`, it displays the discovered USB printers and writes no `windows_queues`.
+Pass `-enroll <token>` to provide the token non-interactively while keeping the other
+prompts. Add `-install` after setup to install the configured agent as a Windows service.
+Without `-setup`, the CLI and service keep using the existing configuration and never
+change queue selection during startup.
 
 ### Windows: service
 

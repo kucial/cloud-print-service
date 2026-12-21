@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v0.3.1] - 2026-12-21
+
+### Added
+- `cps-agent -setup` provides an interactive Windows CLI setup. It displays discovered printer models, maps selected printers to spooler queues, prompts for native formats, and supports direct USB setup.
+
+### Fixed
+- Windows startup and the native settings panel preserve explicit spooler queues and an existing `direct_usb` backend.
+- Queue discovery falls back to installed queues when Windows cannot expose a USB model or a model match is unavailable.
+
 ## [v0.3.0] - 2026-12-19
 
 ### Breaking Changes
@@ -137,7 +146,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Edge agent (`cps-agent`) for USB printers across Linux, macOS, Windows (service + GUI), and ASUS routers, plus mDNS LAN discovery and adoption.
 - Embedded operator panel (`/ui/`), OpenAPI 3.0 docs (`/docs/`, `/openapi.yaml`, `/openapi.json`), bilingual project site (`site/`), and GitHub Release / GHCR publishing workflow.
 
-[Unreleased]: https://github.com/kucial/cloud-print-service/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/kucial/cloud-print-service/compare/v0.3.1...HEAD
+[v0.3.1]: https://github.com/kucial/cloud-print-service/compare/v0.3.0...v0.3.1
 [v0.3.0]: https://github.com/kucial/cloud-print-service/compare/v0.2.0...v0.3.0
 [v0.2.0]: https://github.com/kucial/cloud-print-service/compare/v0.1.9...v0.2.0
 [v0.1.9]: https://github.com/kucial/cloud-print-service/compare/v0.1.8...v0.1.9
