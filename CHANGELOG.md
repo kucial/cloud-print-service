@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v0.3.3] - 2026-12-22
+
+### Added
+- The admin panel and `cpsctl` can issue a one-time enrollment token before the operator chooses an agent ID and optional site on the device.
+- Interactive setup lists physical printers on Windows, Linux and macOS. Windows packages include `usbmonitor.ps1` for passive diagnostics.
+
+### Fixed
+- Windows spooler discovery uses Windows metadata without opening USB devices. Direct USB skips PL-2305 adapters to avoid stalling printing during device ID requests.
+- Dynamic Print Monitor can match a unique connected USBPRINT interface even when the USB Monitor cache is absent. Conflicting mappings remain blocked.
+- Setup recognizes the ZDesigner 105SL 300DPI driver as ZPL. Discovery and enrollment were verified with a PL-2305 adapter. Physical printing remains unverified.
+- Running `cps-agent -setup` alone now exits after saving the configuration, avoiding contention with a running agent's local queue.
+
 ## [v0.3.2] - 2026-12-21
 
 ### Breaking Changes
@@ -159,7 +171,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Edge agent (`cps-agent`) for USB printers across Linux, macOS, Windows (service + GUI), and ASUS routers, plus mDNS LAN discovery and adoption.
 - Embedded operator panel (`/ui/`), OpenAPI 3.0 docs (`/docs/`, `/openapi.yaml`, `/openapi.json`), bilingual project site (`site/`), and GitHub Release / GHCR publishing workflow.
 
-[Unreleased]: https://github.com/kucial/cloud-print-service/compare/v0.3.2...HEAD
+[Unreleased]: https://github.com/kucial/cloud-print-service/compare/v0.3.3...HEAD
+[v0.3.3]: https://github.com/kucial/cloud-print-service/compare/v0.3.2...v0.3.3
 [v0.3.2]: https://github.com/kucial/cloud-print-service/compare/v0.3.1...v0.3.2
 [v0.3.1]: https://github.com/kucial/cloud-print-service/compare/v0.3.0...v0.3.1
 [v0.3.0]: https://github.com/kucial/cloud-print-service/compare/v0.2.0...v0.3.0
