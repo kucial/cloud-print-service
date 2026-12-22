@@ -185,7 +185,9 @@ registration and 30-second rescans. A disconnected device loses its active route
 Its SQLite jobs remain available for cancellation or dispatch after reconnection.
 
 - `spooler` runs bounded helpers to match installed local Windows printers to present
-  USB interfaces using cached USB Monitor metadata. Ambiguous associations are excluded.
+  USB interfaces using their PnP port numbers. Cached USB Monitor identities must
+  agree when present. Only USB Monitor can match a present device by cached identity
+  alone. Dynamic Print Monitor always requires a unique present port mapping.
   The helper checks the binding again before submission. Discovery never opens USB.
   A known model or an explicit `printer_formats` entry supplies native formats for
   `driver=winspool`. A complete RAW submission reports `spooled` with the Windows job ID.

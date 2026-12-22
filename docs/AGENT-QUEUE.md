@@ -16,7 +16,8 @@ Linux and macOS ignore `windows_backend`.
 
 - `spooler` (default) uses only Windows metadata. A present USB interface must map
   uniquely to one installed local printer. The agent checks this association again before
-  submission. Missing or conflicting metadata leaves the printer unavailable.
+  submission. A unique USBPRINT port mapping works without a USB Monitor cache.
+  Conflicting or ambiguous mappings leave the printer unavailable.
 - `direct_usb` uses USB device IDs and known printer profiles. It skips PL-2305
   adapters (`067B:2305`) before opening them. Use `spooler` for those adapters.
 

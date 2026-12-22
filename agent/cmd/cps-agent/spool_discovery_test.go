@@ -243,14 +243,35 @@ func TestWindowsBackendDynamicPrintMonitor(t *testing.T) {
 	if m.bindInterfacePort(&bad, live) {
 		t.Fatal("accepted contradictory device ID")
 	}
-	bad.path, bad.deviceID = "", ""
-	if m.bindInterfacePort(&bad, live) {
-		t.Fatal("trusted a dynamic port number without USB Monitor metadata")
-	}
 	monitors.add("USB001", "USB Monitor")
 	monitors.add("USB002", "Local Port")
 	monitors.add("USB003", "USB Monitor")
 	if monitors["USB001"] != unsupportedMonitor || monitors["USB002"] != unsupportedMonitor || monitors["USB003"] != usbMonitor {
 		t.Fatalf("unexpected active monitors: %v", monitors)
+	}
+}
+
+func TestWindowsBackendDynamicMonitorWithoutCache(t *testing.T) {
+	// PL-2305 with a present USBPRINT port but no USB Monitor\Ports key.
+	r := spoolRoute{name: "ZDesigner 105SL 300DPI", driver: "ZDesigner 105SL 300DPI", port: "USB001"}
+	monitors := usbPortMonitors{}
+	monitors.add(r.port, "Dynamic Print Monitor")
+	m := monitors[r.port]
+	for _, ports := range []map[string]string{nil, {bridgePath: "USB002"}, {bridgePath: "USB001", nativePath: "USB001"}, {"invalid": "USB001"}} {
+		candidate := r
+		if m.bindInterfacePort(&candidate, ports) {
+			t.Fatalf("accepted missing, unrelated, ambiguous or invalid interface: %v", ports)
+		}
+	}
+	if !m.bindInterfacePort(&r, map[string]string{bridgePath: "USB001"}) || r.path != bridgePath {
+		t.Fatal("rejected a unique present USBPRINT port without cached metadata")
+	}
+	bindings := bindSpoolRoutes([]spoolRoute{r}, []string{bridgePath})
+	if len(bindings) != 1 || bindings[0].Key != "usb83544256" || bindings[0].Model != r.driver {
+		t.Fatalf("unexpected 105SL binding: %+v", bindings)
+	}
+	d := bindings[0].printer()
+	if d.Profile.Driver != printer.DriverWinSpool || !slices.Equal(d.Profile.Formats, []printer.Format{printer.FormatZPL}) {
+		t.Fatalf("unexpected 105SL profile: %+v", d.Profile)
 	}
 }

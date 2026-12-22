@@ -91,7 +91,7 @@ CI (`.github/workflows/ci.yml`): gofmt, vet, `CGO_ENABLED=0` build of all five b
 
 | Gap | Why | Next step |
 |---|---|---|
-| **USB on Windows not yet run on hardware** | The default `spooler` path uses passive Windows metadata. `direct_usb` opens eligible `usbprint.sys` interfaces and excludes PL-2305 bridges. Tests simulate discovery and dispatch. The service smoke fixture uses a dedicated loopback build. | Verify USB Monitor metadata and service-account access on Windows, including Windows 7 with a PL-2305 in spooler mode |
+| **Windows USB printing** | Windows CLI setup discovered a ZDesigner 105SL 300DPI behind a PL-2305 using `spooler` without a USB Monitor cache. Agent enrollment succeeded. Automated tests simulate dispatch. | Verify printer registration, service-account access and physical output. Test `direct_usb` separately on an eligible native USB printer. |
 | **Real printers speak `~HS`, not `^HS`** | server, agent and vprint used a made-up `^HS` reply until the GK888t capture; now real three-line `~HS` is sent and decoded (`pkg/printer`), legacy `^HS` still parsed. `~HS` has no media/ribbon-low flags | `~HQES` on Link-OS printers for low warnings |
 | Postgres store | single servers use SQLite (default: jobs, tokens, agent credentials and panel edits survive restarts); Postgres only matters for several servers | implement `store.Postgres` if a site ever needs more than one server |
 | mDNS live sweep | see §6 | one machine on the warehouse LAN |

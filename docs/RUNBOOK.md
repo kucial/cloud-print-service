@@ -71,11 +71,13 @@ That is the failure this service is built to prevent, so investigate before cont
 - Check the selected backend and saved physical printers in `-setup`. Restart the service
   after saving. Both backends rescan every 30 seconds.
 - With `spooler`, check that Windows has one installed local printer for the connected
-  USB device. Missing or conflicting USB Monitor associations prevent registration.
+  USB device.
   Run `powershell -NoProfile -File usbmonitor.ps1 -IncludePorts` from the extracted
   Windows package to compare the active monitor, present interface and cached binding.
-  For `Dynamic Print Monitor`, the present port number and the USB Monitor cache must
-  identify the same device. A USB port name alone is insufficient.
+  For `Dynamic Print Monitor`, exactly one present USBPRINT interface must report the
+  installed printer's port number (for example, `1` for `USB001`). A missing
+  `USB Monitor\Ports` key is fine. If a cached device path or ID exists, it must
+  match that interface. Conflicting or ambiguous mappings prevent registration.
   If setup asks for a RAW language, verify it against the printer manual.
 - For `067B:2305` USB-to-parallel adapters, keep `spooler` selected. Avoid USB ID
   probes, including `usb1284.ps1`, which have stalled printing on this adapter.

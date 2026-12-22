@@ -23,8 +23,8 @@ type spoolBinding struct {
 
 var usbMonitorPort = regexp.MustCompile(`(?i)^USB[0-9]{3,}$`)
 
-// EnumPorts can report Dynamic Print Monitor for a USB port whose device
-// association is still stored by USB Monitor. Never trust the port name alone.
+// EnumPorts can report Dynamic Print Monitor even on systems without a
+// USB Monitor cache. Never trust the port name alone.
 type usbPortMonitor uint8
 
 const (
@@ -68,20 +68,21 @@ func (monitor usbPortMonitor) bindInterfacePort(r *spoolRoute, ports map[string]
 			}
 			continue
 		}
-		if matched != "" || ((r.path != "" || r.deviceID != "") && !r.matches(path)) {
+		if matched != "" || usbInstanceID(path) == "" {
+			return false
+		}
+		if (r.path != "" || r.deviceID != "") && !r.matches(path) {
 			return false
 		}
 		matched = path
 	}
-	// A dynamic monitor is not USB-specific. Require both a live port
-	// number and a cached path or instance ID for the very same interface.
-	if monitor == dynamicMonitor && (matched == "" || !r.matches(matched)) {
-		return false
-	}
 	if matched != "" {
 		r.path = matched
+		return true
 	}
-	return r.path != "" || r.deviceID != ""
+	// Only USB Monitor can rely on a cached identity without a live port
+	// number. bindSpoolRoutes still checks that the interface is present.
+	return monitor == usbMonitor && (r.path != "" || r.deviceID != "")
 }
 
 func (r spoolRoute) matches(path string) bool {
@@ -142,7 +143,7 @@ func bindSpoolRoutes(routes []spoolRoute, paths []string) []spoolBinding {
 func (b spoolBinding) printer() discoveredPrinter {
 	d := discoveredPrinter{Key: b.Key, Model: b.Model, spoolToken: b.Token}
 	switch strings.ToLower(strings.Join(strings.Fields(b.Model), " ")) {
-	case "zdesigner gk888t", "zebra gk888t", "zdesigner gk888t (zpl)":
+	case "zdesigner gk888t", "zebra gk888t", "zdesigner gk888t (zpl)", "zdesigner 105sl 300dpi":
 		d.Profile = spoolProfile(printer.FormatZPL)
 	case "zdesigner gk888t (epl)":
 		d.Profile = spoolProfile(printer.FormatEPL)

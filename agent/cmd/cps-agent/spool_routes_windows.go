@@ -48,8 +48,8 @@ func resolveLocalRoutes(routes []spoolRoute) ([]spoolBinding, error) {
 	return bindSpoolRoutes(attached, paths), nil
 }
 
-// A local file port can also be named USB001. Require the active port
-// monitor to agree with the cache before trusting any stored association.
+// A local file port can also be named USB001. Check the active monitor
+// before considering any interface or cache association.
 func usbMonitorPorts() (usbPortMonitors, error) {
 	type portInfo2 struct {
 		name, monitor, description *uint16
@@ -112,7 +112,7 @@ func monitorRoute(name, port, driver string) (spoolRoute, error) {
 	return r, nil
 }
 
-// Read the cached USB Monitor port number of a present PnP interface.
+// Read Port Number from the present PnP interface independently of USB Monitor.
 // This opens only an existing registry key, never the USB device.
 func interfacePort(path string) (string, error) {
 	const openExisting = 1 // RegDisposition_OpenExisting
