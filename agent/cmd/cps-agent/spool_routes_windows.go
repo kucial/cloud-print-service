@@ -33,14 +33,15 @@ func resolveLocalRoutes(routes []spoolRoute) ([]spoolBinding, error) {
 	}
 	var attached []spoolRoute
 	for _, r := range routes {
-		if !ports[strings.ToUpper(r.port)] {
+		monitor := ports[strings.ToUpper(r.port)]
+		if monitor == unsupportedMonitor {
 			continue
 		}
 		route, err := monitorRoute(r.name, r.port, r.driver)
 		if err != nil {
 			return nil, err
 		}
-		if bindInterfacePort(&route, interfacePorts) {
+		if monitor.bindInterfacePort(&route, interfacePorts) {
 			attached = append(attached, route)
 		}
 	}
@@ -49,7 +50,7 @@ func resolveLocalRoutes(routes []spoolRoute) ([]spoolBinding, error) {
 
 // A local file port can also be named USB001. Require the active port
 // monitor to agree with the cache before trusting any stored association.
-func usbMonitorPorts() (map[string]bool, error) {
+func usbMonitorPorts() (usbPortMonitors, error) {
 	type portInfo2 struct {
 		name, monitor, description *uint16
 		flags, reserved            uint32
@@ -71,14 +72,16 @@ func usbMonitorPorts() (map[string]bool, error) {
 	if uintptr(count) > uintptr(len(buf))/unsafe.Sizeof(portInfo2{}) {
 		return nil, errors.New("invalid port list")
 	}
-	ports := map[string]bool{}
+	ports := usbPortMonitors{}
 	for _, p := range unsafe.Slice((*portInfo2)(unsafe.Pointer(&buf[0])), count) {
 		if p.name == nil {
 			continue
 		}
-		name := strings.ToUpper(windows.UTF16PtrToString(p.name))
-		_, duplicate := ports[name]
-		ports[name] = !duplicate && p.monitor != nil && strings.EqualFold(windows.UTF16PtrToString(p.monitor), "USB Monitor")
+		var monitor string
+		if p.monitor != nil {
+			monitor = windows.UTF16PtrToString(p.monitor)
+		}
+		ports.add(windows.UTF16PtrToString(p.name), monitor)
 	}
 	return ports, nil
 }

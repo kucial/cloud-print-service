@@ -23,9 +23,43 @@ type spoolBinding struct {
 
 var usbMonitorPort = regexp.MustCompile(`(?i)^USB[0-9]{3,}$`)
 
+// EnumPorts can report Dynamic Print Monitor for a USB port whose device
+// association is still stored by USB Monitor. Never trust the port name alone.
+type usbPortMonitor uint8
+
+const (
+	unsupportedMonitor usbPortMonitor = iota
+	usbMonitor
+	dynamicMonitor
+)
+
+type usbPortMonitors map[string]usbPortMonitor
+
+func (m usbPortMonitors) add(port, monitor string) {
+	port = strings.ToUpper(port)
+	if !usbMonitorPort.MatchString(port) {
+		return
+	}
+	if _, duplicate := m[port]; duplicate {
+		m[port] = unsupportedMonitor // ambiguous even if a later entry has a supported monitor
+		return
+	}
+	switch strings.ToLower(monitor) {
+	case "usb monitor":
+		m[port] = usbMonitor
+	case "dynamic print monitor":
+		m[port] = dynamicMonitor
+	default:
+		m[port] = unsupportedMonitor
+	}
+}
+
 // A number is only useful when Windows associates it with a specific
 // present interface. Reject duplicate associations and conflicting caches.
-func bindInterfacePort(r *spoolRoute, ports map[string]string) bool {
+func (monitor usbPortMonitor) bindInterfacePort(r *spoolRoute, ports map[string]string) bool {
+	if monitor == unsupportedMonitor {
+		return false
+	}
 	var matched string
 	for path, port := range ports {
 		if !strings.EqualFold(r.port, port) {
@@ -38,6 +72,11 @@ func bindInterfacePort(r *spoolRoute, ports map[string]string) bool {
 			return false
 		}
 		matched = path
+	}
+	// A dynamic monitor is not USB-specific. Require both a live port
+	// number and a cached path or instance ID for the very same interface.
+	if monitor == dynamicMonitor && (matched == "" || !r.matches(matched)) {
+		return false
 	}
 	if matched != "" {
 		r.path = matched

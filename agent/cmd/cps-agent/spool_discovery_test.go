@@ -69,16 +69,16 @@ func TestWindowsBackendIsolation(t *testing.T) {
 
 func TestWindowsBackendPhysicalBinding(t *testing.T) {
 	r := spoolRoute{name: "private queue", port: "USB001", driver: "ZDesigner GK888t"}
-	if bindInterfacePort(&r, nil) {
+	if usbMonitor.bindInterfacePort(&r, nil) {
 		t.Fatal("bound by port name alone")
 	}
-	if bindInterfacePort(&r, map[string]string{bridgePath: "USB001", nativePath: "USB001"}) {
+	if usbMonitor.bindInterfacePort(&r, map[string]string{bridgePath: "USB001", nativePath: "USB001"}) {
 		t.Fatal("two present devices assigned one port")
 	}
-	if !bindInterfacePort(&r, map[string]string{bridgePath: "USB001"}) || r.path != bridgePath {
+	if !usbMonitor.bindInterfacePort(&r, map[string]string{bridgePath: "USB001"}) || r.path != bridgePath {
 		t.Fatal("missing cached interface association")
 	}
-	if bindInterfacePort(&r, map[string]string{bridgePath: "USB002"}) {
+	if usbMonitor.bindInterfacePort(&r, map[string]string{bridgePath: "USB002"}) {
 		t.Fatal("accepted contradictory cached port")
 	}
 	paths := []string{bridgePath, nativePath}
@@ -211,5 +211,46 @@ func TestWindowsBackendSetupAndRescan(t *testing.T) {
 	b := p.backend.(*spoolBackend)
 	if !b.available(ctx) || b.acceptsFormat("pdf") || b.submitQueued(ctx, p, "job", "zpl", []byte("^XA^XZ")).State != "spooled" || submissions != 1 {
 		t.Fatal("invalid submission or receipt")
+	}
+}
+
+func TestWindowsBackendDynamicPrintMonitor(t *testing.T) {
+	// Win10 GK888t, with a synthetic serial. The cached path is lowercase.
+	const path = `\\?\USB#VID_0A5F&PID_00C9#GKTEST123#{28d78fad-5a12-11d1-ae5b-0000f803a8c2}`
+	r := spoolRoute{
+		name: "ZDesigner GK888t", driver: "ZDesigner GK888t", port: "USB001",
+		path: strings.ToLower(path), deviceID: `USB\VID_0A5F&PID_00C9\GKTEST123`,
+	}
+	live := map[string]string{path: "USB001"}
+	monitors := usbPortMonitors{}
+	monitors.add("usb001", "Dynamic Print Monitor")
+	m := monitors[r.port]
+	if m != dynamicMonitor || !m.bindInterfacePort(&r, live) {
+		t.Fatal("matching cached identity and present USB interface rejected")
+	}
+	bindings := bindSpoolRoutes([]spoolRoute{r}, []string{path})
+	if len(bindings) != 1 || bindings[0].Key != "GKTEST123" ||
+		!slices.Equal(bindings[0].printer().Profile.Formats, []printer.Format{printer.FormatZPL}) {
+		t.Fatalf("unexpected GK888t binding: %+v", bindings)
+	}
+	for _, ports := range []map[string]string{nil, {path: "USB002"}, {path: "USB001", nativePath: "USB001"}} {
+		if m.bindInterfacePort(&r, ports) {
+			t.Fatalf("accepted missing, redirected or ambiguous PnP port: %v", ports)
+		}
+	}
+	bad := r
+	bad.deviceID = usbInstanceID(nativePath)
+	if m.bindInterfacePort(&bad, live) {
+		t.Fatal("accepted contradictory device ID")
+	}
+	bad.path, bad.deviceID = "", ""
+	if m.bindInterfacePort(&bad, live) {
+		t.Fatal("trusted a dynamic port number without USB Monitor metadata")
+	}
+	monitors.add("USB001", "USB Monitor")
+	monitors.add("USB002", "Local Port")
+	monitors.add("USB003", "USB Monitor")
+	if monitors["USB001"] != unsupportedMonitor || monitors["USB002"] != unsupportedMonitor || monitors["USB003"] != usbMonitor {
+		t.Fatalf("unexpected active monitors: %v", monitors)
 	}
 }
