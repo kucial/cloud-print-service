@@ -354,11 +354,16 @@ On the server side, each agent needs a one-time enrollment token. In the panel, 
 Enroll agent** makes one and shows the command for each kind of host; or with `cpsctl`:
 
 ```bash
-cpsctl agent enroll --id pc7 --site wh1 --ttl 24h    # usable once
+cpsctl agent enroll --ttl 24h
 ```
 
-The token works once: the agent exchanges it for its own long-lived credential on first
-contact (default 365 days). Once enrolled, `cps-agent` checks its remaining lifetime via
+Set the agent ID and optional site on the device during setup. The default ID is
+the device hostname. Choose a unique ID if more than one device shares that name.
+
+The panel sends `POST /api/v1/admin/agents/enroll` with `{}`. The agent spends the
+one-time token on that endpoint with its ID or hostname and receives a bootstrap
+token for that ID. Its first registration exchanges that token for a long-lived
+credential (default 365 days). Once enrolled, `cps-agent` checks its remaining lifetime via
 `GET /api/v1/auth/me` and automatically refreshes the credential when under 30 days remain
 (`POST /api/v1/agents/token/refresh`, atomic save to `agent.json`, then
 `POST /api/v1/agents/token/ack` to retire the old token), so active hosts never need manual
@@ -401,7 +406,7 @@ Legacy `windows_queues` entries are ignored.
 
 1. Copy `cps-agent.exe` to the PC, for example `C:\Program Files\cps-agent\`.
 2. Open a **Command Prompt as Administrator** in the agent folder. Enter the server, site,
-   agent ID and one-time token when prompted.
+   agent ID and one-time token when prompted. Press Enter to keep the hostname and skip the site.
 
    ```bat
    cps-agent.exe -setup -install -config "%ProgramData%\cps-agent\agent.json"

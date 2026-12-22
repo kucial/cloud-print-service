@@ -4,11 +4,12 @@ import { useI18n } from '../i18n/context';
 import { AgentQueue } from './AgentQueue';
 import { api } from '../api';
 import { useToast } from '../components/Toast';
-import { copyText } from '../components/CopyButton';
+import { agentSetupCommands } from '../agentSetup';
+import { CopyButton } from '../components/CopyButton';
 import { ModalBackdrop } from '../components/ModalBackdrop';
 import { RelativeTime } from '../components/RelativeTime';
 import { AgentEnrollResponse } from '../types';
-import { Trash2, RotateCw, CheckCircle2, AlertTriangle, Plus, KeyRound, X, Copy, Check, ShieldAlert } from 'lucide-react';
+import { Trash2, RotateCw, CheckCircle2, AlertTriangle, Plus, KeyRound, X, ShieldAlert } from 'lucide-react';
 
 export const AgentsView: React.FC = () => {
   const { agents, refreshAgents } = useApp();
@@ -131,7 +132,7 @@ export const AgentsView: React.FC = () => {
                   {t('no_agents')}
                   <br />
                   <code className="text-xs mt-2 inline-block">
-                    cpsctl agent enroll --id pc-station-1 --site wh1
+                    cpsctl agent enroll
                   </code>
                 </td>
               </tr>
@@ -152,23 +153,16 @@ export const AgentsView: React.FC = () => {
 const EnrollModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const { t } = useI18n();
   const { toast } = useToast();
-  const [agentId, setAgentId] = useState('');
-  const [site, setSite] = useState('');
+  const [platform, setPlatform] = useState<'win_gui' | 'win_svc' | 'linux' | 'router'>('win_gui');
   const [server, setServer] = useState(window.location.origin);
   const [submitting, setSubmitting] = useState(false);
   const [issued, setIssued] = useState<AgentEnrollResponse | null>(null);
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!agentId.trim()) return;
+  const issueToken = async () => {
+    if (submitting) return;
     setSubmitting(true);
     try {
-      const res = await api.enrollAgent({
-        agent_id: agentId.trim(),
-        site: site.trim() || undefined,
-      });
-      setIssued(res);
-      toast(t('enroll_issued_toast', { id: res.agent_id }), 'success');
+      setIssued(await api.enrollAgent());
     } catch (err: any) {
       toast(err.message || 'Failed to create enrollment token', 'error');
     } finally {
@@ -176,99 +170,77 @@ const EnrollModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
     }
   };
 
-  const id = issued?.agent_id || '';
-  const tok = issued?.token || '';
-  const siteArg = site.trim() ? ` -site ${site.trim()}` : '';
+  const address = server.trim().replace(/\/+$/, '');
+  // Only interpolate a simple HTTP(S) server address into shell commands.
+  const validAddress = /^https?:\/\/(?:[a-z0-9._-]+|\[[a-f0-9:]+\])(?::\d+)?(?:\/[a-z0-9._~-]+)*$/i.test(address);
+  const commands = agentSetupCommands(address);
 
   return (
-    <ModalBackdrop onClose={onClose}>
-      <div className="modal-card modal-lg" onClick={(e) => e.stopPropagation()}>
+    <ModalBackdrop onClose={() => { if (!submitting) onClose(); }}>
+      <div className={issued ? 'modal-card modal-lg' : 'modal-card'} role="dialog" aria-modal="true" aria-labelledby="enroll-title">
         <div className="modal-header">
           <div className="modal-title-wrap">
             <KeyRound size={18} className={issued ? 'text-ok' : 'text-accent'} />
-            <h2>{issued ? t('enroll_done_title', { id }) : t('enroll_title')}</h2>
+            <h2 id="enroll-title">{t(issued ? 'enroll_done_title' : 'enroll_title')}</h2>
           </div>
-          <button className="modal-close-btn" onClick={onClose}>
+          <button className="modal-close-btn" onClick={onClose} disabled={submitting} aria-label={t('close')}>
             <X size={16} />
           </button>
         </div>
-
-        {!issued ? (
-          <form onSubmit={handleSubmit}>
-            <div className="modal-body">
-              <p className="text-muted text-sm mb-4">{t('enroll_intro')}</p>
-              <div className="form-group">
-                <label>{t('th_agent_id')}</label>
-                <input
-                  type="text"
-                  placeholder="pc7"
-                  value={agentId}
-                  onChange={(e) => setAgentId(e.target.value)}
-                  required
-                  autoFocus
-                />
-                <p className="text-muted text-xs mt-2">{t('enroll_agent_id_hint')}</p>
-              </div>
-              <div className="form-group mt-3">
-                <label>{t('enroll_site_label')}</label>
-                <input type="text" placeholder="wh1" value={site} onChange={(e) => setSite(e.target.value)} />
-              </div>
-            </div>
-            <div className="modal-footer">
-              <button type="button" className="btn btn-secondary" onClick={onClose}>
-                {t('cancel')}
-              </button>
-              <button type="submit" className="btn btn-primary" disabled={submitting || !agentId.trim()}>
-                <KeyRound size={14} /> {submitting ? t('btn_generating') : t('btn_create_enroll_token')}
-              </button>
-            </div>
-          </form>
-        ) : (
-          <>
-            <div className="modal-body">
-              <div className="alert-box alert-warn mb-4">
-                <ShieldAlert size={16} />
-                <span>
-                  <strong>
-                    {t('enroll_one_time_warn', {
-                      expires: issued.expires ? new Date(issued.expires).toLocaleString() : t('never'),
-                    })}
-                  </strong>
-                </span>
-              </div>
-
+        <div className="modal-body">
+          {!issued ? (
+            <>
+              <p className="text-sm">{t('enroll_intro')}</p>
+              <p className="text-sm text-muted mt-2">{t('enroll_identity_hint')}</p>
+            </>
+          ) : (
+            <>
               <div className="form-group">
                 <label>{t('enroll_token_label')}</label>
-                <CopyBox text={tok} />
+                <CopyBox text={issued.token} />
               </div>
-
+              <div className="alert-box alert-warn mt-2">
+                <ShieldAlert size={16} style={{ flexShrink: 0 }} />
+                <span>{t('enroll_one_time_warn', {
+                  expires: issued.expires ? new Date(issued.expires).toLocaleString() : t('never'),
+                })}</span>
+              </div>
               <div className="form-group mt-3">
-                <label>{t('enroll_server_label')}</label>
-                <input type="text" value={server} onChange={(e) => setServer(e.target.value)} />
-                <p className="text-muted text-xs mt-2">{t('enroll_server_hint')}</p>
+                <label htmlFor="enroll-server">{t('enroll_server_label')}</label>
+                <input id="enroll-server" type="url" value={server} aria-invalid={!validAddress}
+                  onChange={(e) => setServer(e.target.value)} />
+                <p className="text-muted text-xs mt-2">{t(validAddress ? 'enroll_server_hint' : 'enroll_server_invalid')}</p>
               </div>
-
-              <p className="text-sm mt-3">{t('enroll_how_gui')}</p>
-              <CommandBlock
-                label={t('enroll_how_windows')}
-                text={`rem Create %ProgramData%\\cps-agent\\agent.json with windows_backend first (see Setup Guide)\nset CPS_AGENT_SERVER=${server}\ncps-agent.exe -enroll ${tok} -id ${id}${siteArg} -install`}
-              />
-              <CommandBlock
-                label={t('enroll_how_linux')}
-                text={`CPS_AGENT_SERVER=${server} cps-agent -enroll ${tok} -id ${id}${siteArg} -config /etc/cps-agent/agent.json`}
-              />
-              <CommandBlock
-                label={t('enroll_how_router')}
-                text={`/jffs/cps-agent/cps-agent.sh enroll ${server} ${tok} ${site.trim() || '<site>'} ${id}`}
-              />
-            </div>
-            <div className="modal-footer">
-              <button className="btn btn-primary" onClick={onClose}>
-                {t('btn_done')}
+              <div className="guide-tabs mt-4">
+                {(['win_gui', 'win_svc', 'linux', 'router'] as const).map((tab) => (
+                  <button key={tab} type="button" aria-pressed={platform === tab}
+                    className={`btn btn-sm ${platform === tab ? 'btn-primary' : 'btn-secondary'}`}
+                    onClick={() => setPlatform(tab)}>
+                    {t(`setup_tab_${tab}`)}
+                  </button>
+                ))}
+              </div>
+              <p className="text-sm mt-3 mb-2">{t(`setup_run_${platform}`)}</p>
+              {validAddress && platform !== 'win_gui' && (
+                <CopyBox key={platform + address} text={platform === 'router'
+                  ? `/jffs/cps-agent/cps-agent.sh enroll "${address}" ${issued.token}`
+                  : commands[platform]} />
+              )}
+            </>
+          )}
+        </div>
+        <div className="modal-footer">
+          {issued ? (
+            <button className="btn btn-primary" onClick={onClose}>{t('btn_done')}</button>
+          ) : (
+            <>
+              <button className="btn btn-secondary" disabled={submitting} onClick={onClose}>{t('cancel')}</button>
+              <button className="btn btn-primary" disabled={submitting} onClick={issueToken}>
+                <KeyRound size={14} /> {t(submitting ? 'btn_generating' : 'btn_create_enroll_token')}
               </button>
-            </div>
-          </>
-        )}
+            </>
+          )}
+        </div>
       </div>
     </ModalBackdrop>
   );
@@ -276,27 +248,10 @@ const EnrollModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
 
 const CopyBox: React.FC<{ text: string }> = ({ text }) => {
   const { t } = useI18n();
-  const [copied, setCopied] = useState(false);
-  const handleCopy = async () => {
-    if (await copyText(text)) {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 3000);
-    }
-  };
   return (
     <div className="secret-box">
       <code style={{ whiteSpace: 'pre-wrap' }}>{text}</code>
-      <button type="button" className="btn btn-secondary btn-copy" onClick={handleCopy}>
-        {copied ? <Check size={14} className="text-ok" /> : <Copy size={14} />}
-        <span>{copied ? t('copied') : t('copy')}</span>
-      </button>
+      <CopyButton text={text} label={t('copy')} className="btn-copy" size={14} />
     </div>
   );
 };
-
-const CommandBlock: React.FC<{ label: string; text: string }> = ({ label, text }) => (
-  <div className="form-group mt-3">
-    <label>{label}</label>
-    <CopyBox text={text} />
-  </div>
-);

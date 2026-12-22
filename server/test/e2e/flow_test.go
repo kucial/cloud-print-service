@@ -711,3 +711,39 @@ func TestAgentLossFailsQueuedJobs(t *testing.T) {
 		t.Logf("heartbeat for a deregistered agent: %d (acceptable: it may re-register)", code)
 	}
 }
+
+func TestAgentEnrollmentWithoutPreassignedIdentity(t *testing.T) {
+	f := newFleet(t)
+	const enroll = "/api/v1/admin/agents/enroll"
+	const register = "/api/v1/agents/register"
+	code, out := f.do("POST", enroll, bootstrapAdmin, map[string]any{})
+	if code != http.StatusCreated || out["agent_id"] != "" || out["expires"] == nil {
+		t.Fatalf("issue without identity: status %d, id %v", code, out["agent_id"])
+	}
+	invite := out["token"].(string)
+	reg := map[string]any{"agent_id": "pack-pc", "agent_addr": "127.0.0.1", "local_queue": true, "printers": []any{}}
+	if code, _ := f.do("POST", register, invite, reg); code != http.StatusForbidden {
+		t.Fatalf("unassigned token reached registration: %d", code)
+	}
+	if code, _ := f.do("POST", enroll, invite, map[string]any{}); code != http.StatusUnprocessableEntity {
+		t.Fatalf("redeemed without identity: %d", code)
+	}
+	body := map[string]any{"hostname": "pack-pc", "os": "windows"}
+	code, out = f.do("POST", enroll, invite, body)
+	if code != http.StatusCreated || out["agent_id"] != "pack-pc" {
+		t.Fatalf("redeem with hostname: %d", code)
+	}
+	bound := out["token"].(string)
+	if code, _ := f.do("POST", enroll, invite, body); code != http.StatusUnauthorized {
+		t.Fatalf("reused invitation: %d", code)
+	}
+	reg["agent_id"] = "different-pc"
+	if code, _ := f.do("POST", register, bound, reg); code != http.StatusForbidden {
+		t.Fatalf("wrong agent accepted: %d", code)
+	}
+	reg["agent_id"] = "pack-pc"
+	code, out = f.do("POST", register, bound, reg)
+	if code != http.StatusOK || out["token"] == nil || out["token"] == bound {
+		t.Fatalf("registration without site: %d", code)
+	}
+}

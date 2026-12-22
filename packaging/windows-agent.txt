@@ -4,7 +4,7 @@ Use either the desktop app or the service on each PC. Both use an outbound
 connection and a persistent local queue. Use HTTPS to connect to CPS.
 
 Issue a one-time token in Agents or run this on the server
-  cpsctl agent enroll --site wh1 --id win7-pack01
+  cpsctl agent enroll
 
 Choosing printers
   Keep the default spooler backend for PL-2305 adapters (067B:2305).
@@ -15,7 +15,8 @@ Choosing printers
   Set paper size and DPI on the server.
 
 Desktop
-  Open cps-agent-gui.exe. Enter the server address, token, site and agent ID.
+  Open cps-agent-gui.exe. Enter the server address and token. The agent ID
+  defaults to the computer name. Site is optional.
   Choose the backend and select the physical printers. Right-click the tray
   icon to enable Start at login.
 

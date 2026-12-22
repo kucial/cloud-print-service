@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useI18n } from '../i18n/context';
+import { agentSetupCommands } from '../agentSetup';
 import { CopyButton } from '../components/CopyButton';
 import type { NavTab } from '../navigation';
 import { Cpu, Radio, Eye, ShieldAlert } from 'lucide-react';
@@ -41,18 +42,14 @@ export const SetupGuideView: React.FC<SetupGuideViewProps> = ({ setTab }) => {
   ]
 }`;
 
-  const agentId = { win_svc: 'win7-pack01', win_gui: 'pc7-pack01', linux: 'pack-pi-01' }[agentTab];
-  const enrollCommand = `cpsctl agent enroll --url "${baseUrl}" --site wh1 --id ${agentId}`;
+  const enrollCommand = `cpsctl agent enroll --url "${baseUrl}"`;
   const agentSnippets: Record<AgentPlatformTab, string> = {
-    win_svc: `.\\cps-agent.exe -server "${baseUrl}" -enroll "<one-time-token>" -id ${agentId} -site wh1 -install`,
-    win_gui: t('setup_gui_fields', { url: baseUrl, id: agentId }),
-    linux: `cps-agent -server "${baseUrl}" -enroll "<one-time-token>" -id ${agentId} -site wh1 -config ./agent.json`,
+    ...agentSetupCommands(baseUrl),
+    win_gui: t('setup_gui_fields', { url: baseUrl }),
   };
 
   const spoolerSnippet = `{
   "server_url": "${baseUrl}",
-  "agent_id": "win7-pack01",
-  "site": "wh1",
   "windows_backend": "spooler",
   "spool_timeout_seconds": 5,
   "spool_transfer_timeout_seconds": 60
@@ -60,8 +57,6 @@ export const SetupGuideView: React.FC<SetupGuideViewProps> = ({ setTab }) => {
 
   const directUSBSnippet = `{
   "server_url": "${baseUrl}",
-  "agent_id": "win7-pack01",
-  "site": "wh1",
   "windows_backend": "direct_usb"
 }`;
 

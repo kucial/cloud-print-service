@@ -328,7 +328,7 @@ curl -H "Authorization: Bearer $WMS_TOKEN" http://&lt;server&gt;:8080/api/v1/job
 
       <li>
         <h3>Add USB printers (optional)</h3>
-        <p>Make a one-time enrollment token, then start the agent on the PC or router with that printer. The printer appears in the panel within about 30 seconds. In the panel, <b>Devices → Edge agents → Enroll agent</b> makes the token and shows the exact command for each kind of host.</p>
+        <p>Make a one-time enrollment token, then start the agent on the PC or router with that printer. The printer appears in the panel within about 30 seconds. In the panel, <b>Devices → Edge agents → Enroll agent</b> creates the token and shows setup instructions for each platform.</p>
         <h4>Windows</h4>
         <p>Extract <code>cps-agent-&lt;version&gt;-windows-amd64.zip</code>. Run the command below in an Administrator command prompt. Choose the backend and printers, then enter your one-time enrollment token on first setup.</p>
         <p>Keep the default <code>spooler</code> for PL-2305 adapters. It reads only Windows metadata during discovery. If asked for a RAW language, check the printer manual or choose <code>skip</code>. <code>direct_usb</code> reads USB device IDs and skips PL-2305 adapters. Set paper size and DPI on the server.</p>
@@ -384,8 +384,8 @@ cps-agent -config /etc/cps-agent/agent.json</code></pre>
         <figure class="shot"><a href="img/en/tokens.webp" target="_blank" rel="noopener"><img src="img/en/tokens.webp" width="2000" height="1250" loading="lazy" decoding="async" alt="Tokens: issue form and the list of tokens with role, expiry, status and uses"></a></figure>
       </li>
       <li>
-        <div class="ds-text"><h4>Add USB printers</h4><p><b>Devices → Edge agents → Enroll agent</b> makes a one-time token and shows the exact command for a Windows service, Linux or an ASUS router. The agent's printers join the fleet about 30 seconds later.</p></div>
-        <figure class="shot"><a href="img/en/enroll-agent.webp" target="_blank" rel="noopener"><img src="img/en/enroll-agent.webp" width="2000" height="1250" loading="lazy" decoding="async" alt="Edge agent enrollment dialog with agent ID and site fields"></a></figure>
+        <div class="ds-text"><h4>Add USB printers</h4><p><b>Devices → Edge agents → Enroll agent</b> creates a one-time token. The agent ID defaults to the device hostname. Site is optional. The agent's printers join the fleet about 30 seconds later.</p></div>
+        <figure class="shot"><a href="img/en/enroll-agent.webp" target="_blank" rel="noopener"><img src="img/en/enroll-agent.webp" width="2000" height="1250" loading="lazy" decoding="async" alt="Create a one-time enrollment token for an edge agent"></a></figure>
       </li>
       <li>
         <div class="ds-text"><h4>Check a label before it prints</h4><p><b>Printing → ZPL preview</b> renders ZPL with the same engine as the virtual printer. Nothing is sent to a printer.</p></div>

@@ -307,13 +307,20 @@ func (s *Server) enrollAgent(w http.ResponseWriter, r *http.Request) {
 	if agentID == "" {
 		agentID = strings.TrimSpace(body.Hostname)
 	}
+	cl := ClientFrom(r.Context())
+	clientID := "agent:" + agentID
 	if agentID == "" {
-		writeErr(w, http.StatusUnprocessableEntity, "invalid_request",
-			"agent_id (or hostname) is required: it names the fleet entry")
-		return
+		// Only an operator can issue an invitation without an identity.
+		// The installing agent must supply one before spending it.
+		if !cl.IsAdmin() {
+			writeErr(w, http.StatusUnprocessableEntity, "invalid_request",
+				"agent_id or hostname is required to redeem an enrollment token")
+			return
+		}
+		clientID = "agent-enrollment"
 	}
 	req := token.IssueRequest{
-		ClientID: "agent:" + agentID,
+		ClientID: clientID,
 		Role:     token.RoleClient,
 		Kind:     token.KindAgentBootstrap,
 		Note:     strings.TrimSpace(strings.Join([]string{body.Site, body.OS}, " ")),
@@ -334,7 +341,7 @@ func (s *Server) enrollAgent(w http.ResponseWriter, r *http.Request) {
 	// cps-agent -enroll calls this with the operator's bootstrap token and registers with
 	// the replacement. Atomically spend the caller's token before issuing the replacement so
 	// concurrent replays cannot mint multiple tokens.
-	if cl := ClientFrom(r.Context()); cl.Kind == token.KindAgentBootstrap && cl.TokenID != "" {
+	if cl.Kind == token.KindAgentBootstrap && cl.TokenID != "" {
 		if _, err := s.tokens.Consume(r.Context(), cl.TokenID); err != nil {
 			if errors.Is(err, token.ErrRevoked) {
 				writeErr(w, http.StatusUnauthorized, "unauthorized", "enrollment token has already been used")

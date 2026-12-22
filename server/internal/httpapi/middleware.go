@@ -293,7 +293,7 @@ func RequireEnroll(next http.HandlerFunc) http.HandlerFunc {
 func RequireAgent(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		c := ClientFrom(r.Context())
-		if c.Kind != token.KindAgent && c.Kind != token.KindAgentBootstrap {
+		if c.Kind != token.KindAgent && !(c.Kind == token.KindAgentBootstrap && c.AgentID != "") {
 			writeErr(w, http.StatusForbidden, "forbidden",
 				"this endpoint requires an agent credential (cpsctl agent enroll)")
 			return

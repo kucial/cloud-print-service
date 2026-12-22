@@ -316,7 +316,7 @@ curl -H "Authorization: Bearer $WMS_TOKEN" http://&lt;服务器&gt;:8080/api/v1/
 
       <li>
         <h3>接入 USB 打印机（可选）</h3>
-        <p>先生成一次性注册令牌，再在连着打印机的电脑或路由器上启动代理。约 30 秒后，打印机就会出现在面板里。在面板中点击 <b>设备 → 边缘节点 → 注册代理</b>，即可生成令牌，并给出各类设备可直接粘贴的命令。</p>
+        <p>先生成一次性注册令牌，再在连着打印机的电脑或路由器上启动代理。约 30 秒后，打印机就会出现在面板里。在面板中点击 <b>设备 → 边缘节点 → 注册代理</b>，即可生成令牌并查看各平台的安装说明。</p>
         <h4>Windows</h4>
         <p>下载并解压 <code>cps-agent-&lt;版本&gt;-windows-amd64.zip</code>。以管理员身份打开命令提示符，运行下方命令。按提示选择后端和要连接的打印机，首次注册时输入一次性令牌。</p>
         <p>默认的 <code>spooler</code> 只读取 Windows 元数据。使用 PL-2305 转接器时请保留此选项。如果提示选择 RAW 语言，请先核对打印机手册，不确定时选 <code>skip</code>。<code>direct_usb</code> 直接读取 USB 设备 ID，跳过 PL-2305。纸张尺寸和 DPI 在服务端设置。</p>
@@ -372,8 +372,8 @@ cps-agent -config /etc/cps-agent/agent.json</code></pre>
         <figure class="shot"><a href="../img/zh/tokens.webp" target="_blank" rel="noopener"><img src="../img/zh/tokens.webp" width="2000" height="1250" loading="lazy" decoding="async" alt="访问令牌：签发表单，以及包含角色、有效期、状态和使用次数的令牌列表"></a></figure>
       </li>
       <li>
-        <div class="ds-text"><h4>接入 USB 打印机</h4><p><b>设备 → 边缘节点 → 注册代理</b>会生成一次性令牌，并给出 Windows 服务、Linux 或华硕路由器可直接粘贴的命令。约 30 秒后，代理上的打印机即加入设备列表。</p></div>
-        <figure class="shot"><a href="../img/zh/enroll-agent.webp" target="_blank" rel="noopener"><img src="../img/zh/enroll-agent.webp" width="2000" height="1250" loading="lazy" decoding="async" alt="注册边缘代理：节点 ID 和站点字段"></a></figure>
+        <div class="ds-text"><h4>接入 USB 打印机</h4><p><b>设备 → 边缘节点 → 注册代理</b>可生成一次性令牌。节点 ID 默认使用代理设备的主机名，站点可留空。约 30 秒后，代理上的打印机即加入设备列表。</p></div>
+        <figure class="shot"><a href="../img/zh/enroll-agent.webp" target="_blank" rel="noopener"><img src="../img/zh/enroll-agent.webp" width="2000" height="1250" loading="lazy" decoding="async" alt="代理注册的一次性令牌生成对话框"></a></figure>
       </li>
       <li>
         <div class="ds-text"><h4>打印前预览标签</h4><p><b>打印 → 模板预览</b>使用与虚拟打印机相同的引擎渲染 ZPL，不会向任何打印机发送数据。</p></div>

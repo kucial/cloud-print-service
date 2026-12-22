@@ -85,7 +85,7 @@ Commands:
   token list    [--client-id <id>]
   token rotate  <token-id>
   token revoke  <token-id>
-  agent enroll  [--id pc7] [--site wh1] [--ttl 8760h]     one-time token for an edge agent
+  agent enroll  [--id pc7] [--site wh1] [--ttl 24h]      one-time token for an edge agent
   agent list                                          enrolled agents and health
   agent revoke   <agent-id>                             drop an agent and its printers
   discover list                                        discovered-but-not-adopted devices
@@ -309,9 +309,9 @@ func agentCmd(args []string) error {
 	sub := args[0]
 	fs := flag.NewFlagSet("agent "+sub, flag.ExitOnError)
 	c := newClient(fs)
-	agentID := fs.String("id", "", "agent id (default: the hostname you enroll from)")
+	agentID := fs.String("id", "", "agent id (default: chosen on the agent)")
 	site := fs.String("site", "", "site this agent belongs to, e.g. wh1")
-	ttl := fs.String("ttl", "8760h", "agent credential lifetime (default: 1 year)")
+	ttl := fs.String("ttl", "", "one-time token lifetime (default: server enrollment TTL)")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -319,21 +319,32 @@ func agentCmd(args []string) error {
 
 	switch sub {
 	case "enroll":
-		body := map[string]any{"site": *site, "ttl": *ttl}
+		body := map[string]any{}
 		if *agentID != "" {
 			body["agent_id"] = *agentID
-		} else if host, err := os.Hostname(); err == nil && host != "" {
-			body["hostname"] = host
+		}
+		if *site != "" {
+			body["site"] = *site
+		}
+		if *ttl != "" {
+			body["ttl"] = *ttl
 		}
 		out, err := c.do("POST", "/api/v1/admin/agents/enroll", body)
 		if err != nil {
 			return err
 		}
 		secret, _ := out["token"].(string)
-		fmt.Printf("agent %v enrolled at %v\n\n", out["agent_id"], c.base)
+		fmt.Printf("Enrollment token issued at %v\n\n", c.base)
 		fmt.Printf("  one-time token (shown once): %s\n\n", secret)
 		fmt.Printf("  On the packing PC:\n")
-		fmt.Printf("    cps-agent -enroll %s -site %v\n", secret, *site)
+		fmt.Printf("    cps-agent -setup -server %q", c.base)
+		if *agentID != "" {
+			fmt.Printf(" -id %q", *agentID)
+		}
+		if *site != "" {
+			fmt.Printf(" -site %q", *site)
+		}
+		fmt.Println()
 		fmt.Printf("\n  It stops working once the agent has enrolled.\n")
 		return nil
 

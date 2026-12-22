@@ -1167,7 +1167,7 @@ paths:
       tags:
         - Edge Agents
       summary: Enroll Agent (Generate Bootstrap Token)
-      description: Issues a single-use bootstrap token for packing PC deployment. Admin only.
+      description: Admins can issue a one-time token with {}. An agent redeems it on this endpoint with agent_id or hostname to receive a bootstrap token for registration. Site is optional. An admin may also issue a named bootstrap token directly.
       security:
         - BearerAuth: []
       requestBody:
@@ -1176,9 +1176,12 @@ paths:
           application/json:
             schema:
               type: object
-              required: [agent_id]
               properties:
                 agent_id:
+                  type: string
+                hostname:
+                  type: string
+                os:
                   type: string
                 site:
                   type: string
