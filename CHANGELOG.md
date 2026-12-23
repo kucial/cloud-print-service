@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- CPS batches API request counts and last-use timestamps every minute and saves them on graceful shutdown. The panel and CLI include pending counts. Print job counts still update immediately.
+
 ## [v0.3.4] - 2026-12-23
 
 ### Added

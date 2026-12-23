@@ -1533,7 +1533,8 @@
                           },
                           "uses": {
                             "type": "integer",
-                            "description": "Authenticated API requests, including agent heartbeats and queue polls. Tracked on a best-effort basis."
+                            "format": "int64",
+                            "description": "Authenticated API requests, including agent heartbeats and queue polls. Includes pending uses. CPS saves these counts every minute and on graceful shutdown. Abrupt stops can lose unsaved counts."
                           },
                           "print_jobs": {
                             "type": "integer",

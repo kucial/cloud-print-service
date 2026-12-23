@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -194,13 +195,55 @@ func TestUseTracking(t *testing.T) {
 	if _, err := s.Verify(ctx, secret); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(10 * time.Millisecond)
 	got, err := s.Get(ctx, tok.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got.LastUsedAt == nil || got.Uses < 1 {
 		t.Fatalf("usage must be tracked: %+v", got)
+	}
+}
+
+func TestConcurrentUsageFlush(t *testing.T) {
+	ctx := t.Context()
+	s := newSvc(t)
+	tok, secret, err := s.Issue(ctx, IssueRequest{ClientID: "erp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			for range 100 {
+				if _, err := s.Verify(ctx, secret); err != nil {
+					t.Error(err)
+					return
+				}
+			}
+		})
+	}
+	wg.Go(func() {
+		for range 100 {
+			if err := s.FlushUsage(ctx); err != nil {
+				t.Error(err)
+				return
+			}
+		}
+	})
+	var previous int64
+	for range 100 {
+		got, err := s.Get(ctx, tok.ID)
+		if err != nil || got.Uses < previous || got.Uses > 800 {
+			t.Fatalf("inconsistent usage after %d: %+v %v", previous, got, err)
+		}
+		previous = got.Uses
+	}
+	wg.Wait()
+	if err := s.FlushUsage(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.store.Get(ctx, tok.ID); err != nil || got.Uses != 800 {
+		t.Fatalf("expected 800 uses: %+v %v", got, err)
 	}
 }
 

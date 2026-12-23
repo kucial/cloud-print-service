@@ -58,7 +58,7 @@ type Token struct {
 	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
 	RevokedAt  *time.Time `json:"revoked_at,omitempty"`
 	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
-	Uses       int        `json:"uses"`
+	Uses       int64      `json:"uses"`
 	PrintJobs  int64      `json:"print_jobs"` // New submissions for business tokens, dispatch grants for agents.
 }
 
@@ -84,7 +84,8 @@ type Store interface {
 	Revoke(ctx context.Context, id string, at time.Time) error
 	// Consume atomically revokes a one-time token, returning ErrRevoked if already spent.
 	Consume(ctx context.Context, id string, at time.Time) error
-	Touch(ctx context.Context, id string, at time.Time) error
+	// AddUsage applies the entire batch or none of it, skipping purged tokens.
+	AddUsage(ctx context.Context, batch map[string]Usage) error
 	AddPrintJobs(ctx context.Context, id string, n int64) error
 	Delete(ctx context.Context, id string) error
 }
@@ -183,15 +184,14 @@ func (s *MemoryStore) Consume(ctx context.Context, id string, at time.Time) erro
 	return nil
 }
 
-func (s *MemoryStore) Touch(ctx context.Context, id string, at time.Time) error {
+func (s *MemoryStore) AddUsage(ctx context.Context, batch map[string]Usage) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	e, ok := s.tokens[id]
-	if !ok {
-		return ErrNotFound
+	for id, u := range batch {
+		if e := s.tokens[id]; e != nil {
+			u.apply(&e.t)
+		}
 	}
-	e.t.LastUsedAt = &at
-	e.t.Uses++
 	return nil
 }
 
@@ -224,6 +224,10 @@ type Service struct {
 	defaultTTL time.Duration
 	now        func() time.Time
 	rand       func(n int) ([]byte, error)
+
+	flushMu sync.RWMutex // Keep Get/List snapshots consistent across a flush.
+	usageMu sync.Mutex   // Never held during I/O on the authentication path.
+	pending map[string]Usage
 }
 
 func NewService(store Store, defaultTTL time.Duration) *Service {
@@ -232,6 +236,7 @@ func NewService(store Store, defaultTTL time.Duration) *Service {
 	}
 	return &Service{
 		store:      store,
+		pending:    make(map[string]Usage),
 		defaultTTL: defaultTTL,
 		now:        func() time.Time { return time.Now().UTC() },
 		rand: func(n int) ([]byte, error) {
@@ -335,12 +340,9 @@ func (s *Service) Verify(ctx context.Context, secret string) (*Token, error) {
 	if t.ExpiresAt != nil && now.After(*t.ExpiresAt) {
 		return t, ErrExpired
 	}
-	// Best-effort usage tracking; never fail a request because of it.
-	go func() {
-		bg, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		_ = s.store.Touch(bg, t.ID, now)
-	}()
+	s.usageMu.Lock()
+	s.pending[t.ID] = s.pending[t.ID].add(Usage{Count: 1, LastUsedAt: now})
+	s.usageMu.Unlock()
 	return t, nil
 }
 
@@ -352,6 +354,8 @@ func (s *Service) AddPrintJobs(ctx context.Context, id string, n int64) error {
 }
 
 func (s *Service) Get(ctx context.Context, id string) (*Token, error) {
+	s.flushMu.RLock()
+	defer s.flushMu.RUnlock()
 	t, err := s.store.Get(ctx, id)
 	if err != nil {
 		return nil, err
@@ -359,11 +363,21 @@ func (s *Service) Get(ctx context.Context, id string) (*Token, error) {
 	if t.ID == "" {
 		return nil, ErrNotFound
 	}
+	s.usageMu.Lock()
+	s.pending[id].apply(t)
+	s.usageMu.Unlock()
 	return t, nil
 }
 
 func (s *Service) List(ctx context.Context, clientID string) ([]Token, error) {
+	s.flushMu.RLock()
 	out, err := s.store.List(ctx, clientID)
+	s.usageMu.Lock()
+	for i := range out {
+		s.pending[out[i].ID].apply(&out[i])
+	}
+	s.usageMu.Unlock()
+	s.flushMu.RUnlock()
 	if err != nil {
 		return nil, err
 	}

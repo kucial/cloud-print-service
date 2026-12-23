@@ -525,6 +525,14 @@ Decisions:
 hashes, so restarts keep every integration and agent credential. `authenticate()` calls
 `token.Verify`, so a future Postgres store changes nothing above that layer.
 
+Each successful verification increments an in-memory counter for the issued token
+and records the latest use time. Token reads include pending statistics. Every
+minute, and once after HTTP shutdown, CPS adds the pending counts to the current
+token records in one transaction. Purged tokens are skipped. On failure the
+batch merges back into pending usage for the next attempt. This keeps frequent
+idle polls from producing one SQLite write per request. Print job counts,
+revocations and one-time token consumption still go directly to the store.
+
 ### 7.6 Operator panel
 
 Pattern taken from mihomo/clash: the UI is a static bundle embedded in the binary and

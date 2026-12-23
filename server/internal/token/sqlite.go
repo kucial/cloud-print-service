@@ -114,6 +114,13 @@ func (s *SQLiteStore) update(ctx context.Context, id string, fn func(t *Token)) 
 		return err
 	}
 	defer tx.Rollback()
+	if err := updateToken(ctx, tx, id, fn); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func updateToken(ctx context.Context, tx *sql.Tx, id string, fn func(t *Token)) error {
 	t, err := scanToken(tx.QueryRowContext(ctx, `SELECT doc FROM tokens WHERE id = ?`, id))
 	if err != nil {
 		return err
@@ -126,7 +133,7 @@ func (s *SQLiteStore) update(ctx context.Context, id string, fn func(t *Token)) 
 	if _, err := tx.ExecContext(ctx, `UPDATE tokens SET doc = ? WHERE id = ?`, string(doc), id); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return nil
 }
 
 func (s *SQLiteStore) Revoke(ctx context.Context, id string, at time.Time) error {
@@ -161,11 +168,18 @@ func (s *SQLiteStore) Consume(ctx context.Context, id string, at time.Time) erro
 	return tx.Commit()
 }
 
-func (s *SQLiteStore) Touch(ctx context.Context, id string, at time.Time) error {
-	return s.update(ctx, id, func(t *Token) {
-		t.LastUsedAt = &at
-		t.Uses++
-	})
+func (s *SQLiteStore) AddUsage(ctx context.Context, batch map[string]Usage) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for id, u := range batch {
+		if err := updateToken(ctx, tx, id, u.apply); err != nil && !errors.Is(err, ErrNotFound) {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func (s *SQLiteStore) AddPrintJobs(ctx context.Context, id string, n int64) error {

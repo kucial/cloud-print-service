@@ -339,6 +339,12 @@ The same job can appear under both the submitting token and the agent token,
 so do not add those totals together. Check the job state for evidence of printing.
 Job counts start at zero on upgrade or token rotation. Earlier activity is unavailable.
 
+The panel and CLI include the latest request counts and last-use times on refresh.
+CPS saves these statistics to SQLite every 60 seconds and on graceful shutdown.
+An abrupt stop can lose updates since the last successful save. If a save fails,
+CPS logs a warning and retries the pending counts on the next flush. Print job
+counts still update immediately.
+
 The API is described at `http://<server>:8080/docs/` (OpenAPI at `/openapi.yaml`).
 
 ---

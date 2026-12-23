@@ -247,13 +247,30 @@ func main() {
 		}
 	}()
 
-	<-ctx.Done()
+	flushUsage := func(parent context.Context) {
+		flushCtx, cancel := context.WithTimeout(parent, 5*time.Second)
+		defer cancel()
+		if err := tokenSvc.FlushUsage(flushCtx); err != nil {
+			log.Warn("cannot persist token usage", "err", err)
+		}
+	}
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
+	for ctx.Err() == nil {
+		select {
+		case <-ticker.C:
+			flushUsage(ctx)
+		case <-ctx.Done():
+		}
+	}
 	log.Info("shutting down")
 	shutCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(shutCtx); err != nil {
 		log.Error("graceful shutdown failed", "err", err)
 	}
+	// Capture requests that authenticated during shutdown before closing SQLite.
+	flushUsage(context.Background())
 }
 
 // openStores opens the job store and the token store for the configured driver. With
