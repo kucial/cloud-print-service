@@ -59,6 +59,7 @@ type Token struct {
 	RevokedAt  *time.Time `json:"revoked_at,omitempty"`
 	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
 	Uses       int        `json:"uses"`
+	PrintJobs  int64      `json:"print_jobs"` // New submissions for business tokens, dispatch grants for agents.
 }
 
 // Active reports whether the token may still be used.
@@ -84,6 +85,7 @@ type Store interface {
 	// Consume atomically revokes a one-time token, returning ErrRevoked if already spent.
 	Consume(ctx context.Context, id string, at time.Time) error
 	Touch(ctx context.Context, id string, at time.Time) error
+	AddPrintJobs(ctx context.Context, id string, n int64) error
 	Delete(ctx context.Context, id string) error
 }
 
@@ -190,6 +192,17 @@ func (s *MemoryStore) Touch(ctx context.Context, id string, at time.Time) error 
 	}
 	e.t.LastUsedAt = &at
 	e.t.Uses++
+	return nil
+}
+
+func (s *MemoryStore) AddPrintJobs(ctx context.Context, id string, n int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e, ok := s.tokens[id]
+	if !ok {
+		return ErrNotFound
+	}
+	e.t.PrintJobs += n
 	return nil
 }
 
@@ -329,6 +342,13 @@ func (s *Service) Verify(ctx context.Context, secret string) (*Token, error) {
 		_ = s.store.Touch(bg, t.ID, now)
 	}()
 	return t, nil
+}
+
+func (s *Service) AddPrintJobs(ctx context.Context, id string, n int64) error {
+	if id == "" || n <= 0 {
+		return nil
+	}
+	return s.store.AddPrintJobs(ctx, id, n)
 }
 
 func (s *Service) Get(ctx context.Context, id string) (*Token, error) {

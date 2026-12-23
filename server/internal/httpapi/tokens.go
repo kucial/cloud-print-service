@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -105,6 +106,20 @@ func (s *Server) issueToken(w http.ResponseWriter, r *http.Request) {
 		"usage":      "Authorization: Bearer " + secret,
 		"warning":    "store this secret now; it cannot be retrieved again",
 	})
+}
+
+// Count committed work even if the client disconnects. A statistics failure
+// must never turn an accepted job or single-use dispatch grant into an error.
+func (s *Server) recordPrintJobs(r *http.Request, n int64) {
+	id := ClientFrom(r.Context()).TokenID
+	if s.tokens == nil || id == "" || n == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 2*time.Second)
+	defer cancel()
+	if err := s.tokens.AddPrintJobs(ctx, id, n); err != nil {
+		s.log.Warn("failed to count print jobs", "token_id", id, "count", n, "err", err)
+	}
 }
 
 func (s *Server) listTokens(w http.ResponseWriter, r *http.Request) {

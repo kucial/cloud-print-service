@@ -168,6 +168,7 @@ export interface TokenItem {
   revoked_at?: string;
   last_used_at?: string;
   uses: number;
+  print_jobs?: number;
 }
 
 export interface AgentEnrollResponse {

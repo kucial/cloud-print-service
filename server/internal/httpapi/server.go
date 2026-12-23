@@ -376,6 +376,9 @@ func (s *Server) testPrint(w http.ResponseWriter, r *http.Request) {
 		s.writeJobErr(w, err)
 		return
 	}
+	if !replayed {
+		s.recordPrintJobs(r, 1)
+	}
 	out := jobAccepted(j, replayed)
 	out["label"] = page // kept as "label" for clients written against label printers
 	writeJSON(w, http.StatusAccepted, out)
@@ -541,6 +544,7 @@ func (s *Server) submitBatch(w http.ResponseWriter, r *http.Request) {
 	// Per-item independent outcome: one bad label must not sink the batch.
 	results := make([]any, 0, len(body.Items))
 	accepted := 0
+	var created int64
 	for i, it := range body.Items {
 		j, replayed, err := s.jobs.Submit(r.Context(), job.SubmitRequest{
 			ClientID:       ClientFrom(r.Context()).ID,
@@ -562,12 +566,16 @@ func (s *Server) submitBatch(w http.ResponseWriter, r *http.Request) {
 			results = append(results, map[string]any{"index": i, "accepted": false, "error": errString(err)})
 		default:
 			accepted++
+			if !replayed {
+				created++
+			}
 			results = append(results, map[string]any{
 				"index": i, "accepted": true, "replayed": replayed,
 				"job_id": j.ID, "state": j.State, "printer_id": j.PrinterID,
 			})
 		}
 	}
+	s.recordPrintJobs(r, created)
 	status := http.StatusOK
 	if accepted > 0 {
 		status = http.StatusAccepted
@@ -586,6 +594,8 @@ func (s *Server) dispatch(w http.ResponseWriter, r *http.Request, req job.Submit
 	status := http.StatusAccepted
 	if replayed {
 		status = http.StatusOK // nothing new happened; tell the caller clearly
+	} else {
+		s.recordPrintJobs(r, 1)
 	}
 	writeJSON(w, status, jobAccepted(j, replayed))
 }

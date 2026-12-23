@@ -700,6 +700,11 @@ code, .font-mono {
   background: var(--panel-2);
 }
 
+.tokens-table th,
+.tokens-table .job-count {
+  white-space: nowrap;
+}
+
 .data-table tbody tr:last-child td {
   border-bottom: none;
 }

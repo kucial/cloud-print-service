@@ -256,7 +256,7 @@ func tokenCmd(args []string) error {
 		}
 		items, _ := out["items"].([]any)
 		w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(w, "ID\tCLIENT\tROLE\tPREFIX\tEXPIRES\tSTATUS\tUSES")
+		fmt.Fprintln(w, "ID\tCLIENT\tROLE\tPREFIX\tEXPIRES\tSTATUS\tAPI REQUESTS\tPRINT JOBS")
 		for _, it := range items {
 			m := it.(map[string]any)
 			status := "active"
@@ -271,8 +271,16 @@ func tokenCmd(args []string) error {
 			if v, ok := m["expires_at"].(string); ok && v != "" {
 				exp = v[:min(19, len(v))]
 			}
-			fmt.Fprintf(w, "%v\t%v\t%v\t%v\t%v\t%v\t%v\n",
-				m["id"], m["client_id"], m["role"], m["prefix"], exp, status, m["uses"])
+			jobs := "-"
+			if n := m["print_jobs"]; n != nil && m["kind"] != "agent-bootstrap" {
+				action := "submitted"
+				if m["kind"] == "agent" {
+					action = "authorized"
+				}
+				jobs = fmt.Sprintf("%v %s", n, action)
+			}
+			fmt.Fprintf(w, "%v\t%v\t%v\t%v\t%v\t%v\t%v\t%s\n",
+				m["id"], m["client_id"], m["role"], m["prefix"], exp, status, m["uses"], jobs)
 		}
 		_ = w.Flush()
 		fmt.Printf("\n%d token(s), %v active\n", len(items), out["active"])

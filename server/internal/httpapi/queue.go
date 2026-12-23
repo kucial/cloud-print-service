@@ -146,6 +146,7 @@ func (s *Server) queueSync(w http.ResponseWriter, r *http.Request) {
 		}
 		if granted {
 			out.Granted = in.Claim
+			s.recordPrintJobs(r, 1)
 		}
 		if uncertain {
 			out.Uncertain = in.Claim

@@ -330,6 +330,15 @@ cpsctl token revoke <token-id>
 Tokens are stored (as hashes) in the server's database, so they survive restarts. Keep
 the `api_keys` in `config.json` for administrators and break-glass access.
 
+The **Tokens** panel and `cpsctl token list` show two counters per credential.
+**API requests** include heartbeats and queue polls, even while printers are idle.
+**Print jobs** count new jobs submitted by a business token (including test prints)
+or dispatches authorized for an agent token. Each new batch item counts once.
+Retries of the same job and extra copies do not increase the job count.
+The same job can appear under both the submitting token and the agent token,
+so do not add those totals together. Check the job state for evidence of printing.
+Job counts start at zero on upgrade or token rotation. Earlier activity is unavailable.
+
 The API is described at `http://<server>:8080/docs/` (OpenAPI at `/openapi.yaml`).
 
 ---

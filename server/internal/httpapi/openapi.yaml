@@ -934,6 +934,29 @@ paths:
       responses:
         '200':
           description: Tokens list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  count:
+                    type: integer
+                  active:
+                    type: integer
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        kind:
+                          type: string
+                        uses:
+                          type: integer
+                          description: Authenticated API requests, including agent heartbeats and queue polls. Tracked on a best-effort basis.
+                        print_jobs:
+                          type: integer
+                          format: int64
+                          description: Per-token count since tracking began. Business tokens count newly accepted jobs, including test jobs and each new batch item. Agent tokens count single-use dispatch grants. Replays, extra copies and idle polls add nothing. Counts are best effort and do not confirm physical printing.
 
   /admin/tokens/{token_id}:
     delete:

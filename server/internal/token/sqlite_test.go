@@ -47,10 +47,16 @@ func TestTokenLifecycleOnEveryStore(t *testing.T) {
 				t.Fatalf("verify: %v", err)
 			}
 			// Use is recorded asynchronously by Verify.
+			if err := s.AddPrintJobs(ctx, tok.ID, 2); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.AddPrintJobs(ctx, tok.ID, 1); err != nil {
+				t.Fatal(err)
+			}
 			deadline := time.Now().Add(time.Second)
 			for {
 				got, _ := s.Get(ctx, tok.ID)
-				if got.Uses == 1 && got.LastUsedAt != nil {
+				if got.Uses == 1 && got.LastUsedAt != nil && got.PrintJobs == 3 {
 					break
 				}
 				if time.Now().After(deadline) {
@@ -92,6 +98,9 @@ func TestSQLiteTokensSurviveRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := s.AddPrintJobs(ctx, tok.ID, 1); err != nil {
+		t.Fatal(err)
+	}
 	db.Close()
 
 	db = openTokenDB(t, path)
@@ -99,7 +108,7 @@ func TestSQLiteTokensSurviveRestart(t *testing.T) {
 	st, _ = NewSQLiteStore(ctx, db)
 	s = NewService(st, time.Hour)
 	got, err := s.Verify(ctx, secret)
-	if err != nil || got.ID != tok.ID || got.AgentID != "pc7" {
+	if err != nil || got.ID != tok.ID || got.AgentID != "pc7" || got.PrintJobs != 1 {
 		t.Fatalf("agent credential lost across restart: %+v %v", got, err)
 	}
 	// Verify records the use in the background; let that write finish before the

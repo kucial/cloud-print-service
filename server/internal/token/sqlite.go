@@ -168,6 +168,12 @@ func (s *SQLiteStore) Touch(ctx context.Context, id string, at time.Time) error 
 	})
 }
 
+func (s *SQLiteStore) AddPrintJobs(ctx context.Context, id string, n int64) error {
+	return s.update(ctx, id, func(t *Token) {
+		t.PrintJobs += n
+	})
+}
+
 func (s *SQLiteStore) Delete(ctx context.Context, id string) error {
 	res, err := s.db.ExecContext(ctx, `DELETE FROM tokens WHERE id = ?`, id)
 	if err != nil {

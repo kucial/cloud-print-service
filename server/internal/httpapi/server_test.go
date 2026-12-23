@@ -281,6 +281,48 @@ func TestUpdatePrinterAttributesAndPaperSizeMM(t *testing.T) {
 	}
 }
 
+func TestTokenPrintJobs(t *testing.T) {
+	ts := newTestServer(t, mockSpec("p1", &domain.MockCfg{State: "idle"}))
+	const path = "/api/v1/admin/tokens"
+	issue := func() (string, string) {
+		t.Helper()
+		resp, out := do(t, ts, "POST", path, opsKey, `{"client_id":"erp"}`)
+		if resp.StatusCode != http.StatusCreated {
+			t.Fatalf("issue: %v", out)
+		}
+		return out["id"].(string), out["token"].(string)
+	}
+	id, key := issue()
+	otherID, otherKey := issue()
+	const first = `{"printer_id":"p1","external_id":"a","zpl":"^XA^FDhello^FS^XZ","copies":3}`
+	const batch = `{"items":[` + first + `,
+		{"printer_id":"ghost","external_id":"bad","zpl":"^XA^XZ"},
+		{"printer_id":"p1","external_id":"b","zpl":"^XA^XZ"},
+		{"printer_id":"p1","external_id":"c","zpl":"^XA^XZ"}]}`
+	for _, tc := range []struct {
+		path, secret, body string
+		status             int
+	}{
+		{"/api/v1/jobs", key, first, 202},
+		{"/api/v1/jobs", otherKey, first, 200},
+		{"/api/v1/jobs/batch", key, batch, 202},
+		{"/api/v1/jobs/batch", key, batch, 202},
+	} {
+		if resp, out := do(t, ts, "POST", tc.path, tc.secret, tc.body); resp.StatusCode != tc.status {
+			t.Fatalf("%s: %d %v", tc.path, resp.StatusCode, out)
+		}
+	}
+	_, list := do(t, ts, "GET", path, opsKey, "")
+	counts := map[string]any{}
+	for _, entry := range list["items"].([]any) {
+		item := entry.(map[string]any)
+		counts[item["id"].(string)] = item["print_jobs"]
+	}
+	if counts[id] != float64(3) || counts[otherID] != float64(0) {
+		t.Fatalf("want three new jobs on first token only, got %v", counts)
+	}
+}
+
 func TestSubmitAndReplay(t *testing.T) {
 	ts := newTestServer(t, mockSpec("p1", &domain.MockCfg{State: "idle"}))
 	payload := `{"printer_id":"p1","external_id":"OK-1","zpl":"^XA^FDhello^FS^XZ","biz_ref":"OK-1"}`

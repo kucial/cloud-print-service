@@ -8,7 +8,7 @@ import { ModalBackdrop } from '../components/ModalBackdrop';
 import { Key, Plus, RotateCw, Trash2, Copy, Check, X, ShieldAlert } from 'lucide-react';
 
 export const TokensView: React.FC = () => {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const { toast } = useToast();
   const [tokens, setTokens] = useState<TokenItem[]>([]);
   const [loading, setLoading] = useState(false);
@@ -113,7 +113,7 @@ export const TokensView: React.FC = () => {
       </div>
 
       {/* Issue Token Form Card */}
-      <div className="card mb-6">
+      <div className="card">
         <h2 className="card-title mb-4">
           <Key size={16} className="text-accent" /> {t('issue_card_title')}
         </h2>
@@ -178,8 +178,11 @@ export const TokensView: React.FC = () => {
       </div>
 
       {/* Tokens Table */}
+      <div id="token-usage-hint" className="text-muted text-sm">
+        {t('token_usage_hint')}
+      </div>
       <div className="table-responsive">
-        <table className="data-table">
+        <table className="data-table tokens-table">
           <thead>
             <tr>
               <th>{t('th_token_id')}</th>
@@ -189,7 +192,8 @@ export const TokensView: React.FC = () => {
               <th>{t('th_note')}</th>
               <th>{t('th_expires_at')}</th>
               <th>{t('status')}</th>
-              <th>{t('th_uses')}</th>
+              <th aria-describedby="token-usage-hint">{t('th_uses')}</th>
+              <th aria-describedby="token-usage-hint">{t('th_print_jobs')}</th>
               <th>{t('actions')}</th>
             </tr>
           </thead>
@@ -233,7 +237,14 @@ export const TokensView: React.FC = () => {
                         {statusLabel}
                       </span>
                     </td>
-                    <td className="font-mono text-sm">{tItem.uses || 0}</td>
+                    <td className="font-mono text-sm">{(tItem.uses ?? 0).toLocaleString(locale)}</td>
+                    <td className="text-sm job-count">
+                      {tItem.kind === 'agent-bootstrap' || tItem.print_jobs == null
+                        ? '—'
+                        : t(tItem.kind === 'agent' ? 'token_jobs_granted' : 'token_jobs_submitted', {
+                            count: tItem.print_jobs.toLocaleString(locale),
+                          })}
+                    </td>
                     <td>
                       {!isRevoked && (
                         <div className="table-btn-group">
@@ -259,7 +270,7 @@ export const TokensView: React.FC = () => {
               })
             ) : (
               <tr>
-                <td colSpan={9} className="text-center text-muted py-6">
+                <td colSpan={10} className="text-center text-muted py-6">
                   {t('no_tokens')}
                 </td>
               </tr>

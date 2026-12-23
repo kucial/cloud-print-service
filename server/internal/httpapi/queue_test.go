@@ -182,12 +182,19 @@ func TestAgentQueueHTTP(t *testing.T) {
 			if sync(agentapi.QueueSync{Claim: j.ID})["granted"] != j.ID {
 				t.Fatal("no grant")
 			}
+			if sync(agentapi.QueueSync{Claim: j.ID})["granted"] != nil {
+				t.Fatal("duplicate grant")
+			}
 			call("POST", cancel, opsKey, nil, 409)
 			sync(agentapi.QueueSync{Results: []agentapi.QueueReceipt{{ID: j.ID, State: "spooled", JobID: 12}}})
 			if call("GET", base+"/"+j.ID, opsKey, nil, 200)["state"] != "spooled" {
 				t.Fatal("missing receipt")
 			}
 		}
+	}
+	items := call("GET", "/api/v1/admin/tokens", opsKey, nil, 200)["items"].([]any)
+	if len(items) != 1 || items[0].(map[string]any)["print_jobs"] != float64(1) {
+		t.Fatalf("only the single dispatch grant should count: %v", items)
 	}
 }
 
