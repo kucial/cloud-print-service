@@ -534,7 +534,11 @@ export const en = {
   setup_step4_desc: 'Register local TrueType (.ttf) fonts under render.fonts in config.json. CPS pre-encodes them as :Z64: payloads at startup (no 3 MB limit), matches ^CW/^A@ names automatically, and warns in X-Render-Warnings if a referenced font is unregistered.',
   setup_step5_title: '5. Upgrading Server & Agents',
   setup_step5_desc: 'Back up the active SQLite database before replacing the server binary or image. Adjust both paths in this Linux example. Keep the data volume, restart CPS and refresh /ui/ with the cache cleared.',
-  setup_upgrade_windows: 'Windows service upgrades preserve agent.json. Run net stop cps-agent, replace cps-agent.exe and run net start cps-agent. To change the service path, run .\\cps-agent.exe -install as Administrator from the new folder. For desktop upgrades, quit from the tray, replace cps-agent-gui.exe and relaunch.',
+  setup_upgrade_windows: 'Open Command Prompt (cmd.exe) as Administrator. Record the executable and -config paths in BINARY_PATH_NAME. Keep agent.json and the queue folder beside it. No new token is needed.',
+  setup_upgrade_windows_install: 'Extract the new agent to a permanent folder under Program Files. Run these commands there, replacing the default config path with the one above if different. Windows will restart the service from this folder.',
+  setup_upgrade_windows_verify: 'Check that the path points to the new executable and the state reaches RUNNING. In Edge agents, verify the version, heartbeat and printer count before resuming submissions.',
+  setup_upgrade_windows_recovery: 'If the agent stays offline, check agent.log beside agent.json. To roll back, run the previous executable with -install and the same -config path.',
+  setup_upgrade_desktop: 'For the desktop app, quit from the tray, replace cps-agent-gui.exe and relaunch.',
   setup_upgrade_warning: 'Pause submissions and drain pending jobs. Upgrade the server and agents together. Since v0.2.0, agent printer sockets require authenticated encryption and reject plaintext connections.',
 
   // Printer enable / disable

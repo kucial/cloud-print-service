@@ -181,7 +181,16 @@ export const SetupGuideView: React.FC<SetupGuideViewProps> = ({ setTab }) => {
           <span>{t('setup_upgrade_warning')}</span>
         </div>
         <CodeBlock code={backupCommand} />
-        <p className="text-sm text-muted mt-3">{t('setup_upgrade_windows')}</p>
+        <h3 className="text-sm mt-4 mb-2">{t('setup_tab_win_svc')}</h3>
+        <p className="text-sm text-muted mb-2">{t('setup_upgrade_windows')}</p>
+        <CodeBlock code="sc.exe qc cps-agent" />
+        <p className="text-sm text-muted mt-3 mb-2">{t('setup_upgrade_windows_install')}</p>
+        <CodeBlock code={String.raw`.\cps-agent.exe -version
+.\cps-agent.exe -install -config "%ProgramData%\cps-agent\agent.json"`} />
+        <p className="text-sm text-muted mt-3 mb-2">{t('setup_upgrade_windows_verify')}</p>
+        <CodeBlock code={'sc.exe qc cps-agent\nsc.exe query cps-agent'} />
+        <p className="text-sm text-muted mt-3">{t('setup_upgrade_windows_recovery')}</p>
+        <p className="text-sm text-muted mt-3">{t('setup_upgrade_desktop')}</p>
       </div>
     </div>
   );

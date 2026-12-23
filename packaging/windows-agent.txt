@@ -3,7 +3,7 @@ Upgrade CPS first. Drain pending jobs before changing the backend or printers.
 Use either the desktop app or the service on each PC. Both use an outbound
 connection and a persistent local queue. Use HTTPS to connect to CPS.
 
-Issue a one-time token in Agents or run this on the server
+For a fresh install, issue a one-time token in Agents or run this on the server
   cpsctl agent enroll
 
 Choosing printers
@@ -25,11 +25,35 @@ Windows service
   For a fresh install, enter the enrollment token when prompted.
     cps-agent.exe -setup -install -config "%ProgramData%\cps-agent\agent.json"
 
-  For an upgrade, keep the existing agent.json, credentials and queue directory.
   To edit settings, run the command without -install and restart the service.
 
-  The service log is %ProgramData%\cps-agent\agent.log.
+  The service log is agent.log next to agent.json.
   To remove the service, run cps-agent.exe -uninstall.
+
+Upgrade an existing Windows service
+  Pause new submissions and let all jobs finish. Keep the desktop app closed.
+  Use Command Prompt (cmd.exe) as Administrator. Record the old executable
+  and the -config path from BINARY_PATH_NAME before making changes.
+    sc.exe qc cps-agent
+
+  Keep agent.json and the queue folder beside it. No new token is needed.
+  Extract this release into a permanent, administrator-controlled folder
+  under Program Files. Windows will run the service from this folder.
+  In that folder, use the original -config path if different from this default.
+    .\cps-agent.exe -version
+    .\cps-agent.exe -install -config "%ProgramData%\cps-agent\agent.json"
+
+  The installer updates the service path and restarts the service.
+  If replacing the executable in place, run net stop cps-agent first, wait
+  for it to stop, keep a backup of the old executable, then replace it
+  and run the commands above.
+
+  Check the new path and confirm the service reaches RUNNING.
+    sc.exe qc cps-agent
+    sc.exe query cps-agent
+  Verify the version, recent heartbeat and printer count in Edge agents.
+  If needed, check agent.log and run the previous executable with -install
+  and the same -config path to roll back. Keep the queue intact.
 
 USB diagnostics
   To inspect cached Windows metadata and present USB printer interfaces

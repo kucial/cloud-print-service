@@ -433,6 +433,8 @@ Legacy `windows_queues` entries are ignored.
 
 ### Windows: service
 
+Already installed? Follow [Upgrade the Windows service](#upgrade-the-windows-service).
+
 1. Copy `cps-agent.exe` to the PC, for example `C:\Program Files\cps-agent\`.
 2. Open a **Command Prompt as Administrator** in the agent folder. Enter the server, site,
    agent ID and one-time token when prompted. Press Enter to keep the hostname and skip the site.
@@ -551,19 +553,70 @@ libusb (`brew install libusb`, then `go build -tags usb_libusb ./agent/cmd/cps-a
 - **Server:** back up the SQLite database first (section 1), replace the binary (or pull
   the new image while keeping the `cps-data` volume), and restart. Hard-refresh `/ui/` once
   so the browser picks up the new embedded panel bundle.
-- **Agent (Windows service):** saved config and credential (`%ProgramData%\cps-agent\agent.json`)
-  are preserved across upgrades — no new enrollment token is needed:
-  - *Same folder:* `net stop cps-agent`, replace `cps-agent.exe`, then `net start cps-agent`.
-  - *New folder or updated service flags:* run `cps-agent.exe -install` from an elevated
-    Administrator prompt — `-install` is idempotent and automatically stops the running
-    service, updates the executable/config path and removes the old inbound rule, and restarts it
-    (no `-uninstall` needed).
-  - If you do run `-uninstall` manually, close `services.msc` first so Windows finishes
-    removing the service entry immediately.
+- **Agent (Windows service)** — [Upgrade the Windows service](#upgrade-the-windows-service)
+  with the existing credential and local queue.
 - **Agent (Windows desktop GUI):** right-click the tray icon → **Quit**, replace
   `cps-agent-gui.exe`, and double-click it to start again.
 - **Agent (Linux / ASUS router):** replace `cps-agent`, then restart the systemd unit
   (`sudo systemctl restart cps-agent`) or router script; `agent.json` is reused as is.
+
+### Upgrade the Windows service
+
+For a PC already running `cps-agent` as a service, run the **new** `cps-agent.exe`
+with `-install` and the **existing** `-config` path. Windows runs the executable
+in that location on every start. The command updates and restarts the service.
+There is no need to uninstall, run setup or request a new enrollment token.
+
+1. **Prepare the PC.** Pause new submissions to its printers. Let pending jobs
+   finish, including jobs in the Windows print queue. Keep the desktop app closed.
+   Open **Command Prompt (cmd.exe) as Administrator** and inspect the service.
+
+   ```bat
+   sc.exe qc cps-agent
+   ```
+
+   Record the old executable and the path following `-config` in `BINARY_PATH_NAME`.
+   Keep that `agent.json` and its adjacent `queue` directory in place. The file
+   contains the credential. If the service is missing, check the
+   [first installation steps](#windows-service) before continuing.
+
+2. **Install from a permanent folder.** Extract the matching Windows agent ZIP
+   from [Releases](https://github.com/kucial/cloud-print-service/releases) to a
+   new folder under `C:\Program Files\cps-agent` that only administrators can
+   modify. Keep the previous version for rollback. Open the elevated prompt in
+   the new folder. Verify the version, then run the upgrade. Replace the default
+   config path below if step 1 showed a different one.
+
+   ```bat
+   .\cps-agent.exe -version
+   .\cps-agent.exe -install -config "%ProgramData%\cps-agent\agent.json"
+   ```
+
+   Expect `service updated and restarted`. Keep the new folder in place.
+   If reusing the **same executable path**, stop the service with
+   `net stop cps-agent`, wait for it to stop, save a copy of the old executable,
+   replace it and run the same `-install` command.
+
+3. **Verify before resuming submissions.** Check the executable and config paths
+   again and look for `RUNNING` in the service state.
+
+   ```bat
+   sc.exe qc cps-agent
+   sc.exe query cps-agent
+   ```
+
+   In **Devices → Edge agents** or with `cpsctl agent list`, confirm the new version,
+   a fresh heartbeat and the expected printer count. If the agent stays offline,
+   check `agent.log` beside `agent.json` for a recent `registered with server`
+   entry or an error.
+
+**Rollback.** If the installer reports an error, check the service path and state
+first. The installer attempts to restore the previous service configuration if
+the update fails. To switch back manually, run the previous executable with
+`-install` and the same `-config` path. For a same-folder upgrade, stop the
+service before restoring the old executable. Repeat the checks in step 3.
+Keep the queue intact and check physical output before resubmitting any
+`sent_unknown` job.
 
 ---
 

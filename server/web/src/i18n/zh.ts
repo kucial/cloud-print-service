@@ -536,7 +536,11 @@ export const zh: Record<TranslationKey, string> = {
   setup_step4_desc: '在服务端 config.json 的 render.fonts 中配置本地 .ttf 字体。启动时预编码为 :Z64:（支持大于 3 MB 的中文字体），自动按 ^CW/^A@ 匹配并回退，未注册字体会通过 X-Render-Warnings 和日志告警。',
   setup_step5_title: '5. 升级服务端与代理',
   setup_step5_desc: '替换服务端程序或镜像前先备份正在使用的 SQLite 数据库。请按实际情况修改下方 Linux 示例中的两个路径。保留数据卷，重启 CPS 后强制刷新 /ui/。',
-  setup_upgrade_windows: 'Windows 服务升级会保留 agent.json。运行 net stop cps-agent，替换 cps-agent.exe 后运行 net start cps-agent。若需更换服务路径，在新目录中以管理员身份运行 .\\cps-agent.exe -install。桌面版请先从托盘退出，替换 cps-agent-gui.exe 后重新启动。',
+  setup_upgrade_windows: '以管理员身份打开命令提示符（cmd.exe），运行下方命令，记下 BINARY_PATH_NAME 中的程序路径和 -config 路径。保留原有的 agent.json 和同目录下的 queue 文件夹，无需重新注册。',
+  setup_upgrade_windows_install: '将新版代理解压到 Program Files 下的新固定目录，在该目录执行以下命令。如果原配置路径与示例不同，请替换为上一步查到的路径。服务会自动重启，今后从这个目录运行。',
+  setup_upgrade_windows_verify: '检查服务路径是否指向新版程序，状态是否为 RUNNING。恢复提交任务前，在「边缘节点」中核对版本、最近心跳和打印机数量。',
+  setup_upgrade_windows_recovery: '如果代理仍离线，请查看 agent.json 同目录下的 agent.log。需要回滚时，用旧版程序执行 -install，并指定同一个 -config 路径。',
+  setup_upgrade_desktop: '桌面版请先从托盘退出，替换 cps-agent-gui.exe 后重新启动。',
   setup_upgrade_warning: '请暂停提交新任务，等待所有任务完成后同步升级服务端和代理。自 v0.2.0 起，代理打印端口强制使用认证加密，拒绝明文连接。',
 
   // 打印机启用 / 停用

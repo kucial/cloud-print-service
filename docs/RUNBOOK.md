@@ -142,11 +142,11 @@ two.
   The authenticated printer protocol is incompatible with older peers. Check agent
   versions in the panel before resuming submissions. Protect agent HTTP requests
   with HTTPS.
-- **Windows service agents:** `net stop cps-agent` → replace `cps-agent.exe` → `net start cps-agent`
-  (or run `cps-agent.exe -install` as Administrator to update the binary path and restart in
-  place without `-uninstall`). `agent.json` is kept, so no re-enrollment is needed. If
-  uninstalling manually, close `services.msc` first so SCM does not hold the service in
-  `MARKED_FOR_DELETE`.
+- **Windows service agents** — follow [Upgrade the Windows service](INSTALL.md#upgrade-the-windows-service).
+  In an elevated Command Prompt, use `sc.exe qc cps-agent` to find the current
+  `-config` path. Run the new executable with `-install` and that path from a
+  permanent folder. Preserve `agent.json` and its adjacent `queue` directory.
+  Verify the new path, service state, agent version and heartbeat before resuming.
 - **Windows desktop GUI agents:** Quit from the tray icon, replace `cps-agent-gui.exe`, and
   start it again.
 - Switching a Windows agent between `spooler` and `direct_usb`, or changing physical-printer selections or
