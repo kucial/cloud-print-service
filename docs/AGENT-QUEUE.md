@@ -64,7 +64,16 @@ The existing tenant-scoped `POST /api/v1/jobs/{job_id}/cancel` also works. A ser
 
 ## Delivery and recovery
 
-Each printer polls `POST /api/v1/agents/queue/sync` with its agent credential, typically every 500 ms when idle. Allow for per-printer request rates. Jobs stay `queued` on the server until committed to SQLite beside agent.json under the queue directory. Local limits are 1,000 active documents and 512 MiB of payload per agent, with a 32 MiB document maximum. Server queue capacity and TTL apply before local acceptance. A paused queue can still fill. Payloads are cleared on completion and acknowledged records retained for seven days.
+Each printer polls `POST /api/v1/agents/queue/sync` with its agent credential. The first sync runs immediately after registration. After a delivery, storage confirmation, dispatch grant or cancellation, the next sync waits 100 ms. Each subsequent empty sync doubles the delay up to the selected idle limit. A queue that starts idle goes straight to that limit.
+
+| Agent preset (`queue_polling`) | Waits after progress and consecutive empty syncs | Steady idle polls per printer |
+|---|---|---|
+| `balanced` (default) | 100 → 200 → 400 → 800 → 1,000 ms | About 1 per second |
+| `responsive` | 100 → 200 → 400 → 500 ms | About 2 per second |
+
+The delays start when the previous sync finishes. Both presets wait 3 seconds after a sync error. Heartbeats use the separate `poll_seconds` setting.
+
+Jobs stay `queued` on the server until committed to SQLite beside agent.json under the queue directory. Local limits are 1,000 active documents and 512 MiB of payload per agent, with a 32 MiB document maximum. Server queue capacity and TTL apply before local acceptance. A paused queue can still fill. Payloads are cleared on completion and acknowledged records retained for seven days.
 
 If the agent restarts with a USB device disconnected, it registers its local queue even with an empty printer list. You can still pause or cancel outstanding work. The agent reconciles receipts and cancellations without requesting documents or grants for the missing device. Dispatch resumes after discovery and registration. If the head document no longer matches the configured format, restore the original format or cancel that document to unblock the FIFO.
 

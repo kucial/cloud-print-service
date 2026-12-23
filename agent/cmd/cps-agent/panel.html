@@ -109,7 +109,8 @@
           <input id="s_token" name="token" class="mono" required spellcheck="false"></div>
         <div><label for="s_site" data-t="site"></label><input id="s_site" name="site"></div>
         <div><label for="s_agent" data-t="agentId"></label><input id="s_agent" name="agent_id" required></div>
-      <div class="wide backend hidden"></div>
+        <div class="wide"><label for="s_queue" data-t="queuePolling"></label><select id="s_queue" name="queue_polling"></select></div>
+        <div class="wide backend hidden"></div>
       </form>
       <div class="actions">
         <button class="primary" form="setupForm" type="submit" data-t="connect"></button>
@@ -169,6 +170,7 @@
           <div><label for="c_site" data-t="site"></label><input id="c_site" name="site"></div>
           <div><label for="c_agent" data-t="agentId"></label><input id="c_agent" name="agent_id" required></div>
           <div><label for="c_poll" data-t="poll"></label><input id="c_poll" name="poll_seconds" type="number" min="5" max="3600"></div>
+          <div class="wide"><label for="c_queue" data-t="queuePolling"></label><select id="c_queue" name="queue_polling"></select></div>
           <div class="wide"><label for="c_token" data-t="newToken"></label>
             <input id="c_token" name="token" class="mono" spellcheck="false"></div>
           <div class="wide backend hidden"></div>
@@ -206,6 +208,9 @@ const I18N = {
     connection: 'Connection',
     settingsHint: 'Changing the server address or the agent ID needs a new enrollment token. The agent restarts when you save.',
     poll: 'Heartbeat interval (s)',
+    queuePolling: 'Queue polling',
+    balanced: 'Balanced (100 ms active, up to 1 s idle)',
+    responsive: 'Responsive (100 ms active, up to 500 ms idle)',
     newToken: 'New enrollment token (only to re-enroll)', save: 'Save', saved: 'Saved; the agent is restarting.',
     reenroll: 'Re-enroll…', resetCred: 'Reset credential', resetConfirm: 'Clear the saved credential and return to setup?',
     authHint: 'The server rejected this agent\'s credential (401 Unauthorized). This happens if the token was revoked/expired or the server restarted in memory mode. Get a new enrollment token from the admin console to re-enroll.',
@@ -234,6 +239,9 @@ const I18N = {
     connection: '连接',
     settingsHint: '修改服务器地址或代理 ID 需要新的注册令牌。保存后代理会重新启动。',
     poll: '心跳间隔(秒)',
+    queuePolling: '任务轮询',
+    balanced: '资源平衡（繁忙 100 毫秒，空闲最长 1 秒）',
+    responsive: '响应优先（繁忙 100 毫秒，空闲最长 500 毫秒）',
     newToken: '新注册令牌(仅重新注册时填写)', save: '保存', saved: '已保存,代理正在重新启动。',
     reenroll: '重新注册…', resetCred: '清除凭证', resetConfirm: '确定清除已保存的凭证并返回初始注册页面？',
     authHint: '服务器拒绝了本机凭证 (401 Unauthorized)。可能原因是令牌已吊销/过期，或服务器以内存模式重启导致密钥丢失。请向管理员获取新的注册令牌并重新注册。',
@@ -293,6 +301,8 @@ function fill(prefix, cfg) {
   const set = (id, v) => { const el = $(prefix + id); if (el) el.value = v ?? ''; };
   set('server', cfg.server_url); set('site', cfg.site); set('agent', cfg.agent_id);
   set('poll', cfg.poll_seconds);
+  $(prefix + 'queue').replaceChildren(new Option(L.balanced, 'balanced'), new Option(L.responsive, 'responsive'));
+  set('queue', cfg.queue_polling || 'balanced');
 }
 
 function render(st) {

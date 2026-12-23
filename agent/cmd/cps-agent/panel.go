@@ -123,6 +123,7 @@ type panelConfig struct {
 	Host                        string   `json:"host"`
 	BasePort                    int      `json:"base_port"`
 	PollSecs                    int      `json:"poll_seconds"`
+	QueuePolling                string   `json:"queue_polling"`
 }
 
 type panelState struct {
@@ -151,7 +152,7 @@ func (p *panel) state(w http.ResponseWriter, r *http.Request) {
 		Version: version, ConfigPath: p.sup.path, Enrolled: cfg.Token != "",
 		Config: panelConfig{WindowsBackend: cfg.WindowsBackend, Printers: cfg.Printers, SpoolTimeoutSeconds: cfg.SpoolTimeoutSeconds,
 			SpoolTransferTimeoutSeconds: cfg.SpoolTransferTimeoutSeconds, ServerURL: cfg.ServerURL, AgentID: cfg.AgentID, Site: cfg.Site,
-			Host: cfg.Host, BasePort: cfg.BasePort, PollSecs: cfg.PollSecs}, Status: p.sup.State(),
+			Host: cfg.Host, BasePort: cfg.BasePort, PollSecs: cfg.PollSecs, QueuePolling: cfg.QueuePolling}, Status: p.sup.State(),
 		Logs: []string{},
 	}
 	if p.sup.logs != nil {
@@ -257,7 +258,10 @@ func applyForm(cfg *Config, f panelConfig) string {
 	if runtime.GOOS == "windows" && cfg.WindowsBackend == "" {
 		cfg.WindowsBackend = "spooler"
 	}
-	if err := cfg.validateBackend(runtime.GOOS); err != nil {
+	if f.QueuePolling != "" {
+		cfg.QueuePolling = f.QueuePolling
+	}
+	if err := cfg.validate(runtime.GOOS); err != nil {
 		return err.Error()
 	}
 	cfg.ServerURL = strings.TrimRight(u.String(), "/")

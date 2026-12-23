@@ -47,7 +47,7 @@ func TestSetupPrinterChoicesUseIEEE1284ModelAndUSBKey(t *testing.T) {
 }
 
 func TestInteractiveSetupSelectsDisplayedPrinter(t *testing.T) {
-	input := strings.NewReader("\n\n\n\n1\ntoken\n")
+	input := strings.NewReader("\n\n\n\n1\ntoken\nresponsive\n")
 	var output bytes.Buffer
 	cfg := Config{ServerURL: "http://server:8080", Site: "wh1", AgentID: "pc1", WindowsBackend: "spooler"}
 	cfg, token, err := interactiveSetup(cfg, input, &output, fakeDiscovery(
@@ -57,7 +57,7 @@ func TestInteractiveSetupSelectsDisplayedPrinter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if token != "token" || len(cfg.Printers) != 1 || cfg.Printers[0] != "usb-epson" {
+	if token != "token" || cfg.QueuePolling != pollResponsive || len(cfg.Printers) != 1 || cfg.Printers[0] != "usb-epson" {
 		t.Fatalf("setup = %+v token=%q", cfg, token)
 	}
 	if !strings.Contains(output.String(), "Zebra GK888t") {
@@ -122,7 +122,7 @@ func TestInteractiveSetupWithoutPrintersContinues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if token != "token" || cfg.Printers != nil {
+	if token != "token" || cfg.Printers != nil || cfg.QueuePolling != pollBalanced {
 		t.Fatalf("setup = %+v token=%q", cfg, token)
 	}
 	if !strings.Contains(output.String(), "No USB printers discovered") {

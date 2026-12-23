@@ -170,6 +170,10 @@ func (a *agent) startQueueWorker(ctx context.Context, id string) {
 }
 
 func (a *agent) runQueueWorker(ctx context.Context, id string) {
+	idleMax := time.Second
+	if a.cfg.QueuePolling == pollResponsive {
+		idleMax = 500 * time.Millisecond
+	}
 	delay := time.Duration(0)
 	for {
 		select {
@@ -177,7 +181,6 @@ func (a *agent) runQueueWorker(ctx context.Context, id string) {
 			return
 		case <-time.After(delay):
 		}
-		delay = 500 * time.Millisecond
 		// A rescan can replace the route and suspend dispatch together.
 		// Read both under one lock so a past registration cannot authorize it.
 		a.mu.RLock()
@@ -185,22 +188,29 @@ func (a *agent) runQueueWorker(ctx context.Context, id string) {
 		lp := a.printers[id]
 		a.mu.RUnlock()
 		if !registered {
+			delay = idleMax
 			continue
 		}
 		var b queuedBackend
 		if lp != nil {
 			b = lp.backend.(queuedBackend)
-		} else {
-			delay = 3 * time.Second
 		}
 		more, err := a.syncQueue(ctx, id, b, lp)
-		if err != nil {
+		switch {
+		case err != nil:
 			if ctx.Err() == nil {
 				a.log.Warn("queue sync failed", "printer_id", id, "err", err)
 			}
 			delay = 3 * time.Second
-		} else if more {
-			delay = 10 * time.Millisecond
+		case more:
+			delay = 100 * time.Millisecond
+		case lp == nil:
+			delay = 3 * time.Second
+		case delay == 0:
+			delay = idleMax
+		default:
+			// After progress, double the wait on each empty sync up to the preset cap.
+			delay = min(2*delay, idleMax)
 		}
 	}
 }

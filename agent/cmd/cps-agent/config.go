@@ -19,6 +19,11 @@ import (
 	"github.com/kucial/cloud-print-service/pkg/agentapi"
 )
 
+const (
+	pollBalanced   = "balanced"
+	pollResponsive = "responsive"
+)
+
 // Config is the agent's on-disk state. Created on first enrollment.
 type Config struct {
 	WindowsBackend              string            `json:"windows_backend,omitempty"`
@@ -31,6 +36,7 @@ type Config struct {
 	BasePort                    int               `json:"base_port"`
 	Host                        string            `json:"host"` // address the server can reach us on
 	PollSecs                    int               `json:"poll_seconds"`
+	QueuePolling                string            `json:"queue_polling,omitempty"`
 	LogLevel                    string            `json:"log_level,omitempty"`       // debug | info | warn | error
 	Printers                    []string          `json:"printers,omitempty"`        // physical printer selectors (default: all found)
 	PrinterFormats              map[string]string `json:"printer_formats,omitempty"` // explicit RAW language per physical printer, Windows spooler only
@@ -66,9 +72,21 @@ func (c *Config) defaults() {
 	if c.PollSecs == 0 {
 		c.PollSecs = 15
 	}
+	if c.QueuePolling == "" {
+		c.QueuePolling = pollBalanced
+	}
 	if c.Host == "" {
 		c.Host = localAddress()
 	}
+}
+
+func (c *Config) validate(platform string) error {
+	switch c.QueuePolling {
+	case "", pollBalanced, pollResponsive:
+	default:
+		return errors.New("queue_polling must be balanced or responsive")
+	}
+	return c.validateBackend(platform)
 }
 
 func parseLogLevel(s string) (slog.Level, bool) {

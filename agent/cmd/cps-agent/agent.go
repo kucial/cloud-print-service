@@ -1085,7 +1085,7 @@ func (a *agent) shutdown() {
 
 func newAgent(cfg Config, cfgPath string, log *slog.Logger) (*agent, error) {
 	cfg.defaults()
-	if err := cfg.validateBackend(runtime.GOOS); err != nil {
+	if err := cfg.validate(runtime.GOOS); err != nil {
 		return nil, err
 	}
 	if cfg.Token == "" {

@@ -64,6 +64,7 @@ const (
 	buttonScan         = 1401
 	buttonPrev         = 1402
 	buttonNext         = 1403
+	pollingSelect      = 1404
 	cbAddString        = 0x0143
 	cbSetCurSel        = 0x014e
 	cbGetCurSel        = 0x0147
@@ -158,6 +159,7 @@ type nativePanel struct {
 	token                     windows.Handle
 	site                      windows.Handle
 	agent                     windows.Handle
+	polling                   windows.Handle
 	status                    windows.Handle
 	hint                      windows.Handle
 	header                    windows.Handle
@@ -386,6 +388,11 @@ func (ui *nativePanel) createControls() {
 	ui.server = ui.createEdit("", editServer, 190, 138, 520, 30, false)
 	ui.createStatic("Enrollment token", 0, 40, 182, 130, 20, 12)
 	ui.token = ui.createEdit("", editToken, 190, 178, 520, 30, true)
+	ui.createStatic("Queue polling", 0, 40, 220, 130, 20, 12)
+	ui.polling = ui.createCombo(pollingSelect, 190, 216, 520, []string{
+		"Balanced (100 ms active, up to 1 s idle)",
+		"Responsive (100 ms active, up to 500 ms idle)",
+	})
 	ui.createGroup("Agent information", 20, 266, 700, 100)
 	ui.createStatic("Site", 0, 40, 298, 45, 20, 12)
 	ui.site = ui.createEdit("", editSite, 90, 294, 260, 30, false)
@@ -417,6 +424,7 @@ func (ui *nativePanel) populateFields() {
 	setText(ui.server, cfg.ServerURL)
 	setText(ui.site, cfg.Site)
 	setText(ui.agent, cfg.AgentID)
+	sendMessage.Call(uintptr(ui.polling), cbSetCurSel, boolUint(cfg.QueuePolling == pollResponsive), 0)
 }
 
 func (ui *nativePanel) createCombo(id, x, y, w int, items []string) windows.Handle {
@@ -615,6 +623,10 @@ func (ui *nativePanel) submit() {
 	cfg := ui.panel.current()
 	before := cfg
 	backend := ui.backendName()
+	polling := pollBalanced
+	if index, _, _ := sendMessage.Call(uintptr(ui.polling), cbGetCurSel, 0, 0); index == 1 {
+		polling = pollResponsive
+	}
 	server, token, site, agentID := getText(ui.server), getText(ui.token), getText(ui.site), getText(ui.agent)
 	var printers []string
 	for _, row := range ui.printers {
@@ -654,13 +666,14 @@ func (ui *nativePanel) submit() {
 		return
 	}
 	ui.busy.Store(true)
+	enableWindow.Call(uintptr(ui.polling), 0)
 	enableWindow.Call(uintptr(ui.backend), 0)
 	enableWindow.Call(uintptr(ui.scan), 0)
 	setText(ui.status, "Connecting…")
 	setText(ui.connect, "Working…")
 	go func() {
 		f := panelConfig{ServerURL: server, Site: site, AgentID: agentID, WindowsBackend: backend,
-			Printers: printers, SpoolTimeoutSeconds: cfg.SpoolTimeoutSeconds,
+			Printers: printers, QueuePolling: polling, SpoolTimeoutSeconds: cfg.SpoolTimeoutSeconds,
 			SpoolTransferTimeoutSeconds: cfg.SpoolTransferTimeoutSeconds}
 		err := error(nil)
 		if msg := applyForm(&cfg, f); msg != "" {
@@ -689,6 +702,7 @@ func (ui *nativePanel) finishSubmit() {
 	ui.result = nativeResult{}
 	ui.resultMu.Unlock()
 	ui.busy.Store(false)
+	enableWindow.Call(uintptr(ui.polling), 1)
 	enableWindow.Call(uintptr(ui.backend), 1)
 	enableWindow.Call(uintptr(ui.scan), 1)
 	if err != nil {

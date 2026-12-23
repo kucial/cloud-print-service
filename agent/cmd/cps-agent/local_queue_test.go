@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/kucial/cloud-print-service/pkg/agentapi"
@@ -86,6 +87,60 @@ func TestDualLabelLanguages(t *testing.T) {
 	}
 	if calls != 2 {
 		t.Fatal(calls)
+	}
+}
+
+func TestQueuePollingIntervals(t *testing.T) {
+	for _, tc := range []struct {
+		mode       string
+		idle, step time.Duration
+	}{
+		{"balanced", time.Second, 800 * time.Millisecond},
+		{"responsive", 500 * time.Millisecond, 500 * time.Millisecond},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+				defer cancel()
+				cfg := Config{AgentID: "pc", ServerURL: "http://fake", Token: "fake", QueuePolling: tc.mode}
+				q, err := openLocal(filepath.Join(t.TempDir(), "agent.json"), cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer q.db.Close()
+				b := newSpoolBackend(cfg, discoveredPrinter{Key: "fake", Profile: spoolProfile("epl")})
+				a := &agent{cfg: cfg, log: quiet, local: q, registered: true,
+					printers: map[string]*localPrinter{"p": {backend: b}}}
+				// Delivery resets the delay. Empty syncs back off to the preset limit.
+				want := []time.Duration{0, tc.idle, 100 * time.Millisecond, 200 * time.Millisecond,
+					400 * time.Millisecond, tc.step, tc.idle, tc.idle, 100 * time.Millisecond, 3 * time.Second, tc.idle}
+				last := time.Now()
+				calls := 0
+				a.cli = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+					if elapsed := time.Since(last); elapsed != want[calls] {
+						t.Errorf("poll %d after %v, want %v", calls+1, elapsed, want[calls])
+					}
+					last = time.Now()
+					calls++
+					var out agentapi.QueueDecision
+					switch calls {
+					case 2:
+						out.Delivery = &agentapi.Delivery{ID: "job", Format: "epl", Data: []byte("N\nP1\n")}
+					case 8:
+						out.Cancel = []string{"job"}
+					case 9:
+						return nil, errors.New("offline")
+					case len(want):
+						cancel()
+					}
+					return jsonResp(200, out), nil
+				})}
+				a.runQueueWorker(ctx, "p")
+				if calls != len(want) {
+					t.Fatalf("got %d polls, want %d", calls, len(want))
+				}
+			})
+		})
 	}
 }
 

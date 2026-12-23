@@ -350,13 +350,17 @@ func TestPanelSettings(t *testing.T) {
 	}
 
 	// Site, port, interval: saved as they are, credential kept.
-	w := post(map[string]any{"server_url": env.server.URL, "agent_id": "pc7", "site": "wh2", "base_port": 19200, "poll_seconds": 30})
+	w := post(map[string]any{"server_url": env.server.URL, "agent_id": "pc7", "site": "wh2", "base_port": 19200, "poll_seconds": 30, "queue_polling": "responsive"})
 	if w.Code != 200 {
 		t.Fatalf("save: %d %s", w.Code, w.Body)
 	}
 	cfg, _ := loadConfig(env.sup.path)
-	if cfg.Site != "wh2" || cfg.BasePort != 19200 || cfg.PollSecs != 30 || cfg.Token != "agt_old" {
+	if cfg.Site != "wh2" || cfg.BasePort != 19200 || cfg.PollSecs != 30 || cfg.QueuePolling != pollResponsive || cfg.Token != "agt_old" {
 		t.Fatalf("saved: %+v", cfg)
+	}
+	var st panelState
+	if err := json.Unmarshal(w.Body.Bytes(), &st); err != nil || st.Config.QueuePolling != pollResponsive {
+		t.Fatalf("saved polling preset missing from state: %v %v", st.Config, err)
 	}
 
 	// Moving server or agent id without a new token would keep a credential that is
@@ -372,7 +376,7 @@ func TestPanelSettings(t *testing.T) {
 	if w := post(map[string]any{"server_url": env.server.URL, "agent_id": "pc8", "token": "enr_good"}); w.Code != 200 {
 		t.Fatalf("re-enroll: %d %s", w.Code, w.Body)
 	}
-	if cfg, _ := loadConfig(env.sup.path); cfg.AgentID != "pc8" || cfg.Token != "agt_secret_credential" {
+	if cfg, _ := loadConfig(env.sup.path); cfg.AgentID != "pc8" || cfg.Token != "agt_secret_credential" || cfg.QueuePolling != pollResponsive {
 		t.Fatalf("re-enrolled config: %+v", cfg)
 	}
 
@@ -381,6 +385,7 @@ func TestPanelSettings(t *testing.T) {
 		{"server_url": env.server.URL, "agent_id": "pc 8"},
 		{"server_url": env.server.URL, "agent_id": "pc8", "base_port": 80},
 		{"server_url": env.server.URL, "agent_id": "pc8", "poll_seconds": 1},
+		{"server_url": env.server.URL, "agent_id": "pc8", "queue_polling": "invalid"},
 		{"server_url": env.server.URL, "agent_id": "pc8", "token_typo": "x"},
 	} {
 		if w := post(bad); w.Code != http.StatusBadRequest {

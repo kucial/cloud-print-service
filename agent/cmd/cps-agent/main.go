@@ -155,8 +155,8 @@ func main() {
 			exit(1)
 		}
 	}
-	if err := cfg.validateBackend(runtime.GOOS); err != nil {
-		log.Error("invalid Windows printing configuration", "err", err)
+	if err := cfg.validate(runtime.GOOS); err != nil {
+		log.Error("invalid agent configuration", "err", err)
 		exit(1)
 	}
 	if cfg.LogLevel != "" {

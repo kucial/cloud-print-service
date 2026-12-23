@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Agent queue polling now offers Balanced (default) and Responsive presets. Both wait 100 ms after queue progress. Empty polls back off to 1 second or 500 ms respectively. The 3-second delay after sync errors is unchanged.
+
 ## [v0.3.5] - 2026-12-23
 
 ### Changed

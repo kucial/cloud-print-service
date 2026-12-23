@@ -55,6 +55,21 @@ func interactiveSetup(cfg Config, in io.Reader, out io.Writer, discover discover
 		return cfg, "", err
 	}
 	token, err := setupToken(r, out, cfg, suppliedToken)
+	if err != nil {
+		return cfg, "", err
+	}
+	if cfg.QueuePolling == "" {
+		cfg.QueuePolling = pollBalanced
+	}
+	fmt.Fprintln(out, "Queue polling: 100 ms while active. Idle limit: balanced 1 s, responsive 500 ms.")
+	mode, err := promptChoice(r, out, "Queue polling", cfg.QueuePolling, []string{pollBalanced, pollResponsive})
+	if err == io.EOF {
+		// Older scripted setups end after the original prompts.
+		return cfg, token, nil
+	}
+	if err == nil {
+		cfg.QueuePolling = mode
+	}
 	return cfg, token, err
 }
 

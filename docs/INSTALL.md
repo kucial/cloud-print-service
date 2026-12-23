@@ -385,6 +385,20 @@ credential (default 365 days). Once enrolled, `cps-agent` checks its remaining l
 re-enrollment. Without `--ttl`, the one-time enrollment token defaults to `1d` (configurable
 via `agent_enroll_ttl` in `config.json`).
 
+### Queue polling
+
+Select **Queue polling** in the agent settings or `cps-agent -setup`, or set
+`"queue_polling": "balanced"` in `agent.json` and restart the agent. The preset
+applies to each printer on that agent. Changing it does not require re-enrollment.
+
+- **Balanced** (`balanced`) waits up to 1 second between idle polls. This is the default for new and existing configurations without a preset.
+- **Responsive** (`responsive`) waits up to 500 ms between idle polls. Choose it when reducing the wait for the first job matters more than idle request volume.
+
+Both presets wait 100 ms after queue progress and gradually slow down while idle.
+The heartbeat interval stays independent. See [queue timing](AGENT-QUEUE.md#delivery-and-recovery).
+
+### Windows deployment options
+
 On Windows there are two ways to run it. Pick one per PC: both would compete for the
 same printer.
 
