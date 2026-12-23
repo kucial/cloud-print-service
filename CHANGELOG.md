@@ -7,8 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v0.3.5] - 2026-12-23
+
 ### Changed
 - CPS batches API request counts and last-use timestamps every minute and saves them on graceful shutdown. The panel and CLI include pending counts. Print job counts still update immediately.
+- If a database write fails, CPS retries the pending statistics on the next flush. An abrupt stop can lose request statistics since the last successful save.
 
 ## [v0.3.4] - 2026-12-23
 
@@ -181,7 +184,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Edge agent (`cps-agent`) for USB printers across Linux, macOS, Windows (service + GUI), and ASUS routers, plus mDNS LAN discovery and adoption.
 - Embedded operator panel (`/ui/`), OpenAPI 3.0 docs (`/docs/`, `/openapi.yaml`, `/openapi.json`), bilingual project site (`site/`), and GitHub Release / GHCR publishing workflow.
 
-[Unreleased]: https://github.com/kucial/cloud-print-service/compare/v0.3.4...HEAD
+[Unreleased]: https://github.com/kucial/cloud-print-service/compare/v0.3.5...HEAD
+[v0.3.5]: https://github.com/kucial/cloud-print-service/compare/v0.3.4...v0.3.5
 [v0.3.4]: https://github.com/kucial/cloud-print-service/compare/v0.3.3...v0.3.4
 [v0.3.3]: https://github.com/kucial/cloud-print-service/compare/v0.3.2...v0.3.3
 [v0.3.2]: https://github.com/kucial/cloud-print-service/compare/v0.3.1...v0.3.2
