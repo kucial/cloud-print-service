@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v0.3.4] - 2026-12-23
+
+### Added
+- The Tokens panel and `cpsctl token list` show API requests and print jobs separately. The admin token list API exposes the new `print_jobs` counter.
+- Business tokens count newly accepted jobs. Agent tokens count dispatch authorizations. Heartbeats and idle polls only increase the API request count. Check job status for print results.
+- Existing SQLite installations keep their tokens and API request counts. Job counts start at zero on upgrade, with no manual database migration.
+
 ## [v0.3.3] - 2026-12-22
 
 ### Added
@@ -171,7 +178,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Edge agent (`cps-agent`) for USB printers across Linux, macOS, Windows (service + GUI), and ASUS routers, plus mDNS LAN discovery and adoption.
 - Embedded operator panel (`/ui/`), OpenAPI 3.0 docs (`/docs/`, `/openapi.yaml`, `/openapi.json`), bilingual project site (`site/`), and GitHub Release / GHCR publishing workflow.
 
-[Unreleased]: https://github.com/kucial/cloud-print-service/compare/v0.3.3...HEAD
+[Unreleased]: https://github.com/kucial/cloud-print-service/compare/v0.3.4...HEAD
+[v0.3.4]: https://github.com/kucial/cloud-print-service/compare/v0.3.3...v0.3.4
 [v0.3.3]: https://github.com/kucial/cloud-print-service/compare/v0.3.2...v0.3.3
 [v0.3.2]: https://github.com/kucial/cloud-print-service/compare/v0.3.1...v0.3.2
 [v0.3.1]: https://github.com/kucial/cloud-print-service/compare/v0.3.0...v0.3.1
