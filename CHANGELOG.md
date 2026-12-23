@@ -7,8 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v0.3.6] - 2026-12-23
+
 ### Changed
 - Agent queue polling now offers Balanced (default) and Responsive presets. Both wait 100 ms after queue progress. Empty polls back off to 1 second or 500 ms respectively. The 3-second delay after sync errors is unchanged.
+- Choose a preset in the agent settings, via `cps-agent -setup`, or with `queue_polling` in `agent.json`. Existing installations default to Balanced and keep their credentials.
 
 ## [v0.3.5] - 2026-12-23
 
@@ -187,7 +190,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Edge agent (`cps-agent`) for USB printers across Linux, macOS, Windows (service + GUI), and ASUS routers, plus mDNS LAN discovery and adoption.
 - Embedded operator panel (`/ui/`), OpenAPI 3.0 docs (`/docs/`, `/openapi.yaml`, `/openapi.json`), bilingual project site (`site/`), and GitHub Release / GHCR publishing workflow.
 
-[Unreleased]: https://github.com/kucial/cloud-print-service/compare/v0.3.5...HEAD
+[Unreleased]: https://github.com/kucial/cloud-print-service/compare/v0.3.6...HEAD
+[v0.3.6]: https://github.com/kucial/cloud-print-service/compare/v0.3.5...v0.3.6
 [v0.3.5]: https://github.com/kucial/cloud-print-service/compare/v0.3.4...v0.3.5
 [v0.3.4]: https://github.com/kucial/cloud-print-service/compare/v0.3.3...v0.3.4
 [v0.3.3]: https://github.com/kucial/cloud-print-service/compare/v0.3.2...v0.3.3
