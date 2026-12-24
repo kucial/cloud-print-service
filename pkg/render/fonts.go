@@ -176,19 +176,21 @@ func (l *FontLibrary) PrepareZPL(zpl string) (resolvedZPL, usedFonts string, war
 
 	var prefix strings.Builder
 	rewrites := make(map[string]string)
-	handled := make(map[string]bool)
+	resolved := make(map[string]string)
 	var used []string
-	usedSeen := make(map[string]bool)
+	injected := make(map[string]string)
 
 	for _, rawPath := range refs {
 		normPath := normalizePrinterFontPath(rawPath)
 		if embedded[normPath] || embedded[strings.ToUpper(rawPath)] {
 			continue
 		}
-		if handled[normPath] {
+		if path, ok := resolved[normPath]; ok {
+			if path != "" && rawPath != path {
+				rewrites[rawPath] = path
+			}
 			continue
 		}
-		handled[normPath] = true
 
 		var chosen *loadedFont
 		if l != nil && len(l.order) > 0 {
@@ -200,17 +202,24 @@ func (l *FontLibrary) PrepareZPL(zpl string) (resolvedZPL, usedFonts string, war
 				warnings = append(warnings, fmt.Sprintf("preview font %s not registered; fell back to %q", normPath, chosen.id))
 			} else {
 				warnings = append(warnings, fmt.Sprintf("preview font %s not registered; configure render.fonts (using built-in Latin fallback)", normPath))
+				resolved[normPath] = ""
 				continue
 			}
 		}
 
-		if !usedSeen[chosen.id] {
-			usedSeen[chosen.id] = true
+		// Several printer names (including fallback names) can refer to
+		// one multi-MB TTF. Download it once and point all aliases at it.
+		path, ok := injected[chosen.id]
+		if !ok {
+			path = normPath
+			injected[chosen.id] = path
 			used = append(used, chosen.id)
+			fmt.Fprintf(&prefix, "~DU%s,%d,", path, chosen.rawSize)
+			prefix.WriteString(chosen.z64Data)
 		}
-		fmt.Fprintf(&prefix, "~DU%s,%d,%s", normPath, chosen.rawSize, chosen.z64Data)
-		if rawPath != normPath {
-			rewrites[rawPath] = normPath
+		resolved[normPath] = path
+		if rawPath != path {
+			rewrites[rawPath] = path
 		}
 	}
 
@@ -272,6 +281,9 @@ func (f *fontRenderer) Name() string { return f.inner.Name() }
 func (f *fontRenderer) hasFontLibrary() bool { return true }
 
 func (f *fontRenderer) Render(ctx context.Context, zpl string, opts Options) (Image, error) {
+	if err := ctx.Err(); err != nil {
+		return Image{}, err
+	}
 	resolvedZPL, usedFonts, warnings := f.lib.PrepareZPL(zpl)
 	img, err := f.inner.Render(ctx, resolvedZPL, opts)
 	if err != nil {

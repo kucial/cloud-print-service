@@ -13,10 +13,10 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/kucial/cloud-print-service/pkg/printer"
-	"github.com/kucial/cloud-print-service/pkg/render"
 	"github.com/kucial/cloud-print-service/server/internal/discovery"
 	"github.com/kucial/cloud-print-service/server/internal/domain"
 	"github.com/kucial/cloud-print-service/server/internal/fleet"
@@ -40,7 +40,8 @@ type Server struct {
 	tokens         *token.Service
 	agents         *fleet.AgentRegistry
 	web            WebConfig
-	renderer       render.Renderer
+	previews       atomic.Pointer[previewCache]
+	previewSlots   chan struct{}
 	disco          *discovery.Service
 	agentTTL       time.Duration
 	agentEnrollTTL time.Duration
@@ -56,7 +57,8 @@ func New(mgr *fleet.Manager, js *job.Service, b *observ.Bus, auth *Auth, tok *to
 	log *slog.Logger, met *observ.Registry, maxBatch int, maxPayload int64) *Server {
 	return &Server{mgr: mgr, jobs: js, bus: b, auth: auth, tokens: tok, log: log, met: met,
 		maxBatch: maxBatch, maxPayload: maxPayload, startedAt: time.Now(),
-		streamsDone: make(chan struct{})}
+		previewSlots: make(chan struct{}, 2),
+		streamsDone:  make(chan struct{})}
 }
 
 // StopStreams ends every open event stream. http.Server.Shutdown waits for handlers to

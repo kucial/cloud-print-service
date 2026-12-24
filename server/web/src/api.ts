@@ -35,6 +35,7 @@ export async function request<T = any>(
     body?: any;
     token?: string;
     raw?: boolean;
+    signal?: AbortSignal;
   } = {}
 ): Promise<T> {
   const token = options.token !== undefined ? options.token : getStoredToken();
@@ -49,6 +50,7 @@ export async function request<T = any>(
 
   const url = path.startsWith('/api') ? path : `${API_BASE}${path}`;
   const res = await fetch(url, {
+    signal: options.signal,
     method: options.method || 'GET',
     headers,
     body: options.body
@@ -194,8 +196,9 @@ export const api = {
     grayscale?: boolean;
     upright?: boolean;
     format?: string;
-  }): Promise<{ blob: Blob; meta: RenderPreviewMeta }> => {
+  }, signal?: AbortSignal): Promise<{ blob: Blob; meta: RenderPreviewMeta }> => {
     const res = await request<Response>('/admin/preview', {
+      signal,
       method: 'POST',
       body,
       raw: true,

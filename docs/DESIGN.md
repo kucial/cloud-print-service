@@ -799,8 +799,14 @@ Rendering is pluggable (`pkg/render`):
 
 | Backend | What it is | When |
 |---|---|---|
-| **zebrash** (default) | in-process Go library, MIT — real carrier labels (UPS/FedEx/DHL/Amazon/USPS), PNG/PDF/SVG | always; no container, no network |
+| **zebrash** (default) | embedded Go library, MIT — real carrier labels (UPS/FedEx/DHL/Amazon/USPS), PNG/PDF/SVG | always; no container, no network |
 | **labelize** | self-hosted Rust microservice, 38+ commands, 12 symbologies, calibrated against Labelary | when you need exact parity; `docker compose --profile sim up labelize` |
+
+Each virtual printer renders in arrival order with one background worker.
+The gallery retains up to 100 encoded images totaling at most 16 MiB per printer.
+Eviction preserves raw labels and print counts. If `-render-dir` is set, the
+gallery can read saved files after eviction. Reset clears the recorded history
+and cancels pending renders. Late results cannot replace newly recorded labels.
 
 Rendering is **never** on the print path: a slow or broken renderer annotates the label
 with a warning and the print still succeeds. Printing is the product; the image is a

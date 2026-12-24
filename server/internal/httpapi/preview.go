@@ -14,14 +14,33 @@ import (
 // The renderer is optional: without it the preview endpoint answers 501 and every other
 // endpoint is unaffected. Keeping it a setter means the printer/queue core does not
 // depend on a rendering engine being present in the binary.
-func (s *Server) SetRenderer(r render.Renderer) { s.renderer = r }
+func (s *Server) SetRenderer(r render.Renderer) {
+	var next *previewCache
+	if r != nil {
+		next = newPreviewCache(r)
+	}
+	if old := s.previews.Swap(next); old != nil {
+		old.retire()
+	}
+}
 
 // previewZPL renders arbitrary ZPL so a business system or operator can check a label
 // before sending it to a real printer. Never touches a printer.
 func (s *Server) previewZPL(w http.ResponseWriter, r *http.Request) {
-	if s.renderer == nil {
+	previews := s.previews.Load()
+	if previews == nil {
 		writeErr(w, http.StatusNotImplemented, "not_configured",
 			"no render engine configured; set render.backend in config")
+		return
+	}
+	// Both routes share this budget. Acquire before decoding so waiting
+	// clients cannot accumulate large request bodies on the Go heap.
+	select {
+	case s.previewSlots <- struct{}{}:
+		defer func() { <-s.previewSlots }()
+	default:
+		w.Header().Set("Retry-After", "1")
+		writeErr(w, http.StatusTooManyRequests, "preview_busy", "both ZPL preview slots are busy")
 		return
 	}
 	var body struct {
@@ -91,15 +110,14 @@ func (s *Server) previewZPL(w http.ResponseWriter, r *http.Request) {
 		Grayscale: body.Grayscale, Upright: body.Upright, Format: body.Format,
 		Label: "preview",
 	}
-	img, err := s.renderer.Render(r.Context(), body.ZPL, opts)
+	if err := opts.ValidateSize(); err != nil {
+		writeErr(w, http.StatusUnprocessableEntity, "invalid_request", err.Error())
+		return
+	}
+	img, err := previews.render(r.Context(), body.ZPL, opts)
 	if err != nil {
 		writeErr(w, http.StatusUnprocessableEntity, "render_failed", err.Error())
 		return
-	}
-	if !render.HasFontLibrary(s.renderer) {
-		if fw := render.UnregisteredFontWarnings(body.ZPL); len(fw) > 0 {
-			img.Warnings = append(fw, img.Warnings...)
-		}
 	}
 	if len(img.Warnings) > 0 && s.log != nil {
 		s.log.Warn("preview rendered with warnings",

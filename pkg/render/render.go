@@ -2,7 +2,7 @@
 //
 // Two backends, one interface:
 //
-//	ZEBrash  — in-process Go library (github.com/swiftpush/zebrash, MIT). Default.
+//	ZEBrash  — embedded Go library (github.com/swiftpush/zebrash, MIT). Default.
 //	          Handles the commands real carrier labels use (UPS/FedEx/DHL/Amazon/USPS),
 //	          1-bit or greyscale PNG, plus PDF and SVG. No container, no network.
 //	labelize — optional self-hosted microservice (docker run goodboy008/labelize).
@@ -16,6 +16,7 @@ package render
 import (
 	"context"
 	"fmt"
+	"math"
 	"sync"
 	"time"
 )
@@ -40,6 +41,20 @@ type Options struct {
 
 // WithDefaults fills in the 4"x6" 203dpi defaults.
 func (o Options) WithDefaults() Options { return o.withDefaults() }
+
+// ValidateSize checks the full canvas before parsing or allocating. Zebrash
+// rounds each edge up and can allocate multiple RGBA buffers for one label.
+func (o Options) ValidateSize() error {
+	const maxEdge, maxPixels = 16384, 16 << 20
+	o = o.withDefaults()
+	w := math.Ceil(o.WidthMM * float64(o.DPMM))
+	h := math.Ceil(o.HeightMM * float64(o.DPMM))
+	// Compare before converting to integers, including on 32-bit router builds.
+	if !(w > 0 && h > 0 && w <= maxEdge && h <= maxEdge && w*h <= maxPixels) {
+		return fmt.Errorf("preview exceeds %d dots per side or %d pixels", maxEdge, maxPixels)
+	}
+	return nil
+}
 
 func (o Options) withDefaults() Options {
 	if o.WidthMM <= 0 {
@@ -98,7 +113,7 @@ type Renderer interface {
 // Pick returns the requested backend.
 //
 //	"" | "auto"   → labelize when --labelize-url answers /health, otherwise zebrash
-//	"zebrash"     → the in-process library
+//	"zebrash"     → the embedded library
 //	"labelize"    → the microservice (fails loudly if the URL is unreachable)
 func Pick(backend, labelizeURL string) (Renderer, error) {
 	switch backend {
@@ -134,8 +149,7 @@ func ContentTypeFor(format string) string {
 	}
 }
 
-// Zebrash wraps the in-process renderer. Drawers are safe for concurrent use, so one
-// instance serves the whole printer.
+// Zebrash draws PNG in process and isolates the vector backends in short-lived workers.
 type Zebrash struct {
 	mu     sync.Mutex
 	drawer zebrashDrawer
@@ -145,20 +159,32 @@ func NewZebrash() *Zebrash { return &Zebrash{} }
 
 func (z *Zebrash) Name() string { return "zebrash" }
 
-func (z *Zebrash) Render(ctx context.Context, zpl string, opts Options) (img Image, err error) {
-	defer guard(z.Name(), &err)
-	opts = opts.withDefaults()
-	start := time.Now()
-
+func (z *Zebrash) Render(ctx context.Context, zpl string, opts Options) (Image, error) {
 	if err := ctx.Err(); err != nil {
 		return Image{}, err
 	}
+	if err := opts.ValidateSize(); err != nil {
+		return Image{}, err
+	}
+	opts = opts.withDefaults()
+	if opts.Format == "svg" || opts.Format == "pdf" {
+		return renderVector(ctx, zpl, opts)
+	}
+	return z.renderLocal(ctx, zpl, opts)
+}
+
+func (z *Zebrash) renderLocal(ctx context.Context, zpl string, opts Options) (img Image, err error) {
+	defer guard(z.Name(), &err)
+	start := time.Now()
 	labels, err := parseZebrash(zpl)
 	if err != nil {
 		return Image{}, fmt.Errorf("parse: %w", err)
 	}
 	if len(labels) == 0 {
 		return Image{}, fmt.Errorf("no label found: payload has no ^XA…^XZ")
+	}
+	if err := ctx.Err(); err != nil {
+		return Image{}, err
 	}
 
 	z.mu.Lock()

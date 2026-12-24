@@ -62,11 +62,18 @@ type Printer struct {
 	wg       sync.WaitGroup
 
 	// rendering
-	renderer   render.Renderer
-	renderOn   bool
-	renderDir  string
-	renderSize render.Options
-	images     map[int][]byte // label index -> encoded image
+	renderer      render.Renderer
+	renderOn      bool
+	renderDir     string
+	renderSize    render.Options
+	renderTimeout time.Duration
+	rendering     bool
+	renderNext    int // position in labels, independent of ^PQ quantities
+	renderEpoch   uint64
+	renderCancel  context.CancelFunc
+	images        map[int][]byte // label index -> encoded image
+	imageOrder    []int          // positions in labels, oldest first
+	imageBytes    int
 
 	opts Opts
 }
@@ -244,6 +251,9 @@ func (p *Printer) Close() error {
 		return nil
 	}
 	p.closed = true
+	if p.renderCancel != nil {
+		p.renderCancel()
+	}
 	ln := p.listener
 	p.listener = nil
 	conns := make([]net.Conn, 0, len(p.conns))
@@ -283,7 +293,14 @@ func (p *Printer) Reset() {
 	p.labels = nil
 	p.labelCount = 0
 	p.bytesIn = 0
-	p.images = map[int][]byte{}
+	p.images = nil
+	p.imageOrder = nil
+	p.imageBytes = 0
+	p.renderNext = 0
+	p.renderEpoch++
+	if p.renderCancel != nil {
+		p.renderCancel()
+	}
 }
 
 // Control applies fault injection / state changes.
@@ -703,9 +720,12 @@ func (p *Printer) recordLabel(zpl string) {
 	dur := p.printDuration
 	p.device = 1
 	p.printing = true
+	if p.renderOn && !p.rendering && !p.closed {
+		p.rendering = true
+		p.wg.Add(1)
+		go p.renderPending()
+	}
 	p.mu.Unlock()
-
-	go p.renderLabel(context.Background(), index, zpl)
 
 	go func() {
 		time.Sleep(dur)

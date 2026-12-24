@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { useI18n } from '../i18n/context';
 import { RenderPreviewMeta } from '../types';
@@ -55,14 +55,15 @@ export const PreviewView: React.FC = () => {
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [meta, setMeta] = useState<RenderPreviewMeta | null>(null);
   const [renderError, setRenderError] = useState<string | null>(null);
+  const pending = useRef<AbortController | null>(null);
+  const activeUrl = useRef<string | null>(null);
 
   useEffect(() => {
     return () => {
-      if (previewUrl) {
-        URL.revokeObjectURL(previewUrl);
-      }
+      pending.current?.abort();
+      if (activeUrl.current) URL.revokeObjectURL(activeUrl.current);
     };
-  }, [previewUrl]);
+  }, []);
 
   const handleRender = async () => {
     if (!zpl.trim()) {
@@ -70,6 +71,9 @@ export const PreviewView: React.FC = () => {
       return;
     }
 
+    pending.current?.abort();
+    const controller = new AbortController();
+    pending.current = controller;
     setRendering(true);
     setRenderError(null);
     try {
@@ -81,16 +85,23 @@ export const PreviewView: React.FC = () => {
         format,
         grayscale,
         upright,
-      });
+      }, controller.signal);
 
+      if (controller.signal.aborted) return;
       const url = URL.createObjectURL(res.blob);
+      if (activeUrl.current) URL.revokeObjectURL(activeUrl.current);
+      activeUrl.current = url;
       setPreviewUrl(url);
       setMeta(res.meta);
     } catch (e: any) {
+      if (controller.signal.aborted) return;
       setRenderError(e.message || 'Render failed');
       toast(e.message || 'Render failed', 'error');
     } finally {
-      setRendering(false);
+      if (pending.current === controller) {
+        pending.current = null;
+        if (!controller.signal.aborted) setRendering(false);
+      }
     }
   };
 

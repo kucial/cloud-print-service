@@ -434,6 +434,7 @@ func (g *Gallery) index(w http.ResponseWriter, r *http.Request) {
 `)
 
 	labels := snap.LabelList
+	finished := 0
 	if len(labels) == 0 {
 		b.WriteString(`
     <div class="empty-state" id="empty-state">
@@ -450,6 +451,9 @@ func (g *Gallery) index(w http.ResponseWriter, r *http.Request) {
 		b.WriteString(`<div class="grid" id="labels-grid">`)
 		for i := len(labels) - 1; i >= 0; i-- {
 			l := labels[i]
+			if l.Image != nil {
+				finished++
+			}
 			b.WriteString(renderLabelCard(l))
 		}
 		b.WriteString(`</div>`)
@@ -464,6 +468,7 @@ func (g *Gallery) index(w http.ResponseWriter, r *http.Request) {
     let autoRefresh = true;
     let autoInterval = null;
     let lastCount = ` + strconv.Itoa(snap.Labels) + `;
+    const finished = ` + strconv.Itoa(finished) + `;
 
     function showToast(msg) {
       const t = document.getElementById('toast');
@@ -514,7 +519,7 @@ func (g *Gallery) index(w http.ResponseWriter, r *http.Request) {
       document.getElementById('media-badge').textContent = 'Media: ' + data.media;
       document.getElementById('count-badge').textContent = data.labels + ' labels handled';
 
-      if (data.labels !== lastCount) {
+      if (data.labels !== lastCount || (data.labels_detail || []).filter(l => l.image).length !== finished) {
         lastCount = data.labels;
         location.reload();
       }
@@ -584,7 +589,7 @@ func renderLabelCard(l Label) string {
 	b.WriteString(`<div class="preview-box">`)
 	if l.Image != nil && l.Image.Available {
 		b.WriteString(`<a href="/labels/` + idxStr + `/image" target="_blank" title="Click to view full image">`)
-		b.WriteString(`<img class="preview-img" src="/labels/` + idxStr + `/image" alt="Label #` + idxStr + `">`)
+		b.WriteString(`<img class="preview-img" loading="lazy" src="/labels/` + idxStr + `/image" alt="Label #` + idxStr + `">`)
 		b.WriteString(`</a>`)
 	} else {
 		errText := "Rendering unavailable"

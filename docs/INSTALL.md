@@ -145,6 +145,28 @@ Start from `server/config.example.json`, or from this minimal config:
 The server looks for its config in this order: `-config <path>`, then `$CPS_CONFIG`, then
 `./config.json`. An invalid config stops the server with a message naming the problem.
 
+#### ZPL preview limits
+
+The business and admin ZPL preview routes share two concurrent slots per server.
+If both are busy, CPS returns HTTP 429 (`preview_busy`) with `Retry-After: 1`.
+Each preview allows up to 16,384 dots per side and 16,777,216 pixels in total.
+CPS rounds each side up after applying the paper size and resolution. A 4×6 inch
+label fits at 600 dpi. For larger pages such as A4, use 300 dpi if you receive
+HTTP 422 (`invalid_request`) for exceeding the limit.
+
+CPS caches successful previews in memory for five minutes from rendering.
+Both routes share a least-recently-used cache of up to 100 results and 16 MiB.
+Identical requests from the same client and role share one render when the
+effective settings match. A hit reports `X-Render-Duration-Ms: 0`. The key
+contains a digest of the ZPL. Rendered images can contain label data, and
+responses keep `Cache-Control: no-store` for browsers and proxies.
+Replacing the renderer or restarting CPS clears the cache.
+
+For SVG and PDF, the built-in Zebrash backend starts a copy of the running
+executable for each preview. This releases the SVG font cache on exit and keeps
+PDF font changes local to the request. The service needs permission to execute
+its own binary. These renders time out after 25 seconds. PNG runs in process.
+
 #### Custom / CJK fonts for ZPL preview
 
 The built-in ZPL preview renderer (`zebrash`) bundles only Latin/symbol fonts (`0`, `B`,

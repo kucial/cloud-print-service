@@ -165,7 +165,11 @@ go run ./vprint/cmd/vprint -count 3 -id wh1-pack -base-port 19100 -base-admin-po
   - `POST /control` — `{"state":"media_out"}`, `{"offline":true}`,
     `{"close_on_print":true}` (dies mid-write), `{"status_delay_ms":2000}`,
     `{"state":"always_printing"}` (never confirms) → jobs end `sent_unknown`
-- **Rendering** — in-process [zebrash](https://github.com/swiftpush/zebrash) (Go, MIT) by
+- **Gallery retention** — each virtual printer keeps the newest 100 images within a
+  16 MiB memory budget. With `-render-dir`, the gallery reads older saved images from
+  disk. Otherwise an evicted image returns HTTP 404. Label history and raw ZPL remain
+  available until `GET /control/labels/reset`. Reset leaves files on disk.
+- **Rendering** — embedded [zebrash](https://github.com/swiftpush/zebrash) (Go, MIT) by
   default, no container. For the widest command coverage and Labelary-calibrated output, run
   [labelize](https://github.com/GOODBOY008/labelize) and pass
   `-render-backend labelize -labelize-url http://localhost:8090`.

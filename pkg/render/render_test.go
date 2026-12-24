@@ -64,13 +64,17 @@ func TestZebrushRenderIsDeterministic(t *testing.T) {
 }
 
 func TestRendersSVGPDF(t *testing.T) {
+	r := NewZebrash()
 	for _, tc := range []struct{ format, ct, prefix string }{
 		{"svg", "image/svg+xml", "<"},
 		{"pdf", "application/pdf", "%PDF"},
 	} {
-		img, err := NewZebrash().Render(context.Background(), sampleZPL, Options{Format: tc.format})
+		img, err := r.Render(context.Background(), sampleZPL, Options{Format: tc.format})
 		if err != nil {
 			t.Fatalf("%s: %v", tc.format, err)
+		}
+		if r.drawer != nil {
+			t.Fatalf("%s used the host drawer", tc.format)
 		}
 		if img.ContentType != tc.ct {
 			t.Errorf("%s content type = %q", tc.format, img.ContentType)
@@ -567,4 +571,47 @@ func fetchUPSReference(t *testing.T) ([]byte, error) {
 	}
 	_ = os.WriteFile(cache, b, 0o644)
 	return b, nil
+}
+
+func TestPreviewCanvasLimits(t *testing.T) {
+	for _, opts := range []Options{
+		{}, {DPMM: 24}, {WidthMM: 512, HeightMM: 512}, {WidthMM: 2048, HeightMM: 1},
+	} {
+		if err := opts.ValidateSize(); err != nil {
+			t.Errorf("valid size %+v: %v", opts, err)
+		}
+	}
+	for _, opts := range []Options{
+		{WidthMM: 512.01, HeightMM: 512}, {WidthMM: 1, HeightMM: 2048.01}, {WidthMM: 1e300},
+	} {
+		// Invalid ZPL ensures the size check takes precedence over parsing.
+		if _, err := NewZebrash().Render(t.Context(), "", opts); err == nil || !strings.Contains(err.Error(), "pixels") {
+			t.Errorf("size %+v: %v", opts, err)
+		}
+	}
+}
+
+func TestSVGWorkerPreservesOutput(t *testing.T) {
+	opts := Options{Format: "svg", DPMM: 12, WidthMM: 80, HeightMM: 100, Upright: true}
+	zpl := sampleZPL + sampleZPL
+	r := NewZebrash()
+	got, err := r.Render(t.Context(), zpl, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.drawer != nil {
+		t.Fatal("SVG allocated the drawer in the host process")
+	}
+	want, err := r.renderLocal(t.Context(), zpl, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got.Data, want.Data) || got.Source != zpl || got.Backend != want.Backend ||
+		got.WidthDots != want.WidthDots || got.HeightDots != want.HeightDots ||
+		len(got.Warnings) != 1 || got.Warnings[0] != want.Warnings[0] {
+		t.Fatal("SVG bytes or metadata changed across worker boundary")
+	}
+	if _, err := r.Render(t.Context(), "no label", opts); err == nil || !strings.Contains(err.Error(), "no label") {
+		t.Fatalf("worker error lost: %v", err)
+	}
 }

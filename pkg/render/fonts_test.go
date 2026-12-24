@@ -176,3 +176,23 @@ func TestFontLibraryRejectsInvalidTTF(t *testing.T) {
 		t.Fatal("expected error for invalid TTF data")
 	}
 }
+
+func TestFontAliasesShareOneDownload(t *testing.T) {
+	lib, err := NewFontLibraryFromBytes([]InMemoryFont{{
+		ID: "regular", Data: goregular.TTF, PrinterNames: []string{"E:REG.TTF", "E:ALIAS.TTF"},
+	}}, "regular")
+	if err != nil {
+		t.Fatal(err)
+	}
+	zpl := "^XA^CW1,E:REG.TTF^CW2,e:alias^CW3,E:UNKNOWN.TTF" +
+		"^A@N,30,30,E:ALIAS.TTF^FDHello^FS^XZ"
+	got, used, warnings := lib.PrepareZPL(zpl)
+	if strings.Count(got, "~DU") != 1 || used != "regular" || len(warnings) != 1 ||
+		!strings.Contains(warnings[0], "E:UNKNOWN.TTF") {
+		t.Fatalf("downloads=%d used=%q warnings=%v", strings.Count(got, "~DU"), used, warnings)
+	}
+	_, body, _ := strings.Cut(got, "^XA")
+	if body != "^CW1,E:REG.TTF^CW2,E:REG.TTF^CW3,E:REG.TTF^A@N,30,30,E:REG.TTF^FDHello^FS^XZ" {
+		t.Fatalf("incorrect alias rewrites: %s", body)
+	}
+}
