@@ -70,7 +70,8 @@ Variants:
 - `POST /api/v1/jobs/raw?printer_id=…&external_id=…&format=pdf`: the document as the request body, no base64. The format may also come from `Content-Type` (`application/pdf`, `image/png`, `image/jpeg`).
 - `POST /api/v1/jobs/batch`: several jobs, each accepted or rejected on its own.
 - ZPL jobs, batch items and both preview endpoints accept `font_mode` (`native` by default or `rasterize`). Raw jobs use a query parameter. Rasterization converts registered single-line `^FO` + `^A@N` or `^CW` alias text to monochrome `^GFA` graphics, e.g. `^XA^FO60,60^A@N,36,36,E:ARIAL.TTF^FDChina,USA.123^FS^XZ`. Register each .ttf file under `render.fonts` with id, label, path and printer_names. Unregistered fonts and barcodes stay native. Unsupported matched fields and missing glyphs fail before printing. Use a fresh external_id for a changed mode.
-- Admins can list registered fonts via `GET /api/v1/admin/fonts` and request one or two samples via `POST /api/v1/printers/{printer_id}/test?font_mode=rasterize&font_id=arial&font_id=tahoma`.
+- Register regular and bold .ttf files separately in `render.fonts` with unique IDs and distinct `printer_names`, then restart CPS. For example, map `arial` to Arial.ttf and `E:ARIAL.TTF`, and `arial-bold` to Arial Bold.ttf and `E:ARIALBD.TTF`. Select bold with `^A@N,36,36,E:ARIALBD.TTF` or `^CW1,E:ARIALBD.TTF` followed by `^A1N,36,36`. The numbers set height and width in dots. CPS has no `font_weight` option and does not synthesize bold.
+- Admins can list registered fonts via `GET /api/v1/admin/fonts` and request one or two samples by ID. To compare the two Arial weights, use `POST /api/v1/printers/{printer_id}/test?font_mode=rasterize&font_id=arial&font_id=arial-bold`.
 
 Payload limit: `max_payload_bytes`, 32 MB by default.
 

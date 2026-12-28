@@ -200,8 +200,13 @@ The built-in ZPL preview renderer (`zebrash`) bundles only Latin/symbol fonts (`
 
 #### Rasterize custom ZPL fonts
 
-Merge these entries into `render.fonts` in the server configuration. Provide your own
-licensed, readable TrueType files and restart CPS. In Docker, mount the font directory
+**Register each weight separately** in the server's `render.fonts` list. CPS uses the
+outlines in the selected TrueType file. It has no `font_weight` option and does not
+synthesize bold. Give each file a unique `id` and a distinct ZPL name in `printer_names`.
+If two entries share a name, CPS uses the first match.
+
+Keep only entries for licensed files CPS can read, adjust the paths and restart CPS.
+In Docker, mount the font directory
 read-only with `-v "$PWD/fonts:/etc/cps/fonts:ro"`. On macOS use the
 [Arial and Tahoma configuration](../examples/arial-tahoma-macos.json) if those files exist.
 
@@ -210,23 +215,33 @@ read-only with `-v "$PWD/fonts:/etc/cps/fonts:ro"`. On macOS use the
   "render": {
     "fonts": [
       {"id":"arial","label":"Arial","path":"/etc/cps/fonts/Arial.ttf","printer_names":["E:ARIAL.TTF"]},
-      {"id":"tahoma","label":"Tahoma","path":"/etc/cps/fonts/Tahoma.ttf","printer_names":["E:TAHOMA.TTF"]}
+      {"id":"arial-bold","label":"Arial Bold","path":"/etc/cps/fonts/Arial Bold.ttf","printer_names":["E:ARIALBD.TTF"]},
+      {"id":"tahoma","label":"Tahoma","path":"/etc/cps/fonts/Tahoma.ttf","printer_names":["E:TAHOMA.TTF"]},
+      {"id":"tahoma-bold","label":"Tahoma Bold","path":"/etc/cps/fonts/Tahoma Bold.ttf","printer_names":["E:TAHOMABD.TTF"]}
     ]
   }
 }
 ```
 
-Preview [this ZPL](../examples/arial-tahoma.zpl) with **Rasterize custom fonts** in the
-panel, or send a job like the following to `POST /api/v1/jobs`.
+**Select the weight in ZPL.** In this `POST /api/v1/jobs` example, the first line uses
+Arial and the second uses Arial Bold. The two numbers in `^A@N,36,36` set height and
+width in dots. Changing the name to `E:ARIALBD.TTF` selects the bold file.
 
 ```json
 {
   "printer_id": "wh1-pack-01",
   "external_id": "sample-001",
   "font_mode": "rasterize",
-  "zpl": "^XA^CI28^FO60,60^A@N,36,36,E:ARIAL.TTF^FDChina,USA.123^FS^CW1,E:TAHOMA.TTF^FO60,120^A1N,36,36^FDChina,USA.123^FS^XZ"
+  "zpl": "^XA^CI28^FO60,60^A@N,36,36,E:ARIAL.TTF^FDChina,USA.123^FS^FO60,120^A@N,36,36,E:ARIALBD.TTF^FDChina,USA.123^FS^XZ"
 }
 ```
+
+To compare all four faces, open the [sample ZPL](../examples/arial-tahoma.zpl) in
+Preview and select **Rasterize custom fonts**. The sample also shows how
+`^CW2,E:TAHOMABD.TTF` assigns Tahoma Bold to `^A2N`. Check the text width before
+printing, since a bold line can take more space at the same size.
+
+![Arial and Tahoma in regular and bold at 36 dots](../examples/arial-tahoma-weights.png)
 
 - Both preview endpoints and individual batch items accept the same field.
   Use `?font_mode=rasterize` for raw ZPL. Omit it or set `native` for the default.
@@ -240,10 +255,11 @@ panel, or send a job like the following to `POST /api/v1/jobs`.
   and ASCII graphics. Rasterization allows up to 4,096 fields, 4,096 bytes per line,
   1,024 dots per font dimension and 16 megapixels of work per request. Expanded
   jobs must also fit `max_payload_bytes`.
-- Admins can list IDs and labels with `GET /api/v1/admin/fonts`. For a comparison,
-  select **Both** in the ZPL printer settings or use
-  `POST /api/v1/printers/{printer_id}/test?font_mode=rasterize&font_id=arial&font_id=tahoma`.
-  Pass one ID for a single sample. CPS rejects samples that would overlap the codes.
+- Admins can list IDs and display labels with `GET /api/v1/admin/fonts`. The test
+  endpoint takes one or two distinct configuration IDs. To print both Arial weights, use
+  `POST /api/v1/printers/{printer_id}/test?font_mode=rasterize&font_id=arial&font_id=arial-bold`.
+  The panel's **Both (Arial + Tahoma)** option compares `arial` and `tahoma`.
+  CPS rejects samples that would overlap the codes.
 
 ### Run it as a service (Linux, systemd)
 

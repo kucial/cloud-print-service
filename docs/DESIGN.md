@@ -569,7 +569,9 @@ Decisions:
   external `labelize` backend.
 - **Opt-in rasterization** shares the configured font library between jobs and previews.
   A request with `font_mode=rasterize` replaces matching single-line custom text with
-  monochrome `^GFA` graphics. The input digest includes this mode. CPS performs the
+  monochrome `^GFA` graphics. Each weight has its own `render.fonts` entry. The ZPL
+  name in `^A@` or `^CW` selects the file whose glyphs CPS rasterizes.
+  The input digest includes this mode. CPS performs the
   transformation after deduplication and before software offsets, then queues the
   resulting ZPL. Printer drivers and agents receive no server font files. Native
   requests retain their existing payload hashes. See [setup](INSTALL.md#rasterize-custom-zpl-fonts).

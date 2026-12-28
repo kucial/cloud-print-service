@@ -8,10 +8,22 @@
         "printer_names": ["E:ARIAL.TTF"]
       },
       {
+        "id": "arial-bold",
+        "label": "Arial Bold",
+        "path": "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+        "printer_names": ["E:ARIALBD.TTF"]
+      },
+      {
         "id": "tahoma",
         "label": "Tahoma",
         "path": "/System/Library/Fonts/Supplemental/Tahoma.ttf",
         "printer_names": ["E:TAHOMA.TTF"]
+      },
+      {
+        "id": "tahoma-bold",
+        "label": "Tahoma Bold",
+        "path": "/System/Library/Fonts/Supplemental/Tahoma Bold.ttf",
+        "printer_names": ["E:TAHOMABD.TTF"]
       }
     ]
   }

@@ -273,7 +273,7 @@ paths:
             $ref: '#/components/schemas/FontMode'
         - name: font_id
           in: query
-          description: In rasterize mode, repeat font_id for up to two distinct registered samples. The response label includes font_mode and font_ids.
+          description: In rasterize mode, supply one or two distinct IDs from render.fonts. For example, use font_id=arial&font_id=arial-bold to compare two registered weights. The response label includes font_mode and font_ids.
           style: form
           explode: true
           schema:
@@ -2223,7 +2223,7 @@ components:
       type: string
       enum: [native, rasterize]
       default: native
-      description: ZPL only. Rasterize converts registered single-line ^FO custom text to ^GFA graphics. Other fonts remain native.
+      description: ZPL only. Rasterize converts registered single-line ^FO custom text to ^GFA graphics. Register each weight separately under render.fonts and select its printer_names entry with ^A@ or ^CW. Other fonts remain native.
     SubmitJobRequest:
       type: object
       required: [printer_id, external_id]

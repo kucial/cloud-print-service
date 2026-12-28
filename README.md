@@ -63,8 +63,9 @@ call `POST /api/v1/preview` with a regular `client` token (optionally passing `p
 to inherit that printer's `paper_size` and `dpi`). Both use the same engine as the virtual
 printer — check a template before it reaches a real printer.
 
-[Register Arial and Tahoma](docs/INSTALL.md#rasterize-custom-zpl-fonts) to print
-[custom text](examples/arial-tahoma.zpl) on a Zebra without installing fonts on the printer.
+[Register each weight of Arial and Tahoma](docs/INSTALL.md#rasterize-custom-zpl-fonts)
+to print [regular and bold text](examples/arial-tahoma.zpl) on a Zebra without installing
+fonts on the printer.
 Select **Rasterize custom fonts** in Preview or set `"font_mode":"rasterize"` in a ZPL job.
 CPS converts matching text to monochrome graphics and leaves QR codes and barcodes native.
 

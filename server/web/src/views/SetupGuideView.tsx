@@ -65,7 +65,9 @@ export const SetupGuideView: React.FC<SetupGuideViewProps> = ({ setTab }) => {
     "backend": "auto",
     "fonts": [
       { "id": "arial", "label": "Arial", "path": "/etc/cps/fonts/Arial.ttf", "printer_names": ["E:ARIAL.TTF"] },
-      { "id": "tahoma", "label": "Tahoma", "path": "/etc/cps/fonts/Tahoma.ttf", "printer_names": ["E:TAHOMA.TTF"] }
+      { "id": "arial-bold", "label": "Arial Bold", "path": "/etc/cps/fonts/Arial Bold.ttf", "printer_names": ["E:ARIALBD.TTF"] },
+      { "id": "tahoma", "label": "Tahoma", "path": "/etc/cps/fonts/Tahoma.ttf", "printer_names": ["E:TAHOMA.TTF"] },
+      { "id": "tahoma-bold", "label": "Tahoma Bold", "path": "/etc/cps/fonts/Tahoma Bold.ttf", "printer_names": ["E:TAHOMABD.TTF"] }
     ]
   }
 }`;
@@ -165,6 +167,11 @@ export const SetupGuideView: React.FC<SetupGuideViewProps> = ({ setTab }) => {
         <h2 className="card-title mb-2">{t('setup_step4_title')}</h2>
         <p className="text-sm text-muted mb-3">{t('setup_step4_desc')}</p>
         <CodeBlock code={previewFontsSnippet} />
+        <p className="text-sm text-muted mt-3 mb-2">{t('setup_step4_weights')}</p>
+        <CodeBlock code={`^XA^CI28
+^FO60,60^A@N,36,36,E:ARIAL.TTF^FDChina,USA.123^FS
+^FO60,120^A@N,36,36,E:ARIALBD.TTF^FDChina,USA.123^FS
+^XZ`} />
       </div>
 
       {/* Step 5: Upgrading */}
