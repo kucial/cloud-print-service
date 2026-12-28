@@ -84,6 +84,45 @@ export async function request<T = any>(
   return data;
 }
 
+export interface JobPage {
+  items: Job[];
+  viewer_client_id: string;
+  client_ids?: string[];
+  next_before?: string;
+}
+
+// Live updates can arrive faster than history queries finish. Coalesce them
+// into one follow-up read without discarding an in-flight page.
+export function jobPageLoader(
+  filters: Record<string, string>,
+  setPage: (page: JobPage) => void,
+  setError: (message: string) => void,
+) {
+  const controller = new AbortController();
+  const { signal } = controller;
+  let busy = false;
+  let pending = false;
+  async function refresh() {
+    if (signal.aborted) return;
+    if (busy) { pending = true; return; }
+    busy = true;
+    do {
+      pending = false;
+      try {
+        const page = await api.getJobs(filters, signal);
+        if (!signal.aborted) {
+          setPage(page);
+          setError('');
+        }
+      } catch (e) {
+        if (!signal.aborted) setError(String(e));
+      }
+    } while (pending && !signal.aborted);
+    busy = false;
+  }
+  return { refresh, abort: () => controller.abort() };
+}
+
 // Typed API Helpers
 export const api = {
   getFleet: () => request<FleetStatusResponse>('/printers/status'),
@@ -123,18 +162,15 @@ export const api = {
       method: 'POST',
     }),
 
-  getJobs: (limit = 50, printerId?: string, state?: string, ids?: string[]) => {
-    const q = new URLSearchParams();
-    if (limit) q.set('limit', String(limit));
-    if (printerId) q.set('printer_id', printerId);
-    if (state) q.set('state', state);
-    if (ids && ids.length > 0) q.set('ids', ids.join(','));
-    return request<{ items: Job[]; count: number; summary?: Record<string, number> }>(`/jobs?${q.toString()}`);
+  getJobs: (filters: Record<string, string> = {}, signal?: AbortSignal) => {
+    const params = new URLSearchParams({ scope: 'visible', limit: '50' });
+    for (const [key, value] of Object.entries(filters)) if (value) params.set(key, value);
+    return request<JobPage>(`/jobs?${params}`, { signal });
   },
   getBulkJobStatus: (ids: string[]) =>
     request<BulkJobStatusResponse>(`/jobs/status?ids=${encodeURIComponent(ids.join(','))}`),
   getJobAttempts: (jobId: string) =>
-    request<{ items: JobAttempt[]; count: number }>(`/jobs/${jobId}/attempts`),
+    request<{ items: JobAttempt[]; count: number }>(`/jobs/${encodeURIComponent(jobId)}/attempts?scope=visible`),
   cancelJob: (jobId: string) => request<Job>(`/jobs/${jobId}/cancel`, { method: 'POST' }),
   resolveJob: (jobId: string, resolution: 'printed' | 'failed', note?: string) =>
     request<Job>(`/jobs/${jobId}/resolve`, { method: 'POST', body: { resolution, note } }),

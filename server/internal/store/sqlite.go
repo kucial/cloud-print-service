@@ -40,6 +40,7 @@ CREATE TABLE IF NOT EXISTS jobs (
 	doc         TEXT NOT NULL              -- the job as JSON (fields the API shows)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS jobs_external ON jobs(client_id, external_id) WHERE external_id <> '';
+CREATE INDEX IF NOT EXISTS jobs_client ON jobs(client_id);
 CREATE INDEX IF NOT EXISTS jobs_queued ON jobs(queued_at);
 CREATE INDEX IF NOT EXISTS jobs_state ON jobs(state);
 CREATE INDEX IF NOT EXISTS jobs_printer ON jobs(printer_id, queued_at);
@@ -217,6 +218,23 @@ func (s *SQLiteStore) DeleteJob(ctx context.Context, id string) error {
 	return nil
 }
 
+func (s *SQLiteStore) JobClients(ctx context.Context) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT DISTINCT client_id FROM jobs ORDER BY client_id")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ids := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
 func (s *SQLiteStore) ListJobs(ctx context.Context, f Filter) ([]domain.Job, error) {
 	var where []string
 	var args []any
@@ -244,6 +262,21 @@ func (s *SQLiteStore) ListJobs(ctx context.Context, f Filter) ([]domain.Job, err
 	}
 	if f.To != nil {
 		add("queued_at <= ?", f.To.UnixNano())
+	}
+	if f.BeforeID != "" {
+		// Match the full ordering so simultaneous submissions do not skip rows.
+		subquery := "SELECT queued_at,seq FROM jobs WHERE id=?"
+		args = append(args, f.BeforeID)
+		if f.ClientID != "" {
+			subquery += " AND client_id=?"
+			args = append(args, f.ClientID)
+		}
+		where = append(where, "(queued_at,seq) < ("+subquery+")")
+	}
+	if f.Search != "" {
+		q := strings.ToLower(f.Search)
+		where = append(where, `(instr(lower(id), ?) OR instr(lower(external_id), ?) OR instr(lower(printer_id), ?) OR instr(lower(json_extract(doc,'$.biz_ref')), ?))`)
+		args = append(args, q, q, q, q)
 	}
 	var ids []string
 	for _, id := range f.IDs {

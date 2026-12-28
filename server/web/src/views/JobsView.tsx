@@ -1,8 +1,8 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useApp } from '../context/AppContext';
 import { useI18n } from '../i18n/context';
 import { Job, JobAttempt } from '../types';
-import { api } from '../api';
+import { api, jobPageLoader, type JobPage } from '../api';
 import { useToast } from '../components/Toast';
 import { CopyButton } from '../components/CopyButton';
 import { ModalBackdrop } from '../components/ModalBackdrop';
@@ -19,10 +19,12 @@ import {
 } from 'lucide-react';
 
 export const JobsView: React.FC = () => {
-  const { jobs, printers, refreshJobs } = useApp();
+  const { jobPage, jobsError, printers, refreshJobs } = useApp();
   const { t, tJobState } = useI18n();
   const { toast } = useToast();
 
+  const [client, setClient] = useState('');
+  const [before, setBefore] = useState<string[]>([]);
   const [stateFilter, setStateFilter] = useState<string>('');
   const [printerFilter, setPrinterFilter] = useState<string>('');
   const [search, setSearch] = useState<string>('');
@@ -47,19 +49,41 @@ export const JobsView: React.FC = () => {
     }
   };
 
-  const filteredJobs = jobs.filter((j) => {
-    const matchesState = !stateFilter || j.state === stateFilter;
-    const matchesPrinter = !printerFilter || j.printer_id === printerFilter;
-    const q = search.toLowerCase();
-    const matchesSearch =
-      !search ||
-      j.job_id.toLowerCase().includes(q) ||
-      j.printer_id.toLowerCase().includes(q) ||
-      (j.external_id && j.external_id.toLowerCase().includes(q)) ||
-      (j.biz_ref && j.biz_ref.toLowerCase().includes(q));
+  // Share the latest page with Overview. Fetch filtered or older pages
+  // from the server, including after live job updates and manual refreshes.
+  const cursor = before[before.length - 1] || '';
+  const query = search.trim();
+  const customPage = !!(query || client || printerFilter || stateFilter || cursor);
+  const [result, setResult] = useState<JobPage>();
+  const [error, setError] = useState('');
+  const changeFilter = (setter: (v: string) => void, value: string) => {
+    setter(value);
+    setBefore([]);
+  };
+  const reloadFiltered = useRef<() => void>(() => {});
+  useEffect(() => {
+    setResult(undefined);
+    setError('');
+    if (!customPage) return;
+    const loader = jobPageLoader({
+      client_id: client, state: stateFilter, printer_id: printerFilter, q: query, before: cursor,
+    }, setResult, setError);
+    const timer = window.setTimeout(() => {
+      reloadFiltered.current = loader.refresh;
+      void loader.refresh();
+    }, query ? 200 : 0);
+    return () => {
+      reloadFiltered.current = () => {};
+      window.clearTimeout(timer);
+      loader.abort();
+    };
+  }, [customPage, client, stateFilter, printerFilter, query, cursor]);
+  useEffect(() => { reloadFiltered.current(); }, [jobPage]);
 
-    return matchesState && matchesPrinter && matchesSearch;
-  });
+  const page = customPage ? result : jobPage;
+  const filteredJobs = page?.items || [];
+  const next = page?.next_before;
+  const clients = jobPage?.client_ids;
 
   const handleCancel = async (jobId: string) => {
     setCancellingId(jobId);
@@ -117,16 +141,22 @@ export const JobsView: React.FC = () => {
             type="text"
             placeholder={t('search_jobs')}
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => changeFilter(setSearch, e.target.value)}
           />
           {search && (
-            <button className="clear-btn" onClick={() => setSearch('')}>
+            <button className="clear-btn" onClick={() => changeFilter(setSearch, '')}>
               ×
             </button>
           )}
         </div>
 
-        <select value={stateFilter} onChange={(e) => setStateFilter(e.target.value)}>
+        {clients && (
+          <select aria-label={t('th_client')} value={client} onChange={e => changeFilter(setClient, e.target.value)}>
+            <option value="">{t('all_job_clients')}</option>
+            {clients.map(id => <option key={id} value={id}>{id}</option>)}
+          </select>
+        )}
+        <select value={stateFilter} onChange={(e) => changeFilter(setStateFilter, e.target.value)}>
           <option value="">{t('all_states')}</option>
           <option value="queued">{t('state_queued')}</option>
           <option value="sending">{t('state_sending')}</option>
@@ -140,7 +170,7 @@ export const JobsView: React.FC = () => {
           <option value="cancelled">{t('state_cancelled')}</option>
         </select>
 
-        <select value={printerFilter} onChange={(e) => setPrinterFilter(e.target.value)}>
+        <select value={printerFilter} onChange={(e) => changeFilter(setPrinterFilter, e.target.value)}>
           <option value="">{t('all_printers')}</option>
           {printers.map((p) => (
             <option key={p.printer_id} value={p.printer_id}>
@@ -150,6 +180,7 @@ export const JobsView: React.FC = () => {
         </select>
       </div>
 
+      {(jobsError || error) && <p role="alert" className="text-bad">{jobsError || error}</p>}
       {/* Jobs Table */}
       <div className="table-responsive">
         <table className="data-table">
@@ -169,7 +200,7 @@ export const JobsView: React.FC = () => {
           <tbody>
             {filteredJobs.length > 0 ? (
               filteredJobs.map((j) => {
-                const canCancel = j.state === 'queued' || j.state === 'agent_queued' || (j.state === 'sending' && !j.windows_spooler);
+                const canCancel = j.client_id === page?.viewer_client_id && (j.state === 'queued' || j.state === 'agent_queued' || (j.state === 'sending' && !j.windows_spooler));
                 return (
                   <tr key={j.job_id}>
                     <td className="font-mono font-medium">
@@ -220,13 +251,23 @@ export const JobsView: React.FC = () => {
             ) : (
               <tr>
                 <td colSpan={9} className="text-center text-muted py-6">
-                  {t('no_matching_jobs')}
+                  {page ? t('no_matching_jobs') : (jobsError || error ? '—' : t('loading'))}
                 </td>
               </tr>
             )}
           </tbody>
         </table>
       </div>
+
+      {(before.length > 0 || next) && (
+        <nav className="flex items-center justify-end gap-2" aria-label={t('jobs_title')}>
+          <button className="btn btn-secondary btn-sm" disabled={!before.length}
+            onClick={() => setBefore(stack => stack.slice(0, -1))}>{t('jobs_previous')}</button>
+          <span className="text-sm text-muted">{t('jobs_page', { page: before.length + 1 })}</span>
+          <button className="btn btn-secondary btn-sm" disabled={!next}
+            onClick={() => next && setBefore(stack => [...stack, next])}>{t('jobs_next')}</button>
+        </nav>
+      )}
 
       {/* Attempts Modal */}
       {selectedJob && (

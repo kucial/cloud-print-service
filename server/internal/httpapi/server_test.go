@@ -669,3 +669,56 @@ func TestBulkJobStatusQuery(t *testing.T) {
 		t.Fatalf("expected job_id %s, got %v", id2, items[0].(map[string]any)["job_id"])
 	}
 }
+
+func TestPanelJobHistory(t *testing.T) {
+	ts := newTestServer(t, mockSpec("p1", &domain.MockCfg{State: "idle"}))
+	const list = "/api/v1/jobs"
+	const visible = list + "?scope=visible"
+	submit := func(key, id string) string {
+		resp, out := do(t, ts, "POST", list, key, fmt.Sprintf(`{"printer_id":"p1","external_id":"%s","zpl":"^XA^FDtest^FS^XZ"}`, id))
+		if resp.StatusCode != 202 {
+			t.Fatal(out)
+		}
+		return out["job_id"].(string)
+	}
+	erp := submit(erpKey, "ERP-123")
+	submit(wmsKey, "WMS-123")
+	submit(opsKey, "test")
+	check := func(key, path string, status int) map[string]any {
+		t.Helper()
+		resp, out := do(t, ts, "GET", path, key, "")
+		if resp.StatusCode != status {
+			t.Fatalf("%s: got %d want %d: %v", path, resp.StatusCode, status, out)
+		}
+		return out
+	}
+	if out := check(opsKey, list, 200); out["count"] != float64(1) {
+		t.Fatal("default scope changed", out)
+	}
+	page := check(opsKey, visible+"&limit=2", 200)
+	if page["count"] != float64(2) || len(page["client_ids"].([]any)) != 3 || page["viewer_client_id"] != "ops" {
+		t.Fatal(page)
+	}
+	submit(opsKey, "new")
+	older := check(opsKey, visible+"&limit=2&before="+page["next_before"].(string), 200)
+	if older["count"] != float64(1) || older["next_before"] != nil || older["items"].([]any)[0].(map[string]any)["job_id"] != erp {
+		t.Fatal(older)
+	}
+	filtered := check(opsKey, visible+"&client_id=erp&q=erp-12&printer_id=p1", 200)
+	if filtered["count"] != float64(1) || filtered["items"].([]any)[0].(map[string]any)["job_id"] != erp {
+		t.Fatal(filtered)
+	}
+	client := check(wmsKey, visible, 200)
+	if client["count"] != float64(1) || client["client_ids"] != nil || client["items"].([]any)[0].(map[string]any)["client_id"] != "wms" {
+		t.Fatal("business client leaked other jobs", client)
+	}
+	check(wmsKey, visible+"&client_id=erp", 403)
+	check(opsKey, visible+"&ids="+erp, 422)
+	attempts := list + "/" + erp + "/attempts"
+	check(opsKey, attempts, 404)
+	check(opsKey, attempts+"?scope=visible", 200)
+	check(wmsKey, attempts+"?scope=visible", 404)
+	if resp, _ := do(t, ts, "POST", list+"/"+erp+"/cancel?scope=visible", opsKey, ""); resp.StatusCode != 404 {
+		t.Fatalf("cross-client cancellation returned %d", resp.StatusCode)
+	}
+}

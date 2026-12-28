@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useEffect, useState, useCallback, useRef } from 'react';
 import { Printer, Job, Agent, Candidate } from '../types';
-import { api, getStoredToken, setStoredToken, TOKEN_KEY, THEME_KEY } from '../api';
+import { api, jobPageLoader, type JobPage, getStoredToken, setStoredToken, TOKEN_KEY, THEME_KEY } from '../api';
 
 interface AppContextType {
   token: string;
@@ -17,6 +17,8 @@ interface AppContextType {
 
   printers: Printer[];
   jobs: Job[];
+  jobPage?: JobPage;
+  jobsError: string;
   agents: Agent[];
   candidates: Candidate[];
   fleetStats: {
@@ -51,7 +53,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [sseConnected, setSseConnected] = useState<boolean>(false);
 
   const [printers, setPrinters] = useState<Printer[]>([]);
-  const [jobs, setJobs] = useState<Job[]>([]);
+  const [jobPage, setJobPage] = useState<JobPage>();
+  const [jobsError, setJobsError] = useState('');
+  const jobsRequest = useRef<ReturnType<typeof jobPageLoader> | null>(null);
   const [agents, setAgents] = useState<Agent[]>([]);
   const [candidates, setCandidates] = useState<Candidate[]>([]);
   const [loading, setLoading] = useState<boolean>(false);
@@ -74,6 +78,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const setToken = (t: string) => {
+    jobsRequest.current?.abort();
+    jobsRequest.current = null;
+    setJobPage(undefined);
+    setJobsError('');
     setTokenState(t);
     setStoredToken(t);
   };
@@ -81,7 +89,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const logout = () => {
     setToken('');
     setPrinters([]);
-    setJobs([]);
     setAgents([]);
     setCandidates([]);
     if (sseAbortRef.current) {
@@ -112,12 +119,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const refreshJobs = useCallback(async () => {
     if (!token) return;
-    try {
-      const res = await api.getJobs(50);
-      setJobs(res.items || []);
-    } catch {
-      // ignore non-fatal
-    }
+    jobsRequest.current ??= jobPageLoader({}, setJobPage, setJobsError);
+    await jobsRequest.current.refresh();
   }, [token]);
 
   const refreshAgents = useCallback(async () => {
@@ -355,7 +358,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setAutoRefresh,
         sseConnected,
         printers,
-        jobs,
+        jobs: jobPage?.items || [],
+        jobPage,
+        jobsError,
         agents,
         candidates,
         fleetStats: {

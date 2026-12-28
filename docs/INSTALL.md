@@ -352,6 +352,18 @@ cpsctl token revoke <token-id>
 Tokens are stored (as hashes) in the server's database, so they survive restarts. Keep
 the `api_keys` in `config.json` for administrators and break-glass access.
 
+In **Print jobs**, administrators see jobs from every submitting client, including
+operator test prints. Use the client filter to select ERP, WMS or another system.
+Search and filters cover the entire retained history. Each page shows up to 50 jobs.
+Open a row’s attempt history to inspect delivery. Business accounts can see
+only their own jobs. Cancellation permissions are unchanged.
+
+For the same admin view over HTTP, use `GET /api/v1/jobs?scope=visible`.
+Filter with `client_id`, `printer_id`, `state` or `q`. To fetch older jobs, pass
+the returned `next_before` value as `before` and keep the same filters. The final
+page omits `next_before`. Use `GET /api/v1/jobs/{job_id}/attempts?scope=visible`
+for the delivery log. Omitting `scope` keeps both calls client-specific.
+
 The **Tokens** panel and `cpsctl token list` show two counters per credential.
 **API requests** include heartbeats and queue polls, even while printers are idle.
 **Print jobs** count new jobs submitted by a business token (including test prints)

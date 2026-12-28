@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -234,6 +235,55 @@ func TestInterruptedWindowsSubmissionIsNeverReplayed(t *testing.T) {
 		got, err := s.GetJob(ctx, j.ID)
 		if err != nil || got.State != domain.JobFailed || !got.SubmissionUncertain || got.FinishedAt == nil {
 			t.Fatalf("unexpected recovered job: %+v %v", got, err)
+		}
+	})
+}
+
+func TestJobHistoryPaging(t *testing.T) {
+	eachStore(t, func(t *testing.T, s Store) {
+		ctx := t.Context()
+		at := time.Unix(1234, 0)
+		for i, client := range []string{"wms", "erp", "ops", "ops"} {
+			j := newJob(client, []string{"Order_9", "order%9", "test1", "test2"}[i], "Zebra", at)
+			if i == 0 {
+				j.BizRef = "发货-AbC123"
+			}
+			if err := s.CreateJob(ctx, j); err != nil {
+				t.Fatal(err)
+			}
+		}
+		clients, err := s.JobClients(ctx)
+		if err != nil || len(clients) != 3 || clients[0] != "erp" || clients[1] != "ops" || clients[2] != "wms" {
+			t.Fatalf("clients: %v %v", clients, err)
+		}
+		page, err := s.ListJobs(ctx, Filter{Limit: 2, MetadataOnly: true})
+		if err != nil || len(page) != 2 || page[1].ID != "job_3" || page[0].Payload != "" {
+			t.Fatal(page, err)
+		}
+		if err := s.CreateJob(ctx, newJob("ops", "newer", "p", at.Add(time.Second))); err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct {
+			f    Filter
+			want string
+		}{
+			{Filter{BeforeID: page[1].ID, Limit: 2}, "job_2,job_1"},
+			{Filter{BeforeID: "job_3", ClientID: "erp"}, ""},
+			{Filter{BeforeID: "invented", ClientID: "erp"}, ""},
+			{Filter{Search: "order%"}, "job_2"},
+			{Filter{Search: "order_"}, "job_1"},
+			{Filter{Search: "发货-abc"}, "job_1"},
+			{Filter{Search: "JOB_4"}, "job_4"},
+			{Filter{Search: "zeb", ClientID: "ops", Limit: 1}, "job_4"},
+		} {
+			rows, err := s.ListJobs(ctx, tc.f)
+			ids := []string{}
+			for _, row := range rows {
+				ids = append(ids, row.ID)
+			}
+			if err != nil || strings.Join(ids, ",") != tc.want {
+				t.Errorf("%+v: got %v (%v), want %s", tc.f, ids, err, tc.want)
+			}
 		}
 	})
 }

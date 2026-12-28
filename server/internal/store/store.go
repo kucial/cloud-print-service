@@ -27,6 +27,9 @@ var (
 
 // Filter is the query shape for List.
 type Filter struct {
+	// BeforeID and Search apply to newest-first history, not ordered ID lookups.
+	BeforeID     string
+	Search       string
 	OldestFirst  bool
 	MetadataOnly bool
 	QueueAgent   string
@@ -64,6 +67,7 @@ type Store interface {
 	// DeleteJob removes an uncommitted job (e.g. when enqueueing fails with ErrQueueFull).
 	DeleteJob(ctx context.Context, id string) error
 	ListJobs(ctx context.Context, f Filter) ([]domain.Job, error)
+	JobClients(context.Context) ([]string, error)
 	AddAttempt(ctx context.Context, a *domain.Attempt) error
 	Attempts(ctx context.Context, jobID string) ([]domain.Attempt, error)
 	// RequeueUnfinished is called at boot: anything left `sending` cannot be proven
@@ -216,6 +220,22 @@ func (s *MemoryStore) DeleteJob(ctx context.Context, id string) error {
 	return nil
 }
 
+// JobClients includes historical clients even if their tokens have expired.
+func (s *MemoryStore) JobClients(ctx context.Context) ([]string, error) {
+	s.mu.RLock()
+	unique := make(map[string]bool)
+	for _, j := range s.jobs {
+		unique[j.ClientID] = true
+	}
+	s.mu.RUnlock()
+	ids := make([]string, 0, len(unique))
+	for id := range unique {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	return ids, nil
+}
+
 func (s *MemoryStore) ListJobs(ctx context.Context, f Filter) ([]domain.Job, error) {
 	s.mu.RLock()
 	out := []domain.Job{}
@@ -260,6 +280,12 @@ func (s *MemoryStore) ListJobs(ctx context.Context, f Filter) ([]domain.Job, err
 		return out, nil
 	}
 
+	before := s.jobs[f.BeforeID]
+	if f.BeforeID != "" && (before == nil || f.ClientID != "" && before.ClientID != f.ClientID) {
+		s.mu.RUnlock()
+		return out, nil
+	}
+	needle := strings.ToLower(f.Search)
 	for _, j := range s.jobs {
 		if f.QueueAgent != "" && j.QueueAgent != f.QueueAgent {
 			continue
@@ -280,6 +306,15 @@ func (s *MemoryStore) ListJobs(ctx context.Context, f Filter) ([]domain.Job, err
 			continue
 		}
 		if f.To != nil && j.QueuedAt.After(*f.To) {
+			continue
+		}
+		if before != nil && (j.QueuedAt.After(before.QueuedAt) || j.QueuedAt.Equal(before.QueuedAt) && j.ID >= before.ID) {
+			continue
+		}
+		if needle != "" && !strings.Contains(strings.ToLower(j.ID), needle) &&
+			!strings.Contains(strings.ToLower(j.ExternalID), needle) &&
+			!strings.Contains(strings.ToLower(j.PrinterID), needle) &&
+			!strings.Contains(strings.ToLower(j.BizRef), needle) {
 			continue
 		}
 		out = append(out, *cloneJob(j))

@@ -612,7 +612,12 @@ func (s *Server) getJob(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) getJobAttempts(w http.ResponseWriter, r *http.Request) {
-	at, err := s.jobs.Attempts(r.Context(), ClientFrom(r.Context()).ID, r.PathValue("job_id"))
+	viewer := ClientFrom(r.Context())
+	clientID := viewer.ID
+	if r.URL.Query().Get("scope") == "visible" && viewer.IsAdmin() {
+		clientID = ""
+	}
+	at, err := s.jobs.Attempts(r.Context(), clientID, r.PathValue("job_id"))
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "job_not_found", "unknown job "+r.PathValue("job_id"))
 		return
@@ -664,12 +669,37 @@ func (s *Server) resolveJob(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
+	viewer := ClientFrom(r.Context())
 	f := store.Filter{
-		ClientID:   ClientFrom(r.Context()).ID,
-		PrinterID:  q.Get("printer_id"),
-		State:      q.Get("state"),
-		ExternalID: q.Get("external_id"),
-		Limit:      clampLimit(intParam(r, "limit", 50), 50, 500),
+		ClientID:     viewer.ID,
+		MetadataOnly: true,
+		PrinterID:    q.Get("printer_id"),
+		State:        q.Get("state"),
+		ExternalID:   q.Get("external_id"),
+		Limit:        clampLimit(intParam(r, "limit", 50), 50, 500),
+	}
+	// The operator panel opts into a paged history. Ordinary /jobs
+	// requests, even from an admin key, keep their client scope.
+	scope := q.Get("scope")
+	if scope != "" && scope != "visible" {
+		writeErr(w, http.StatusUnprocessableEntity, "invalid_request", "unknown job scope")
+		return
+	}
+	paged := scope == "visible"
+	if paged {
+		if q.Get("ids") != "" {
+			writeErr(w, http.StatusUnprocessableEntity, "invalid_request", "ordered ids cannot be paged")
+			return
+		}
+		if viewer.IsAdmin() {
+			f.ClientID = q.Get("client_id")
+		} else if cid := q.Get("client_id"); cid != "" && cid != viewer.ID {
+			writeErr(w, http.StatusForbidden, "forbidden", "cannot view another client's jobs")
+			return
+		}
+		f.Limit = min(f.Limit, 100) + 1
+		f.BeforeID = q.Get("before")
+		f.Search = strings.TrimSpace(q.Get("q"))
 	}
 	if idsStr := q.Get("ids"); idsStr != "" {
 		f.IDs = splitCSV(idsStr)
@@ -691,7 +721,23 @@ func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
 		return
 	}
-	res := map[string]any{"items": items, "count": len(items)}
+	res := map[string]any{}
+	if paged {
+		res["viewer_client_id"] = viewer.ID
+		if len(items) == f.Limit {
+			items = items[:len(items)-1]
+			res["next_before"] = items[len(items)-1].ID
+		}
+		if viewer.IsAdmin() {
+			clients, err := s.jobs.Store().JobClients(r.Context())
+			if err != nil {
+				writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
+				return
+			}
+			res["client_ids"] = clients
+		}
+	}
+	res["items"], res["count"] = items, len(items)
 	if len(f.IDs) > 0 {
 		summary := map[string]int{
 			"queued": 0, "sending": 0, "printed": 0, "spooled": 0, "sent_unknown": 0, "failed": 0, "cancelled": 0,

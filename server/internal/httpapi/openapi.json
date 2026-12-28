@@ -839,13 +839,47 @@
           "Print Jobs"
         ],
         "summary": "List Jobs",
-        "description": "Queries jobs with filters. Scoped to the authenticated client.",
+        "description": "By default only the authenticated client’s jobs are returned. With scope=visible, admins can read all clients’ job history and business users still see only their own. Results are newest first. Visible history accepts up to 100 rows per page and cannot be combined with ids.",
         "security": [
           {
             "BearerAuth": []
           }
         ],
         "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "visible"
+              ]
+            }
+          },
+          {
+            "name": "client_id",
+            "in": "query",
+            "description": "Filter visible history by submitting client. Only admins can select another client.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Search visible history by job ID, external ID, printer ID or business reference before pagination.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "Use next_before from the previous visible page with unchanged filters.",
+            "schema": {
+              "type": "string"
+            }
+          },
           {
             "name": "printer_id",
             "in": "query",
@@ -898,7 +932,53 @@
         ],
         "responses": {
           "200": {
-            "description": "List of jobs"
+            "description": "Job metadata. Visible pages include viewer_client_id and, for admins, all historical client_ids. The last page omits next_before.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items",
+                    "count"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Job"
+                      }
+                    },
+                    "count": {
+                      "type": "integer"
+                    },
+                    "viewer_client_id": {
+                      "type": "string"
+                    },
+                    "client_ids": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "next_before": {
+                      "type": "string"
+                    },
+                    "summary": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "integer"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Business account requested another client’s visible history."
+          },
+          "422": {
+            "description": "Invalid filters or scope."
           }
         }
       }
@@ -1295,6 +1375,16 @@
         ],
         "parameters": [
           {
+            "name": "scope",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "visible"
+              ]
+            }
+          },
+          {
             "name": "job_id",
             "in": "path",
             "required": true,
@@ -1307,7 +1397,8 @@
           "200": {
             "description": "Physical send attempts log"
           }
-        }
+        },
+        "description": "With scope=visible an admin can read attempts across clients. All other requests are scoped to their own client."
       }
     },
     "/events": {
@@ -2273,7 +2364,7 @@
           "Template Preview"
         ],
         "summary": "Render ZPL Preview Image (Business & Admin)",
-        "description": "Compiles and rasterizes ZPL into an image (PNG/SVG/PDF) without touching any printer. Callable by business (client) and admin tokens. When printer_id is supplied, missing paper_size/dpi default to that printer (software print offsets are not applied to preview). Font loading: the built-in zebrash renderer bundles only Latin/symbol fonts (0, B, GS, DejaVu Sans Mono). Administrators can configure server-side .ttf preview fonts (render.fonts + optional render.default_font); CPS automatically matches ^CW/^A@ printer font names against printer_names, falls back to render.default_font, and injects :Z64: ~DU payloads so .ttf files larger than 3 MB are supported. Inline ~DU + ^CW is also supported (plain hex ~DU is capped at 3 MB; :Z64: has no size cap; .otf/.ttc/.fnt are not supported). ZPL previews allow up to 16,384 dots per side and 16,777,216 pixels total after rounding each side up at the effective resolution. Both routes share two concurrent slots per server. CPS reuses successful previews for up to five minutes for the same client, role, ZPL, and effective rendering options. The server keeps up to 100 results and 16 MiB in memory. A cache hit reports zero in X-Render-Duration-Ms.",
+        "description": "Compiles and rasterizes ZPL into an image (PNG/SVG/PDF) without touching any printer. Callable by business (`client`) and `admin` tokens. When `printer_id` is supplied, missing paper size/DPI default to that printer (software print offsets are not applied to preview).\n\n**Font loading:** The built-in `zebrash` renderer bundles only Latin/symbol fonts (`0`, `B`, `GS`, DejaVu Sans Mono). Administrators can configure server-side `.ttf` preview fonts (`render.fonts` + optional `render.default_font`); CPS automatically matches `^CW`/`^A@` printer font names against `printer_names`, falls back to `render.default_font`, and injects `:Z64:` `~DU` payloads so `.ttf` files larger than 3 MB are supported. Inline `~DU` + `^CW` is also supported (plain hex `~DU` is capped at 3 MB; `:Z64:` has no size cap; `.otf`/`.ttc`/`.fnt` are not supported).\n\nZPL previews allow up to 16,384 dots per side and 16,777,216 pixels total after rounding each side up at the effective resolution. Both routes share two concurrent slots per server. CPS reuses successful previews for up to five minutes for the same client, role, ZPL, and effective rendering options. The server keeps up to 100 results and 16 MiB in memory. A cache hit reports zero in X-Render-Duration-Ms.\n",
         "security": [
           {
             "BearerAuth": []
@@ -3607,7 +3698,7 @@
               "failed",
               "cancelled"
             ],
-            "description": "Lifecycle position of the dispatch job:\n- `queued`: Accepted by CPS, placed in per-printer FIFO queue.\n- `sending`: Worker dialed printer TCP socket and is actively transmitting bytes.\n- `printed`: The printer reported job completion, CPS observed printing followed by idle (including from a Windows direct USB agent), or an operator verified the output. Idle alone never confirms a job.\n- `spooled`: Windows Print Spooler accepted the complete RAW job. Physical output remains unknown. Spooler jobs never reach `printed`; a Windows direct USB local-queue job can reach `printed` with printing-to-idle evidence.\n- `sent_unknown`: Physical outcome unknown after dispatch or interruption. Includes missing status, idle-only replies, and uncertain agent or spooler submissions. Never retry automatically. An operator must check the output before resolving.\n- `failed`: Submission failed before bytes reached the printer. If submission_uncertain or partial_write is true, check the queue and output before resubmitting.\n- `cancelled`: Cancelled by operator while waiting in queue before transmission started.\n\nAgent queue states are agent_queued (durably stored), cancel_pending (waiting for the agent), and dispatching (granted)."
+            "description": "Lifecycle position of the dispatch job:\n- `queued`: Accepted by CPS, placed in per-printer FIFO queue.\n- `sending`: Worker dialed printer TCP socket and is actively transmitting bytes.\n- `printed`: The printer reported job completion, CPS observed printing followed by idle (including from a Windows direct USB agent), or an operator verified the output. Idle alone never confirms a job.\n- `spooled`: Windows Print Spooler accepted the complete RAW job. Physical output remains unknown. Spooler jobs never reach `printed`; a Windows direct USB local-queue job can reach `printed` with printing-to-idle evidence.\n- `sent_unknown`: Physical outcome unknown after dispatch or interruption. Includes missing status, idle-only replies, and uncertain agent or spooler submissions. Never retry automatically. An operator must check the output before resolving.\n- `failed`: Submission failed before bytes reached the printer. If submission_uncertain or partial_write is true, check the queue and output before resubmitting.\nAgent queue states are agent_queued (durably stored), cancel_pending (waiting for the agent), and dispatching (granted).\n- `cancelled`: Cancelled by operator while waiting in queue before transmission started.\n"
           },
           "windows_spooler": {
             "type": "boolean",

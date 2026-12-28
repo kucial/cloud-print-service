@@ -533,10 +533,30 @@ paths:
       tags:
         - Print Jobs
       summary: List Jobs
-      description: Queries jobs with filters. Scoped to the authenticated client.
+      description: By default only the authenticated client’s jobs are returned. With scope=visible, admins can read all clients’ job history and business users still see only their own. Results are newest first. Visible history accepts up to 100 rows per page and cannot be combined with ids.
       security:
         - BearerAuth: []
       parameters:
+        - name: scope
+          in: query
+          schema:
+            type: string
+            enum: [visible]
+        - name: client_id
+          in: query
+          description: Filter visible history by submitting client. Only admins can select another client.
+          schema:
+            type: string
+        - name: q
+          in: query
+          description: Search visible history by job ID, external ID, printer ID or business reference before pagination.
+          schema:
+            type: string
+        - name: before
+          in: query
+          description: Use next_before from the previous visible page with unchanged filters.
+          schema:
+            type: string
         - name: printer_id
           in: query
           schema:
@@ -562,7 +582,26 @@ paths:
             default: 50
       responses:
         '200':
-          description: List of jobs
+          description: Job metadata. Visible pages include viewer_client_id and, for admins, all historical client_ids. The last page omits next_before.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, count]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Job'
+                  count: {type: integer}
+                  viewer_client_id: {type: string}
+                  client_ids: {type: array, items: {type: string}}
+                  next_before: {type: string}
+                  summary: {type: object, additionalProperties: {type: integer}}
+        '403':
+          description: Business account requested another client’s visible history.
+        '422':
+          description: Invalid filters or scope.
 
   /jobs/status:
     get:
@@ -799,9 +838,15 @@ paths:
       tags:
         - Print Jobs
       summary: Get Job Socket Retry Attempts
+      description: With scope=visible an admin can read attempts across clients. All other requests are scoped to their own client.
       security:
         - BearerAuth: []
       parameters:
+        - name: scope
+          in: query
+          schema:
+            type: string
+            enum: [visible]
         - name: job_id
           in: path
           required: true

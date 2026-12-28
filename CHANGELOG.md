@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- The admin panel now shows jobs and delivery attempts from all submitting clients. Operators can filter by system, search older jobs and page through history. Business accounts remain isolated.
+
 ## [v0.3.7] - 2026-12-28
 
 ### Added

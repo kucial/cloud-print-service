@@ -25,7 +25,7 @@
 - Admin bootstrap keys live in the server config (`api_keys`). Business systems should get issued tokens: `cpsctl token issue --client-id wms --ttl 365d` (secret shown once; stored hashed; `cpsctl token rotate|revoke <token-id>`).
 - `GET /api/v1/admin/tokens` (admin) returns per-token counters in `items[]`. `uses` counts authenticated requests including heartbeats and polls. Responses include pending counts and last-use timestamps, saved every minute and on graceful shutdown. `print_jobs` counts newly accepted jobs for business tokens (including tests and each new batch item) or dispatch grants for agent tokens. Replays and additional copies do not increase job counts. Counters are best effort. Job counts start on upgrade and do not confirm printing.
 - Self-check identity & token expiry: `GET /api/v1/auth/me` (any valid token) returns `client_id`, `role`, `kind`, `never_expires`, `expires_at`, and `expires_in_seconds`.
-- Jobs are scoped to the calling client. Another client's `job_id` returns 404.
+- Business clients see only their own jobs. Another client's `job_id` returns 404. Admins can list all submitting clients with `GET /api/v1/jobs?scope=visible` and inspect `GET /api/v1/jobs/{job_id}/attempts?scope=visible`. Omitting scope keeps both queries client-specific.
 
 ## 3. Choosing a printer
 
@@ -94,7 +94,7 @@ Rules an integration must follow:
 3. `sent_unknown`: do not resubmit automatically. CPS cannot tell "printed, ack lost" from "did not print". Surface it to a person; after they look at the printer, `POST /api/v1/jobs/{job_id}/resolve` with `{"resolution":"printed"}` or `{"resolution":"failed"}`.
 4. Automatic `printed` requires a completed printer job record or an observed `printing` → `idle` transition after dispatch. This transition is device-wide. Silence, steady idle and reachability alone give `sent_unknown`. ESC/POS and ESC/P-R lack completion status. Windows `direct_usb` local-queue jobs also require a complete write followed by a fresh `printing` → `idle`; Windows `spooler` jobs never reach `printed`.
 
-Read state: `GET /api/v1/jobs/{job_id}` (fields include `state`, `state_detail`, `status_message`, `attempts`, `last_error`, `created_at`, `sent_at`, `finished_at`). Bulk: `GET /api/v1/jobs/status`. List: `GET /api/v1/jobs?printer_id=&state=&external_id=&limit=&cursor=`.
+Read state: `GET /api/v1/jobs/{job_id}` (fields include `state`, `state_detail`, `status_message`, `attempts`, `last_error`, `created_at`, `sent_at`, `finished_at`). Bulk: `GET /api/v1/jobs/status`. List: `GET /api/v1/jobs?printer_id=&state=&external_id=&limit=`. With `scope=visible`, filter by `client_id` or search with `q`. Use `next_before` as the next page’s `before` with unchanged filters (50 rows by default, maximum 100). The response includes `viewer_client_id` and, for admins, `client_ids`. The last page omits `next_before`. Ordered `ids` queries require the default scope.
 
 Live updates (optional; polling is enough): `GET /api/v1/events?topics=printer.status,job.state` is a Server-Sent Events stream with `Authorization` header (browser `EventSource` cannot send it; use `fetch` and read the stream).
 

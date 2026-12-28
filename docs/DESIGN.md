@@ -481,7 +481,7 @@ Error envelope (stable `code` strings, always machine-readable):
 | Concern | Policy |
 |---|---|
 | Auth | `Authorization: Bearer <token>`. Two sources, in order: **bootstrap keys** from config (break-glass, survives an empty token store) and **issued tokens** (what business systems use). Admin-only routes rejected for `client`. |
-| Tenant isolation | Every job and query scoped by `client_id`; cross-client `job_id` → `404`, never `403` (don't leak existence) |
+| Tenant isolation | Business clients can only read their own jobs and attempts. Cross-client IDs return 404. Admins can request `scope=visible` on history and attempt queries. |
 | Rate limit | Token bucket per client, default 30 req/s, burst 100 — enough to never bother a human, enough to stop a runaway ERP loop |
 | Payload | ≤ 1 MB, must be valid UTF-8 or base64; `copies` 1–50 |
 | Timeouts | HTTP server 10s read / 30s write; printer connect 3s / write 5s |
