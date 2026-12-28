@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v0.3.8] - 2026-12-28
+
 ### Added
 - ZPL jobs and previews support `font_mode=rasterize` for registered custom fonts. Printer settings offer individual Arial and Tahoma samples or a comparison on one label.
 
@@ -214,7 +216,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Edge agent (`cps-agent`) for USB printers across Linux, macOS, Windows (service + GUI), and ASUS routers, plus mDNS LAN discovery and adoption.
 - Embedded operator panel (`/ui/`), OpenAPI 3.0 docs (`/docs/`, `/openapi.yaml`, `/openapi.json`), bilingual project site (`site/`), and GitHub Release / GHCR publishing workflow.
 
-[Unreleased]: https://github.com/kucial/cloud-print-service/compare/v0.3.7...HEAD
+[Unreleased]: https://github.com/kucial/cloud-print-service/compare/v0.3.8...HEAD
+[v0.3.8]: https://github.com/kucial/cloud-print-service/compare/v0.3.7...v0.3.8
 [v0.3.7]: https://github.com/kucial/cloud-print-service/compare/v0.3.6...v0.3.7
 [v0.3.6]: https://github.com/kucial/cloud-print-service/compare/v0.3.5...v0.3.6
 [v0.3.5]: https://github.com/kucial/cloud-print-service/compare/v0.3.4...v0.3.5
