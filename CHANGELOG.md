@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v0.3.7] - 2026-12-28
+
+### Added
+- ZPL alignment labels show the configured CPS offsets in millimeters and samples of built-in fonts and symbols. The [64 × 47 mm example](examples/cps-alignment-64x47-300dpi-zero.zpl) uses 300 dpi and zero offsets.
+
+### Changed
+- The alignment label uses a smaller heading and more space between printer details. When CPS cannot select a Chinese font, the reason stays in the test response and the label uses the space for more samples.
+- CPS limits preview memory use and caches rendered labels per client. The virtual printer limits gallery memory while keeping saved images available on disk.
+- The Windows agent guide and release package now cover service upgrades and rollback.
+
+### Fixed
+- The alignment label sets the barcode height before drawing the QR code to prevent overlap with Code 128. It reserves a quiet zone on both sides of the bars.
+
 ## [v0.3.6] - 2026-12-23
 
 ### Changed
@@ -190,7 +203,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Edge agent (`cps-agent`) for USB printers across Linux, macOS, Windows (service + GUI), and ASUS routers, plus mDNS LAN discovery and adoption.
 - Embedded operator panel (`/ui/`), OpenAPI 3.0 docs (`/docs/`, `/openapi.yaml`, `/openapi.json`), bilingual project site (`site/`), and GitHub Release / GHCR publishing workflow.
 
-[Unreleased]: https://github.com/kucial/cloud-print-service/compare/v0.3.6...HEAD
+[Unreleased]: https://github.com/kucial/cloud-print-service/compare/v0.3.7...HEAD
+[v0.3.7]: https://github.com/kucial/cloud-print-service/compare/v0.3.6...v0.3.7
 [v0.3.6]: https://github.com/kucial/cloud-print-service/compare/v0.3.5...v0.3.6
 [v0.3.5]: https://github.com/kucial/cloud-print-service/compare/v0.3.4...v0.3.5
 [v0.3.4]: https://github.com/kucial/cloud-print-service/compare/v0.3.3...v0.3.4
