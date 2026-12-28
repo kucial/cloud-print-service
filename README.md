@@ -239,7 +239,7 @@ exclude offsets stored on the printer itself.
 The Code 128 barcode leaves at least ten narrow bar widths of blank space on each
 side. CPS omits it if even one-dot bars and both quiet zones won't fit between
 the center mark and the border.
-Where space allows, the label prints `ABC123` in built-in ZPL fonts 0 and A through H,
+Where space allows, the label prints `China,USA.123` in built-in ZPL fonts 0 and A through H,
 plus the GS symbols ®, © and ™. Each sample is labeled with its font ID.
 If CPS finds a Chinese font, it prints a separate line to check the font and its
 encoding table. Otherwise, CPS uses the space for built-in samples and reports

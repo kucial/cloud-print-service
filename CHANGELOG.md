@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- The alignment label starts with the printer name and centers a smaller QR code above the Code 128 barcode.
+- Built-in font samples on the ZPL alignment label use `China,USA.123` to show letter case, punctuation and digits. Font G uses a full-width row where space allows.
+
+### Fixed
+- ZPL alignment labels explicitly select Code 128 C and center the eight digits below the bars. This keeps the barcode inside the border and the digits clear of the font samples on printers with different barcode defaults.
+
 ## [v0.3.7] - 2026-12-28
 
 ### Added
