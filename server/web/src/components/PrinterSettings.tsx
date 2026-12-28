@@ -15,10 +15,29 @@ export const PrinterSettings: React.FC<{
   printer: Printer;
   diag: ReturnType<typeof useDiagnostics>;
   onUpdated: () => void;
-  onTestPrint: () => void;
+  onTestPrint: (fonts?: string[]) => void;
 }> = ({ printer, diag, onUpdated, onTestPrint }) => {
   const labelTools = hasCapability(printer, 'maintenance');
   const kind = printerKind(printer);
+  const zpl = kind === 'label' && (!printer.formats?.length || printer.formats.includes('zpl'));
+  const [fonts, setFonts] = useState<{ id: string; label: string }[]>([]);
+  const [selection, setSelection] = useState(0);
+  useEffect(() => {
+    let active = true;
+    setSelection(0);
+    if (zpl) api.rasterFonts().then(({ items }) => {
+      if (active) setFonts(items);
+    }).catch(() => { if (active) setFonts([]); });
+    return () => { active = false; };
+  }, [printer.printer_id, zpl]);
+  const { t } = useI18n();
+  const both = fonts.filter(f => ['arial', 'tahoma'].includes(f.id.toLowerCase()));
+  const samples = [
+    { label: t('sample_native'), ids: [] },
+    ...fonts.map(f => ({ label: f.label, ids: [f.id] })),
+  ];
+  if (both.length === 2) samples.push({ label: t('sample_both'), ids: both.map(f => f.id) });
+  const sendTest = () => onTestPrint(zpl ? samples[selection]?.ids : undefined);
   // The printer's saved offsets come from its configuration dump; read it once.
   useEffect(() => {
     if (labelTools && !diag.result && !diag.running) void diag.run();
@@ -30,10 +49,20 @@ export const PrinterSettings: React.FC<{
       <BasicsSection p={printer} onUpdated={onUpdated} />
       {kind === 'label' && <MediaSection p={printer} onUpdated={onUpdated} />}
       {kind === 'receipt' && <ReceiptPaperSection p={printer} onUpdated={onUpdated} />}
+      {zpl && (
+        <div className="adjust-card form-group">
+          <label htmlFor="sample-font">{t('sample_font')}</label>
+          <select id="sample-font" value={selection}
+            onChange={e => setSelection(Number(e.target.value))}>
+            {samples.map((option, i) => <option key={i} value={i}>{option.label}</option>)}
+          </select>
+          {!fonts.length && <span className="text-xs text-muted">{t('sample_configure')}</span>}
+        </div>
+      )}
       {labelTools ? (
-        <PrinterSideSection p={printer} diag={diag} onTestPrint={onTestPrint} />
+        <PrinterSideSection p={printer} diag={diag} onTestPrint={sendTest} />
       ) : (
-        <TestPageCard kind={kind} onTestPrint={onTestPrint} />
+        <TestPageCard kind={kind} onTestPrint={sendTest} />
       )}
     </div>
   );

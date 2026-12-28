@@ -63,6 +63,11 @@ call `POST /api/v1/preview` with a regular `client` token (optionally passing `p
 to inherit that printer's `paper_size` and `dpi`). Both use the same engine as the virtual
 printer — check a template before it reaches a real printer.
 
+[Register Arial and Tahoma](docs/INSTALL.md#rasterize-custom-zpl-fonts) to print
+[custom text](examples/arial-tahoma.zpl) on a Zebra without installing fonts on the printer.
+Select **Rasterize custom fonts** in Preview or set `"font_mode":"rasterize"` in a ZPL job.
+CPS converts matching text to monochrome graphics and leaves QR codes and barcodes native.
+
 > **Fonts in ZPL preview:** The built-in `zebrash` renderer ships only Latin/symbol fonts
 > (`0`, `B`, `GS`, DejaVu Sans Mono) and does not preload printer-resident or CJK fonts.
 > To preview a custom or CJK TrueType font (`.ttf`), include it in the ZPL via `~DU` + `^CW`
@@ -239,16 +244,16 @@ exclude offsets stored on the printer itself.
 The Code 128 barcode leaves at least ten narrow bar widths of blank space on each
 side. CPS omits it if even one-dot bars and both quiet zones won't fit between
 the center mark and the border.
-Where space allows, the label prints `China,USA.123` in built-in ZPL fonts 0 and A through H,
-plus the GS symbols ®, © and ™. Each sample is labeled with its font ID.
-If CPS finds a Chinese font, it prints a separate line to check the font and its
-encoding table. Otherwise, CPS uses the space for built-in samples and reports
-the reason in the test response’s `label.cjk_note` field.
+The standard label omits the built-in font grid. In printer settings, choose Arial,
+Tahoma or both to compare `China,USA.123` in the registered server fonts.
+If CPS finds a Chinese font on the printer, it adds a separate encoding check.
+Otherwise it records the reason in `label.cjk_note`.
 
 [Raw ZPL example for a 64 × 47 mm label at 300 dpi](examples/cps-alignment-64x47-300dpi-zero.zpl)
 uses zero CPS offsets and a fixed sample printer ID and timestamp.
+[Preview the same label with Arial and Tahoma](examples/cps-alignment-64x47-300dpi-arial-tahoma.png).
 
-**Fonts are reported, not configured.** Once a printer is reachable, CPS reads its stored
+**Printer-resident fonts.** Once a printer is reachable, CPS reads its stored
 fonts (`^HW`) and every printer in the API carries `available_fonts`
 (`[{"name":"E:SIMSUN.FNT","size":1668928,"cjk":true}, …]`, CJK first; `null` until known).
 A business system picks a font from that list and uses its name in ZPL — for a bitmap

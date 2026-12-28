@@ -1,0 +1,18 @@
+{
+  "render": {
+    "fonts": [
+      {
+        "id": "arial",
+        "label": "Arial",
+        "path": "/System/Library/Fonts/Supplemental/Arial.ttf",
+        "printer_names": ["E:ARIAL.TTF"]
+      },
+      {
+        "id": "tahoma",
+        "label": "Tahoma",
+        "path": "/System/Library/Fonts/Supplemental/Tahoma.ttf",
+        "printer_names": ["E:TAHOMA.TTF"]
+      }
+    ]
+  }
+}

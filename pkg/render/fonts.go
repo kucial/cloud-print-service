@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"os"
 	"strings"
+
+	"golang.org/x/image/font/opentype"
 )
 
 // FontSpec configures a single preview font backed by a local TrueType (.ttf) file.
@@ -28,6 +30,8 @@ type InMemoryFont struct {
 
 type loadedFont struct {
 	id        string
+	label     string
+	face      *opentype.Font
 	rawSize   int
 	z64Data   string // ":Z64:<base64(zlib(ttf))>:<crc16>"
 	matchKeys map[string]bool
@@ -65,7 +69,7 @@ func NewFontLibrary(specs []FontSpec, defaultFontID string) (*FontLibrary, error
 		if err != nil {
 			return nil, fmt.Errorf("render.fonts[%d] (%s): read %s: %w", i, id, path, err)
 		}
-		lf, err := newLoadedFont(id, s.PrinterNames, data)
+		lf, err := newLoadedFont(id, s.Label, s.PrinterNames, data)
 		if err != nil {
 			return nil, fmt.Errorf("render.fonts[%d] (%s): %w", i, id, err)
 		}
@@ -96,7 +100,7 @@ func NewFontLibraryFromBytes(fonts []InMemoryFont, defaultFontID string) (*FontL
 		if _, dup := lib.byID[id]; dup {
 			return nil, fmt.Errorf("font[%d]: duplicate font id %q", i, id)
 		}
-		lf, err := newLoadedFont(id, f.PrinterNames, f.Data)
+		lf, err := newLoadedFont(id, f.Label, f.PrinterNames, f.Data)
 		if err != nil {
 			return nil, fmt.Errorf("font[%d] (%s): %w", i, id, err)
 		}
@@ -130,7 +134,7 @@ func (l *FontLibrary) add(lf *loadedFont) {
 	}
 }
 
-func newLoadedFont(id string, printerNames []string, data []byte) (*loadedFont, error) {
+func newLoadedFont(id, label string, printerNames []string, data []byte) (*loadedFont, error) {
 	if len(data) == 0 {
 		return nil, fmt.Errorf("empty font data")
 	}
@@ -155,7 +159,14 @@ func newLoadedFont(id string, printerNames []string, data []byte) (*loadedFont, 
 		keys[normalizePrinterFontPath(trimmed)] = true
 	}
 
+	// A preview-compatible font that opentype cannot parse remains usable
+	// for native previews. Never silently substitute another face on print.
+	face, _ := opentype.Parse(data)
+	if label == "" {
+		label = id
+	}
 	return &loadedFont{
+		face: face, label: label,
 		id:        id,
 		rawSize:   len(data),
 		z64Data:   z64,

@@ -136,7 +136,25 @@ func main() {
 	} else {
 		log.Info("PDF conversion available", "pdftoppm", conv.PDFToPPM, "pdftops", conv.PDFToPS)
 	}
+	var fonts *render.FontLibrary
+	if len(cfg.Render.Fonts) > 0 {
+		specs := make([]render.FontSpec, len(cfg.Render.Fonts))
+		for i, f := range cfg.Render.Fonts {
+			specs[i] = render.FontSpec{
+				ID: f.ID, Label: f.Label, Path: f.Path, PrinterNames: f.PrinterNames,
+			}
+		}
+		var ferr error
+		fonts, ferr = render.NewFontLibrary(specs, cfg.Render.DefaultFont)
+		if ferr != nil {
+			log.Warn("configured fonts unavailable, rasterization disabled", "err", ferr)
+		} else {
+			log.Info("fonts loaded", "count", fonts.Len(), "default_font", cfg.Render.DefaultFont)
+		}
+	}
+
 	js := job.NewService(job.Config{
+		Rasterize:           fonts.Rasterize,
 		QueueSize:           cfg.QueueSizePerPrinter,
 		MaxAttempts:         cfg.MaxAttempts,
 		ConfirmTimeout:      cfg.ConfirmTimeout.D(),
@@ -171,19 +189,8 @@ func main() {
 	renderer, rerr := render.Pick(cfg.Render.Backend, cfg.Render.LabelizeURL)
 	if rerr != nil {
 		log.Warn("render engine unavailable, label previews disabled", "err", rerr)
-	} else if len(cfg.Render.Fonts) > 0 {
-		specs := make([]render.FontSpec, len(cfg.Render.Fonts))
-		for i, f := range cfg.Render.Fonts {
-			specs[i] = render.FontSpec{
-				ID: f.ID, Label: f.Label, Path: f.Path, PrinterNames: f.PrinterNames,
-			}
-		}
-		if lib, ferr := render.NewFontLibrary(specs, cfg.Render.DefaultFont); ferr != nil {
-			log.Warn("preview fonts unavailable, falling back to renderer built-in fonts", "err", ferr)
-		} else {
-			renderer = render.WithFonts(renderer, lib)
-			log.Info("preview fonts loaded", "count", lib.Len(), "default_font", cfg.Render.DefaultFont)
-		}
+	} else {
+		renderer = render.WithFonts(renderer, fonts)
 	}
 
 	// Edge agents (USB printers on packing PCs) register here; their printers become
@@ -214,6 +221,7 @@ func main() {
 	}
 
 	apiSrv := httpapi.New(mgr, js, b, auth, tokenSvc, log, met, cfg.MaxBatchSize, cfg.MaxPayloadBytes)
+	apiSrv.SetFontLibrary(fonts)
 	apiSrv.SetVersion(version)
 	apiSrv.SetAgents(agents)
 	apiSrv.SetAgentEnrollTTL(cfg.AgentEnrollTTL.D())

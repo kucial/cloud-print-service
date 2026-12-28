@@ -47,6 +47,8 @@ var (
 	ErrCopiesConflict    = errors.New("copies conflicts with the label's own quantity (^PQ)")
 	ErrCopiesUnreadable  = errors.New("copies cannot be applied to this ZPL")
 	ErrInvalidPriority   = errors.New("priority must be normal|high")
+	ErrFontMode          = errors.New("invalid font mode")
+	ErrRasterize         = errors.New("font rasterization failed")
 	ErrInvalidFormat     = errors.New("unknown format")
 	ErrFormatUnsupported = errors.New("printer does not accept this format")
 	ErrUnreadable        = errors.New("document cannot be read")
@@ -66,6 +68,7 @@ type SubmitRequest struct {
 	// Format names what the payload is (zpl, escpos, pdf, png, …); empty means zpl, the
 	// only format there was before receipt and office printers.
 	Format     string
+	FontMode   string // native (default) or rasterize registered ZPL fonts
 	Copies     int
 	PageCopies []int // targeted copies per format page, e.g. [4, 1] for 4 full cartons + 1 tail carton
 	Priority   string
@@ -75,6 +78,7 @@ type SubmitRequest struct {
 }
 
 type Config struct {
+	Rasterize      func(context.Context, string) (string, error)
 	QueueSize      int
 	MaxAttempts    int
 	ConfirmTimeout time.Duration
@@ -226,6 +230,10 @@ func (s *Service) Submit(ctx context.Context, req SubmitRequest) (*domain.Job, b
 	if err != nil {
 		return nil, false, err
 	}
+	raster := req.FontMode == "rasterize"
+	if (req.FontMode != "" && req.FontMode != "native" && !raster) || (raster && (src != printer.FormatZPL || format != printer.FormatZPL)) {
+		return nil, false, fmt.Errorf("%w: %w: use native or rasterize (ZPL only)", ErrInvalidRequest, ErrFontMode)
+	}
 	if len(req.PageCopies) > 0 && src != printer.FormatZPL {
 		return nil, false, fmt.Errorf("%w: %w: page_copies works on ZPL pages only", ErrInvalidRequest, ErrInvalidPageCopies)
 	}
@@ -273,6 +281,11 @@ func (s *Service) Submit(ctx context.Context, req SubmitRequest) (*domain.Job, b
 		h.Write([]byte(fmt.Sprintf(":page_copies=%v", req.PageCopies)))
 	}
 	sum := h.Sum(nil)
+	if raster {
+		// Tag the input digest, keeping native job hashes backward compatible.
+		digest := sha256.Sum256(append([]byte("font_mode=rasterize:"), sum...))
+		sum = digest[:]
+	}
 
 	// A ZPL label sent as is gets its copies as ^PQ — after reading what it already
 	// says: a label that sets its own quantity, or ZPL CPS cannot read reliably, is
@@ -322,6 +335,28 @@ func (s *Service) Submit(ctx context.Context, req SubmitRequest) (*domain.Job, b
 		}
 	}
 
+	payloadSHA := hex.EncodeToString(sum)
+	// Idempotency: same (client, external_id) => same job, no second label.
+	if existing, err := s.st.GetByExternal(ctx, req.ClientID, externalID); err == nil {
+		if err := checkIdempotency(existing, externalID, payloadSHA, copies); err != nil {
+			return nil, false, err
+		}
+		return existing, true, nil
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return nil, false, err
+	}
+
+	if raster {
+		if s.cfg.Rasterize == nil {
+			return nil, false, fmt.Errorf("%w: %w: no fonts configured", ErrInvalidRequest, ErrRasterize)
+		}
+		result, err := s.cfg.Rasterize(ctx, string(payload))
+		if err != nil {
+			return nil, false, fmt.Errorf("%w: %w: %v", ErrInvalidRequest, ErrRasterize, err)
+		}
+		payload = []byte(result)
+	}
+
 	// Apply CPS-side software print offset for ZPL labels without touching printer NVRAM.
 	if format == printer.FormatZPL {
 		spec := p.Spec()
@@ -350,17 +385,9 @@ func (s *Service) Submit(ctx context.Context, req SubmitRequest) (*domain.Job, b
 		}
 	}
 
-	payloadSHA := hex.EncodeToString(sum)
-	// Idempotency: same (client, external_id) => same job, no second label.
-	if existing, err := s.st.GetByExternal(ctx, req.ClientID, externalID); err == nil {
-		if err := checkIdempotency(existing, externalID, payloadSHA, copies); err != nil {
-			return nil, false, err
-		}
-		return existing, true, nil
-	} else if !errors.Is(err, store.ErrNotFound) {
-		return nil, false, err
+	if raster && s.cfg.MaxPayloadSize > 0 && int64(len(payload)) > s.cfg.MaxPayloadSize {
+		return nil, false, fmt.Errorf("%w: %w", ErrInvalidRequest, ErrPayloadTooLarge)
 	}
-
 	// Bound the server-side backlog as well as the agent's on-disk FIFO.
 	spec := p.Spec()
 	if owner := spec.QueueAgent; owner != "" {

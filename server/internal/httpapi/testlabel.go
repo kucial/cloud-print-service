@@ -18,7 +18,7 @@ import (
 //   - mm rulers along the top and left edges, starting at the label edge: the first
 //     visible tick is how many mm were cut off — multiply by dots/mm for ^LT / ^LS
 //   - a centre crosshair, size/dpi and configured CPS offsets, to check centring and scale
-//   - samples of built-in ZPL fonts, independent of the printer's file listing
+//   - optional rasterized samples of server fonts
 //   - a line of Chinese when the printer has a CJK font, to check it prints (blanks
 //     or boxes mean the font or its encoding table is missing)
 //   - a QR code (printer id + print time) and a Code 128 barcode (print time as
@@ -100,7 +100,42 @@ func testLabelSize(ctx context.Context, p *fleet.Printer) testLabelGeometry {
 	return g
 }
 
-func testLabelZPL(name, printerID string, g testLabelGeometry, cjk testLabelCJK, now time.Time) string {
+const fontSampleText = "China,USA.123"
+
+type rasterSample struct {
+	label, graphic    string
+	size, row, indent int
+}
+
+func (s *Server) testFontSamples(ids []string, g testLabelGeometry) ([]rasterSample, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	if len(ids) == 2 && ids[0] == ids[1] {
+		return nil, fmt.Errorf("select distinct fonts")
+	}
+	var rows []rasterSample
+	size := max(12, int(g.DPMM*2.25+0.5))
+	names := map[string]string{}
+	for _, f := range s.fonts.RasterFonts() {
+		names[f.ID] = f.Label
+	}
+	for _, id := range ids {
+		graphic, width, height, err := s.fonts.FontSample(id, fontSampleText, size)
+		if err != nil {
+			return nil, err
+		}
+		label := zplText(names[id])
+		indent := max(5*size, len(label)*size*3/4)
+		if indent+width > int((g.WidthMM-10)*g.DPMM) {
+			return nil, fmt.Errorf("font sample too wide for this label")
+		}
+		rows = append(rows, rasterSample{label, graphic, size, max(size, height) + size/4, indent})
+	}
+	return rows, nil
+}
+
+func testLabelZPL(name, printerID string, g testLabelGeometry, cjk testLabelCJK, now time.Time, samples ...rasterSample) string {
 	d := func(mm float64) int { return int(mm*g.DPMM + 0.5) }
 	w, h := d(g.WidthMM), d(g.HeightMM)
 	m := d(1) // border inset
@@ -181,7 +216,7 @@ func testLabelZPL(name, printerID string, g testLabelGeometry, cjk testLabelCJK,
 	qx := cx + arm + (barSpace-qrSide)/2
 	qy := slotTop + (slotSide-qrSide)/2
 	f("^FO%d,%d^BQN,2,%d^FDMA,%s^FS", qx, qy, qrMag, qrData)
-	// Start the second sample column below the codes, including the digits.
+	// Reserve space for both codes and their caption.
 	codeBottom := slotTop + qrYOffset + slotSide + d(3)
 	if maxModule > 0 {
 		by := min(max(2, w/240), 10, maxModule)
@@ -207,14 +242,21 @@ func testLabelZPL(name, printerID string, g testLabelGeometry, cjk testLabelCJK,
 	if cjk.Font != "" {
 		sampleBottom = cy2 - small - 6
 	}
-	secondX := cx - arm - d(1)
-	sampleRight := min(secondX-d(0.5), qx-4*qrMag)
-	secondTop := max(cy+arm+d(1), codeBottom)
-	writeFontSamples(&b, [2]fontColumn{
-		{tx, infoY - gap, sampleRight},
-		{secondX, secondTop, w - d(2)},
-	}, sampleBottom, g.DPMM)
-
+	// Center the requested rows between the codes and the lower margin.
+	top := max(cy+arm+d(1), codeBottom, infoY)
+	space := sampleBottom - top
+	for _, sample := range samples {
+		space -= sample.row
+	}
+	if len(samples) > 0 && space < 0 {
+		return ""
+	}
+	sy := top + space/2
+	for _, row := range samples {
+		f("^FO%d,%d^A0N,%d,%d^FD%s^FS", tx, sy+row.size/5, row.size, row.size, row.label)
+		f("^FO%d,%d%s", tx+row.indent, sy, row.graphic)
+		sy += row.row
+	}
 	// CJK setup comes last so the ASCII fields above are unaffected.
 	if cjk.Font != "" {
 		f("^FO%d,%d^A0N,%d,%d^FDCJK %s^FS", tx, sampleBottom, small, small, cjk.Font)
@@ -222,92 +264,6 @@ func testLabelZPL(name, printerID string, g testLabelGeometry, cjk testLabelCJK,
 	}
 	f("^XZ")
 	return b.String()
-}
-
-type fontColumn struct{ x, y, right int }
-
-// Bitmap fonts scale in whole multiples of their native dot matrices.
-func writeFontSamples(b *strings.Builder, cols [2]fontColumn, bottom int, dpmm float64) {
-	const sample = "China,USA.123"
-	size := max(12, int(2*dpmm+0.5))
-	gap := max(3, size/6)
-	indent := size + gap
-	left := &cols[0]
-	// Font 0 is proportional. Allow two thirds of the requested width per character.
-	cell := (left.right - left.x - indent) / len(sample)
-	textW := min(size, cell*3/2)
-	if textW < 10 || left.right-left.x < 7*size || bottom-left.y < 2*size+5*gap {
-		return
-	}
-	fmt.Fprintf(b, "^FO%d,%d^A0N,%d,%d^FDBuilt-in fonts^FS", left.x, left.y+size/2, size, size)
-	left.y += size + size/2 + gap
-
-	type fontSample struct {
-		id         string
-		h, w, cell int // cell includes inter-character spacing
-	}
-	// The native OCR matrices depend on the printhead resolution.
-	ocrB := fontSample{"E", 28, 15, 20}
-	ocrA := fontSample{"H", 21, 13, 19}
-	if dpmm >= 10 {
-		ocrB = fontSample{"E", 41, 20, 26}
-		ocrA = fontSample{"H", 30, 19, 28}
-	}
-	// G needs a full row at its native size. Reserve it only when both
-	// OCR samples still fit below the barcode.
-	const gHeight, gWidth = 60, len(sample) * 48
-	gX := min(left.x, cols[1].right-indent-gWidth-size)
-	showG := gX >= size && bottom-cols[1].y >= gHeight+ocrB.h+ocrA.h+2*gap
-	if showG {
-		bottom -= gHeight
-	}
-	for _, font := range []fontSample{
-		{"0", size, textW, cell},
-		{"A", 9, 5, 6},
-		{"B", 11, 7, 9},
-		{"C", 18, 10, 12},
-		{"D", 18, 10, 12},
-		ocrB,
-		{"F", 26, 13, 16},
-		ocrA,
-		{"GS", 24, 24, 24},
-	} {
-		scale := max(1, (size+font.h/2)/font.h)
-		width := len(sample) * font.cell
-		if font.id == "GS" {
-			width = 5 * font.h // three symbols with a one-symbol gap between them
-		}
-		for i := range cols {
-			col := &cols[i]
-			sampleX := col.x + indent
-			if font.id == "GS" {
-				sampleX += gap // two-letter font ID
-			}
-			fit := min(scale, (col.right-sampleX)/width)
-			height := font.h * fit
-			row := max(size, height)
-			if fit < 1 || col.y+row+gap > bottom {
-				continue
-			}
-			fmt.Fprintf(b, "^FO%d,%d^A0N,%d,%d^FD%s^FS", col.x, col.y+(row-size)/2, size, size, font.id)
-			y := col.y + (row-height)/2
-			if font.id == "GS" {
-				// ^GS takes one symbol per field: registered, copyright, trademark.
-				for j, symbol := range "ABC" {
-					fmt.Fprintf(b, "^FO%d,%d^GSN,%d,%d^FD%c^FS", sampleX+j*2*height, y, height, height, symbol)
-				}
-			} else {
-				fmt.Fprintf(b, "^FO%d,%d^A%sN,%d,%d^FD%s^FS", sampleX, y, font.id, height, font.w*fit, sample)
-			}
-			col.y += row + gap
-			break
-		}
-	}
-	if showG {
-		y := max(cols[0].y, cols[1].y)
-		fmt.Fprintf(b, "^FO%d,%d^A0N,%d,%d^FDG^FS", gX, y+(gHeight-size)/2, size, size)
-		fmt.Fprintf(b, "^FO%d,%d^AGN,%d,40^FD%s^FS", gX+indent, y, gHeight, sample)
-	}
 }
 
 // qrModules is the side, in modules, of the smallest QR code holding n bytes at error

@@ -22,6 +22,11 @@ import (
 )
 
 func queueHarness(t *testing.T) (*Server, *job.Service, string) {
+	return queueHarnessConfig(t, job.Config{QueueTTL: time.Minute})
+}
+
+func queueHarnessConfig(t *testing.T, cfg job.Config) (*Server, *job.Service, string) {
+	t.Helper()
 	ctx := context.Background()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	bus := observ.NewBus()
@@ -31,7 +36,7 @@ func queueHarness(t *testing.T) (*Server, *job.Service, string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(mgr.Close)
-	svc := job.NewService(job.Config{QueueTTL: time.Minute}, store.NewMemoryStore(), mgr, bus, log, met)
+	svc := job.NewService(cfg, store.NewMemoryStore(), mgr, bus, log, met)
 	t.Cleanup(svc.Stop)
 	tokens := token.NewService(token.NewMemoryStore(), time.Hour)
 	_, key, err := tokens.Issue(ctx, token.IssueRequest{ClientID: "agent:pc", AgentID: "pc", Kind: token.KindAgent, Role: token.RoleClient, TTL: time.Hour})

@@ -48,6 +48,7 @@ export const PreviewView: React.FC = () => {
   const [heightMm, setHeightMm] = useState<number>(152.4);
   const [dpmm, setDpmm] = useState<number>(8);
   const [format, setFormat] = useState<string>('png');
+  const [rasterize, setRasterize] = useState(false);
   const [grayscale, setGrayscale] = useState<boolean>(false);
   const [upright, setUpright] = useState<boolean>(true);
 
@@ -83,6 +84,7 @@ export const PreviewView: React.FC = () => {
         height_mm: heightMm,
         dpmm,
         format,
+        font_mode: rasterize ? 'rasterize' : 'native',
         grayscale,
         upright,
       }, controller.signal);
@@ -193,7 +195,11 @@ export const PreviewView: React.FC = () => {
             </div>
 
             <div className="flex items-center justify-between flex-wrap gap-2 mt-4 pt-3 border-t border-line">
-              <div className="flex items-center gap-4 text-xs text-muted">
+              <div className="flex flex-wrap items-center gap-4 text-xs text-muted">
+                <label className="checkbox-label">
+                  <input type="checkbox" checked={rasterize} onChange={e => setRasterize(e.target.checked)} />
+                  <span>{t('chk_rasterize')}</span>
+                </label>
                 <label className="checkbox-label">
                   <input
                     type="checkbox"

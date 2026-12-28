@@ -267,6 +267,22 @@ paths:
       security:
         - BearerAuth: []
       parameters:
+        - name: font_mode
+          in: query
+          schema:
+            $ref: '#/components/schemas/FontMode'
+        - name: font_id
+          in: query
+          description: In rasterize mode, repeat font_id for up to two distinct registered samples. The response label includes font_mode and font_ids.
+          style: form
+          explode: true
+          schema:
+            type: array
+            minItems: 1
+            maxItems: 2
+            uniqueItems: true
+            items:
+              type: string
         - name: printer_id
           in: path
           required: true
@@ -275,6 +291,8 @@ paths:
       responses:
         '202':
           description: Test page accepted and queued; `label` describes it (kind, size, columns)
+        '422':
+          description: The requested font mode or sample is invalid or does not fit the label.
         '409':
           description: No test page for this printer (e.g. an office printer that takes neither PDF nor PCL)
 
@@ -518,6 +536,8 @@ paths:
             - `invalid_priority`: priority must be `normal` or `high`
             - `copies_conflict`: `copies` > 1 for a ZPL label that already sets `^PQ` above 1 (send copies=1, or drop `^PQ`)
             - `copies_not_applicable`: `copies` > 1 for ZPL with no printable label, or one that changes the command prefix (`^CC`)
+            - `invalid_font_mode`: unknown mode or rasterization requested for non-ZPL input
+            - `rasterization_failed`: no server fonts, unsupported matched field or missing glyph
             - `invalid_format`: `format` is not a format CPS knows
             - `format_not_supported`: the printer does not take this format and it cannot be converted for it (e.g. ZPL to a receipt printer)
             - `document_unreadable`: the PDF or image does not decode
@@ -627,6 +647,10 @@ paths:
       security:
         - BearerAuth: []
       parameters:
+        - name: font_mode
+          in: query
+          schema:
+            $ref: '#/components/schemas/FontMode'
         - name: printer_id
           in: query
           required: true
@@ -1416,6 +1440,8 @@ paths:
               type: object
               required: [zpl]
               properties:
+                font_mode:
+                  $ref: '#/components/schemas/FontMode'
                 zpl:
                   type: string
                 printer_id:
@@ -1487,6 +1513,30 @@ paths:
           description: Both ZPL preview slots are busy (preview_busy). Retry-After is 1 second.
         '501':
           description: No render engine configured
+  /admin/fonts:
+    get:
+      tags: [Template Preview]
+      summary: List server fonts available for rasterization
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Registered fonts in configuration order.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, label]
+                      properties:
+                        id: {type: string}
+                        label: {type: string}
+
   /admin/preview:
     post:
       tags:
@@ -1503,6 +1553,8 @@ paths:
               type: object
               required: [zpl]
               properties:
+                font_mode:
+                  $ref: '#/components/schemas/FontMode'
                 zpl:
                   type: string
                 printer_id:
@@ -2122,6 +2174,11 @@ components:
           items:
             $ref: '#/components/schemas/Printer'
 
+    FontMode:
+      type: string
+      enum: [native, rasterize]
+      default: native
+      description: ZPL only. Rasterize converts registered single-line ^FO custom text to ^GFA graphics. Other fonts remain native.
     SubmitJobRequest:
       type: object
       required: [printer_id, external_id]
@@ -2130,6 +2187,8 @@ components:
           type: string
         external_id:
           type: string
+        font_mode:
+          $ref: '#/components/schemas/FontMode'
         zpl:
           type: string
           description: A ZPL label as text. For any other format use `payload_base64`.
