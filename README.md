@@ -231,10 +231,22 @@ cpsctl left-shift <printer-id> 8     # ^LS + ^JUS: shift printing left 8 dots, s
 
 **Test label:** `POST /printers/{id}/test` prints an alignment target sized to the media —
 a border 1 mm inside every edge and mm rulers from the top and left label edges. A
-clipped border side shows the offset direction; the first visible ruler tick is how
-many mm were lost (× dots/mm = the `label_top` / `left_shift` value). It also prints a line of
-Chinese in the printer's CJK font; boxes or blanks there mean the font or its encoding
-table is missing.
+clipped border side shows the offset direction. The first visible ruler tick is how
+many mm were lost (× dots/mm = the `label_top` / `left_shift` value).
+The `CPS offset (mm)` line shows the printer profile's software offsets, including
+zero. Positive X moves the print right and positive Y moves it down. The values
+exclude offsets stored on the printer itself.
+The Code 128 barcode leaves at least ten narrow bar widths of blank space on each
+side. CPS omits it if even one-dot bars and both quiet zones won't fit between
+the center mark and the border.
+Where space allows, the label prints `ABC123` in built-in ZPL fonts 0 and A through H,
+plus the GS symbols ®, © and ™. Each sample is labeled with its font ID.
+If CPS finds a Chinese font, it prints a separate line to check the font and its
+encoding table. Otherwise, CPS uses the space for built-in samples and reports
+the reason in the test response’s `label.cjk_note` field.
+
+[Raw ZPL example for a 64 × 47 mm label at 300 dpi](examples/cps-alignment-64x47-300dpi-zero.zpl)
+uses zero CPS offsets and a fixed sample printer ID and timestamp.
 
 **Fonts are reported, not configured.** Once a printer is reachable, CPS reads its stored
 fonts (`^HW`) and every printer in the API carries `available_fonts`
