@@ -403,6 +403,29 @@
         ],
         "parameters": [
           {
+            "name": "font_mode",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/FontMode"
+            }
+          },
+          {
+            "name": "font_id",
+            "in": "query",
+            "description": "In rasterize mode, repeat font_id for up to two distinct registered samples. The response label includes font_mode and font_ids.",
+            "style": "form",
+            "explode": true,
+            "schema": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 2,
+              "uniqueItems": true,
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
             "name": "printer_id",
             "in": "path",
             "required": true,
@@ -417,6 +440,9 @@
           },
           "409": {
             "description": "No test page for this printer (e.g. an office printer that takes neither PDF nor PCL)"
+          },
+          "422": {
+            "description": "The requested font mode or sample is invalid or does not fit the label."
           }
         }
       }
@@ -820,7 +846,7 @@
             }
           },
           "422": {
-            "description": "Invalid request or unprocessable payload.\nMachine-readable `error.reason` codes:\n- `payload_too_large`: Payload exceeds maximum allowed size (default 32MB / 33,554,432 bytes, 0 for unlimited; configurable via `max_payload_bytes` to allow full CJK TrueType font files)\n- `payload_empty`: Payload has zero length\n- `missing_payload`: Neither `zpl` nor `payload_base64` was supplied\n- `duplicate_payload`: Both `zpl` and `payload_base64` were supplied\n- `invalid_base64`: `payload_base64` is not valid base64\n- `missing_printer_id`: `printer_id` is required\n- `missing_external_id`: `external_id` (or `Idempotency-Key`) is required for safe retries\n- `invalid_copies`: copies must be between 1 and max_copies (default 1000, admin configurable)\n- `invalid_page_copies`: page copies array count doesn't match multi-page ZPL format count\n- `invalid_priority`: priority must be `normal` or `high`\n- `copies_conflict`: `copies` > 1 for a ZPL label that already sets `^PQ` above 1 (send copies=1, or drop `^PQ`)\n- `copies_not_applicable`: `copies` > 1 for ZPL with no printable label, or one that changes the command prefix (`^CC`)\n- `invalid_format`: `format` is not a format CPS knows\n- `format_not_supported`: the printer does not take this format and it cannot be converted for it (e.g. ZPL to a receipt printer)\n- `document_unreadable`: the PDF or image does not decode\n- `pdf_conversion_unavailable`: the PDF needs converting for this printer and the server has no poppler (pdftoppm)\n",
+            "description": "Invalid request or unprocessable payload.\nMachine-readable `error.reason` codes:\n- `payload_too_large`: Payload exceeds maximum allowed size (default 32MB / 33,554,432 bytes, 0 for unlimited; configurable via `max_payload_bytes` to allow full CJK TrueType font files)\n- `payload_empty`: Payload has zero length\n- `missing_payload`: Neither `zpl` nor `payload_base64` was supplied\n- `duplicate_payload`: Both `zpl` and `payload_base64` were supplied\n- `invalid_base64`: `payload_base64` is not valid base64\n- `missing_printer_id`: `printer_id` is required\n- `missing_external_id`: `external_id` (or `Idempotency-Key`) is required for safe retries\n- `invalid_copies`: copies must be between 1 and max_copies (default 1000, admin configurable)\n- `invalid_page_copies`: page copies array count doesn't match multi-page ZPL format count\n- `invalid_priority`: priority must be `normal` or `high`\n- `copies_conflict`: `copies` > 1 for a ZPL label that already sets `^PQ` above 1 (send copies=1, or drop `^PQ`)\n- `copies_not_applicable`: `copies` > 1 for ZPL with no printable label, or one that changes the command prefix (`^CC`)\n- `invalid_font_mode`: unknown mode or rasterization requested for non-ZPL input\n- `rasterization_failed`: no server fonts, unsupported matched field or missing glyph\n- `invalid_format`: `format` is not a format CPS knows\n- `format_not_supported`: the printer does not take this format and it cannot be converted for it (e.g. ZPL to a receipt printer)\n- `document_unreadable`: the PDF or image does not decode\n- `pdf_conversion_unavailable`: the PDF needs converting for this printer and the server has no poppler (pdftoppm)\n",
             "content": {
               "application/json": {
                 "schema": {
@@ -1078,6 +1104,13 @@
           }
         ],
         "parameters": [
+          {
+            "name": "font_mode",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/FontMode"
+            }
+          },
           {
             "name": "printer_id",
             "in": "query",
@@ -2421,6 +2454,9 @@
                       "pdf"
                     ],
                     "default": "png"
+                  },
+                  "font_mode": {
+                    "$ref": "#/components/schemas/FontMode"
                   }
                 }
               }
@@ -2560,6 +2596,9 @@
                       "pdf"
                     ],
                     "default": "png"
+                  },
+                  "font_mode": {
+                    "$ref": "#/components/schemas/FontMode"
                   }
                 }
               }
@@ -3243,6 +3282,54 @@
           }
         }
       }
+    },
+    "/admin/fonts": {
+      "get": {
+        "tags": [
+          "Template Preview"
+        ],
+        "summary": "List server fonts available for rasterization",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Registered fonts in configuration order.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "label"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "label": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -3578,6 +3665,9 @@
             "additionalProperties": {
               "type": "string"
             }
+          },
+          "font_mode": {
+            "$ref": "#/components/schemas/FontMode"
           }
         }
       },
@@ -3790,6 +3880,15 @@
             }
           }
         }
+      },
+      "FontMode": {
+        "type": "string",
+        "enum": [
+          "native",
+          "rasterize"
+        ],
+        "default": "native",
+        "description": "ZPL only. Rasterize converts registered single-line ^FO custom text to ^GFA graphics. Other fonts remain native."
       }
     },
     "responses": {

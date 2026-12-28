@@ -567,6 +567,12 @@ Decisions:
   `~DU` + `^CW` is also supported (plain hex `~DU` is limited to 3 MB; `:Z64:` has no size
   limit; `.otf`/`.ttc`/`.fnt` are unsupported), or labels can use `^GF` graphics / an
   external `labelize` backend.
+- **Opt-in rasterization** shares the configured font library between jobs and previews.
+  A request with `font_mode=rasterize` replaces matching single-line custom text with
+  monochrome `^GFA` graphics. The input digest includes this mode. CPS performs the
+  transformation after deduplication and before software offsets, then queues the
+  resulting ZPL. Printer drivers and agents receive no server font files. Native
+  requests retain their existing payload hashes. See [setup](INSTALL.md#rasterize-custom-zpl-fonts).
 
 ---
 

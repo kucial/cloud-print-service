@@ -398,7 +398,7 @@ export const PrintersView: React.FC<PrintersViewProps> = ({
             setInitialTab('info');
             onSelectPrinter(null);
           }}
-          onTestPrint={() => handleTestPrint(selectedPrinter.printer_id)}
+          onTestPrint={fonts => handleTestPrint(selectedPrinter.printer_id, fonts)}
           onToggleEnabled={() => handleToggleEnabled(selectedPrinter)}
           togglingEnabled={togglingId === selectedPrinter.printer_id}
           onProbe={async () => {
@@ -423,7 +423,7 @@ interface PrinterDetailModalProps {
   printer: Printer;
   initialTab: 'info' | 'edit' | 'diag';
   onClose: () => void;
-  onTestPrint: () => void;
+  onTestPrint: (fonts?: string[]) => void;
   onToggleEnabled: () => void;
   togglingEnabled: boolean;
   onProbe: () => void;

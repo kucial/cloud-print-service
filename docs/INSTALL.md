@@ -196,9 +196,54 @@ The built-in ZPL preview renderer (`zebrash`) bundles only Latin/symbol fonts (`
   each against `printer_names` (case-insensitive; multiple custom fonts on one label are
   resolved independently). Unmatched paths fall back to `render.default_font` if set, and
   emit a warning in the `X-Render-Warnings` response header and server log.
-- **Scope:** Preview fonts affect only PNG previews (`POST /api/v1/preview`,
-  `POST /api/v1/admin/preview`) and never alter bytes sent to physical printers. In Docker,
-  mount the font directory read-only (e.g. `-v "$PWD/fonts:/etc/cps/fonts:ro"`).
+- **Printing** defaults to native ZPL. Set `font_mode` per request to render matching text on the server.
+
+#### Rasterize custom ZPL fonts
+
+Merge these entries into `render.fonts` in the server configuration. Provide your own
+licensed, readable TrueType files and restart CPS. In Docker, mount the font directory
+read-only with `-v "$PWD/fonts:/etc/cps/fonts:ro"`. On macOS use the
+[Arial and Tahoma configuration](../examples/arial-tahoma-macos.json) if those files exist.
+
+```json
+{
+  "render": {
+    "fonts": [
+      {"id":"arial","label":"Arial","path":"/etc/cps/fonts/Arial.ttf","printer_names":["E:ARIAL.TTF"]},
+      {"id":"tahoma","label":"Tahoma","path":"/etc/cps/fonts/Tahoma.ttf","printer_names":["E:TAHOMA.TTF"]}
+    ]
+  }
+}
+```
+
+Preview [this ZPL](../examples/arial-tahoma.zpl) with **Rasterize custom fonts** in the
+panel, or send a job like the following to `POST /api/v1/jobs`.
+
+```json
+{
+  "printer_id": "wh1-pack-01",
+  "external_id": "sample-001",
+  "font_mode": "rasterize",
+  "zpl": "^XA^CI28^FO60,60^A@N,36,36,E:ARIAL.TTF^FDChina,USA.123^FS^CW1,E:TAHOMA.TTF^FO60,120^A1N,36,36^FDChina,USA.123^FS^XZ"
+}
+```
+
+- Both preview endpoints and individual batch items accept the same field.
+  Use `?font_mode=rasterize` for raw ZPL. Omit it or set `native` for the default.
+  Changing mode requires a new external ID. Preview excludes CPS offsets.
+- CPS converts registered, normally oriented `^FO` fields with explicit dot sizes and a
+  single literal `^FD` line into monochrome `^GFA` graphics. Use `^CI28` for UTF-8.
+  Built-in fonts, unregistered printer fonts, inline fonts and barcodes stay native.
+  The preview fallback never substitutes a font in a print job.
+- Unsupported matched fields (including `^FT`, `^FB`, `^FH` and rotation), missing
+  glyphs or unavailable configuration fail before queuing. Use standard ZPL delimiters
+  and ASCII graphics. Rasterization allows up to 4,096 fields, 4,096 bytes per line,
+  1,024 dots per font dimension and 16 megapixels of work per request. Expanded
+  jobs must also fit `max_payload_bytes`.
+- Admins can list IDs and labels with `GET /api/v1/admin/fonts`. For a comparison,
+  select **Both** in the ZPL printer settings or use
+  `POST /api/v1/printers/{printer_id}/test?font_mode=rasterize&font_id=arial&font_id=tahoma`.
+  Pass one ID for a single sample. CPS rejects samples that would overlap the codes.
 
 ### Run it as a service (Linux, systemd)
 

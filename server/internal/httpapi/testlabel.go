@@ -17,9 +17,8 @@ import (
 //     offset towards that side
 //   - mm rulers along the top and left edges, starting at the label edge: the first
 //     visible tick is how many mm were cut off — multiply by dots/mm for ^LT / ^LS
-//   - a centre crosshair, a TOP marker, size/dpi and configured CPS offsets,
-//     to check centring, feed direction and scale
-//   - samples of built-in ZPL fonts, independent of the printer's file listing
+//   - a centre crosshair, size/dpi and configured CPS offsets, to check centring and scale
+//   - optional rasterized samples of server fonts
 //   - a line of Chinese when the printer has a CJK font, to check it prints (blanks
 //     or boxes mean the font or its encoding table is missing)
 //   - a QR code (printer id + print time) and a Code 128 barcode (print time as
@@ -101,12 +100,47 @@ func testLabelSize(ctx context.Context, p *fleet.Printer) testLabelGeometry {
 	return g
 }
 
-func testLabelZPL(name, printerID string, g testLabelGeometry, cjk testLabelCJK, now time.Time) string {
+const fontSampleText = "China,USA.123"
+
+type rasterSample struct {
+	label, graphic    string
+	size, row, indent int
+}
+
+func (s *Server) testFontSamples(ids []string, g testLabelGeometry) ([]rasterSample, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	if len(ids) == 2 && ids[0] == ids[1] {
+		return nil, fmt.Errorf("select distinct fonts")
+	}
+	var rows []rasterSample
+	size := max(12, int(g.DPMM*2.25+0.5))
+	names := map[string]string{}
+	for _, f := range s.fonts.RasterFonts() {
+		names[f.ID] = f.Label
+	}
+	for _, id := range ids {
+		graphic, width, height, err := s.fonts.FontSample(id, fontSampleText, size)
+		if err != nil {
+			return nil, err
+		}
+		label := zplText(names[id])
+		indent := max(5*size, len(label)*size*3/4)
+		if indent+width > int((g.WidthMM-10)*g.DPMM) {
+			return nil, fmt.Errorf("font sample too wide for this label")
+		}
+		rows = append(rows, rasterSample{label, graphic, size, max(size, height) + size/4, indent})
+	}
+	return rows, nil
+}
+
+func testLabelZPL(name, printerID string, g testLabelGeometry, cjk testLabelCJK, now time.Time, samples ...rasterSample) string {
 	d := func(mm float64) int { return int(mm*g.DPMM + 0.5) }
 	w, h := d(g.WidthMM), d(g.HeightMM)
 	m := d(1) // border inset
 	short := min(w, h)
-	// Cap text on large stock so the title and ruler numbers stay clear of the QR and each other.
+	// Cap text on large stock so the ruler numbers stay clear of each other.
 	fs := max(min(short/14, d(3.3)), 16)
 	small := max(fs*2/3, 14)
 
@@ -147,12 +181,9 @@ func testLabelZPL(name, printerID string, g testLabelGeometry, cjk testLabelCJK,
 	f("^FO%d,%d^GB%d,1,2^FS", cx-arm, cy, 2*arm)
 	f("^FO%d,%d^GB1,%d,2^FS", cx, cy-arm, 2*arm)
 
-	// Use the space below the top ruler for a looser information block.
-	tx, ty := d(7), d(6)
-	titleH := max(16, fs*3/4)
-	f("^FO%d,%d^A0N,%d,%d^FDTOP  CPS alignment^FS", tx, ty+(fs-titleH)/2, titleH, titleH)
+	// Start the printer details just below the top ruler.
+	tx, infoY := d(7), d(6.5)
 	infoH, gap := max(13, small*5/6), max(3, d(0.65))
-	infoY := ty + fs + d(0.2)
 	// Show the configured values only. Job submission applies the shift once.
 	for _, line := range []string{
 		zplText(name),
@@ -168,25 +199,40 @@ func testLabelZPL(name, printerID string, g testLabelGeometry, cjk testLabelCJK,
 	// stop. Fit both 10-module quiet zones between the crosshair and inner border.
 	const barModules, quietModules = (4+3)*11 + 2, 10
 	innerRight := w - m - border
-	maxModule := (innerRight - (cx + arm)) / (barModules + 2*quietModules)
-	by := min(max(2, w/240), 10, maxModule)
+	barSpace := innerRight - (cx + arm)
+	maxModule := barSpace / (barModules + 2*quietModules)
 
 	// With ^FO, ^BY's height shifts the QR down (Zebra KB 000015142). Set it
 	// to the power-up value before ^BQ so a previous job can't move the QR.
 	const qrYOffset = 10
-	f("^BY%d,3,%d", max(1, by), qrYOffset)
+	f("^BY2,3,%d", qrYOffset)
 	qrData := "CPS " + zplText(printerID) + " " + now.Format("20060102150405")
-	qrMag := max(2, short/90)
-	qrSide := qrModules(len(qrData)) * qrMag
-	qx, qy := w-m-d(2)-qrSide, m+d(2)
+	// Centre the smaller QR over Code 128 without moving the barcode or samples.
+	modules := qrModules(len(qrData))
+	slotMag := max(2, short/90)
+	qrMag := max(2, slotMag-1)
+	slotTop, slotSide := m+d(2), modules*slotMag
+	qrSide := modules * qrMag
+	qx := cx + arm + (barSpace-qrSide)/2
+	qy := slotTop + (slotSide-qrSide)/2
 	f("^FO%d,%d^BQN,2,%d^FDMA,%s^FS", qx, qy, qrMag, qrData)
-	// Start the second sample column below the codes, including the digits.
-	codeBottom := qy + qrYOffset + qrSide + d(3)
-	if by > 0 {
-		barX := innerRight - (quietModules+barModules)*by
+	// Reserve space for both codes and their caption.
+	codeBottom := slotTop + qrYOffset + slotSide + d(3)
+	if maxModule > 0 {
+		by := min(max(2, w/240), 10, maxModule)
+		barW := barModules * by
+		barX := cx + arm + (barSpace-barW)/2
 		barH := max(40, h/8)
-		f("^FO%d,%d^BCN,%d,Y,N,N,A^FD%s^FS", barX, codeBottom, barH, now.Format("01021504"))
-		codeBottom += barH + max(d(4), 32)
+		digits := now.Format("01021504")
+		// Force Code 128 C (>;) so the printer uses the same four digit
+		// pairs as the width calculation, even without automatic packing.
+		f("^BY%d,3,10^FO%d,%d^BCN,%d,N,N,N,N^FD>;%s^FS", by, barX, codeBottom, barH, digits)
+		// Firmware-selected interpretation fonts can run into the samples.
+		// Centre a separate, explicitly sized line under the bars.
+		digitH := min(small, barW/5)
+		digitY := codeBottom + barH + d(0.5)
+		f("^FO%d,%d^A0N,%d,%d^FB%d,1,0,C,0^FD%s^FS", barX, digitY, digitH, digitH, barW, digits)
+		codeBottom = digitY + digitH + d(1)
 	}
 
 	// Keep the CJK diagnostic in the API response when there's no font to print.
@@ -196,13 +242,21 @@ func testLabelZPL(name, printerID string, g testLabelGeometry, cjk testLabelCJK,
 	if cjk.Font != "" {
 		sampleBottom = cy2 - small - 6
 	}
-	sampleRight := min(cx-arm-d(1), qx-4*qrMag)
-	secondTop := max(cy+arm+d(1), codeBottom)
-	writeFontSamples(&b, [2]fontColumn{
-		{tx, infoY - gap, sampleRight},
-		{cx, secondTop, w - d(3)},
-	}, sampleBottom, g.DPMM)
-
+	// Center the requested rows between the codes and the lower margin.
+	top := max(cy+arm+d(1), codeBottom, infoY)
+	space := sampleBottom - top
+	for _, sample := range samples {
+		space -= sample.row
+	}
+	if len(samples) > 0 && space < 0 {
+		return ""
+	}
+	sy := top + space/2
+	for _, row := range samples {
+		f("^FO%d,%d^A0N,%d,%d^FD%s^FS", tx, sy+row.size/5, row.size, row.size, row.label)
+		f("^FO%d,%d%s", tx+row.indent, sy, row.graphic)
+		sy += row.row
+	}
 	// CJK setup comes last so the ASCII fields above are unaffected.
 	if cjk.Font != "" {
 		f("^FO%d,%d^A0N,%d,%d^FDCJK %s^FS", tx, sampleBottom, small, small, cjk.Font)
@@ -210,73 +264,6 @@ func testLabelZPL(name, printerID string, g testLabelGeometry, cjk testLabelCJK,
 	}
 	f("^XZ")
 	return b.String()
-}
-
-type fontColumn struct{ x, y, right int }
-
-// Bitmap fonts scale in whole multiples of their native dot matrices.
-func writeFontSamples(b *strings.Builder, cols [2]fontColumn, bottom int, dpmm float64) {
-	gap := max(3, int(dpmm/2+0.5))
-	size := 4 * gap
-	indent := 6 * gap
-	const sample = "ABC123"
-	left := &cols[0]
-	if left.right-left.x < indent+len(sample)*size || bottom-left.y < 2*size+4*gap {
-		return
-	}
-	fmt.Fprintf(b, "^FO%d,%d^A0N,%d,%d^FDBuilt-in fonts^FS", left.x, left.y+2*gap, size, size)
-	left.y += size + 3*gap
-
-	type fontSample struct {
-		id         string
-		h, w, cell int // cell includes inter-character spacing
-	}
-	// The native OCR matrices depend on the printhead resolution.
-	ocrB := fontSample{"E", 28, 15, 20}
-	ocrA := fontSample{"H", 21, 13, 19}
-	if dpmm >= 10 {
-		ocrB = fontSample{"E", 41, 20, 26}
-		ocrA = fontSample{"H", 34, 22, 28}
-	}
-	for _, font := range []fontSample{
-		{"0", size, size, size},
-		{"A", 9, 5, 6},
-		{"B", 11, 7, 9},
-		{"C", 18, 10, 12},
-		{"D", 18, 10, 12},
-		ocrB,
-		{"F", 26, 13, 16},
-		{"G", 60, 40, 48},
-		ocrA,
-		{"GS", 24, 24, 24},
-	} {
-		scale := max(1, (size+font.h/2)/font.h)
-		height := font.h * scale
-		row := max(size, height)
-		width := len(sample) * font.cell * scale
-		if font.id == "GS" {
-			width = 5 * height // three symbols with a one-symbol gap between them
-		}
-		for i := range cols {
-			col := &cols[i]
-			sampleX := col.x + indent
-			if sampleX+width > col.right || col.y+row+gap > bottom {
-				continue
-			}
-			fmt.Fprintf(b, "^FO%d,%d^A0N,%d,%d^FD%s^FS", col.x, col.y+(row-size)/2, size, size, font.id)
-			y := col.y + (row-height)/2
-			if font.id == "GS" {
-				// ^GS takes one symbol per field: registered, copyright, trademark.
-				for j, symbol := range "ABC" {
-					fmt.Fprintf(b, "^FO%d,%d^GSN,%d,%d^FD%c^FS", sampleX+j*2*height, y, height, height, symbol)
-				}
-			} else {
-				fmt.Fprintf(b, "^FO%d,%d^A%sN,%d,%d^FD%s^FS", sampleX, y, font.id, height, font.w*scale, sample)
-			}
-			col.y += row + gap
-			break
-		}
-	}
 }
 
 // qrModules is the side, in modules, of the smallest QR code holding n bytes at error

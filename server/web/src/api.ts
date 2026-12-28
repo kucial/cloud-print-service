@@ -150,7 +150,13 @@ export const api = {
       enabled?: boolean;
     }
   ) => request<Printer>(`/printers/${id}`, { method: 'PATCH', body }),
-  testPrint: (id: string) => request(`/printers/${id}/test`, { method: 'POST' }),
+  rasterFonts: () => request<{ items: { id: string; label: string }[] }>('/admin/fonts'),
+  testPrint: (id: string, fonts: string[] = []) => {
+    const query = new URLSearchParams();
+    if (fonts.length) query.set('font_mode', 'rasterize');
+    fonts.forEach(font => query.append('font_id', font));
+    return request(`/printers/${id}/test${fonts.length ? '?' + query : ''}`, { method: 'POST' });
+  },
   diagnostics: (id: string) => request<Diagnostics>(`/printers/${id}/diagnostics`),
   maintenance: (id: string, action: 'calibrate' | 'label_top' | 'left_shift', dots?: number) =>
     request<{ sent: string; note: string }>(`/printers/${id}/maintenance`, {
@@ -229,6 +235,7 @@ export const api = {
     width_mm?: number;
     height_mm?: number;
     dpmm?: number;
+    font_mode?: 'native' | 'rasterize';
     grayscale?: boolean;
     upright?: boolean;
     format?: string;

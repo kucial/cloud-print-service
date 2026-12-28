@@ -7,8 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- ZPL jobs and previews support `font_mode=rasterize` for registered custom fonts. Printer settings offer individual Arial and Tahoma samples or a comparison on one label.
+
+### Changed
+- The alignment label starts with the printer name and centers a smaller QR code above the Code 128 barcode.
+- The alignment label omits the standard Zebra font grid. Selected custom fonts show `China,USA.123` below the codes.
+
 ### Fixed
 - The admin panel now shows jobs and delivery attempts from all submitting clients. Operators can filter by system, search older jobs and page through history. Business accounts remain isolated.
+- ZPL alignment labels explicitly select Code 128 C and center the eight digits below the bars. This keeps the barcode inside the border and the digits clear of the font samples on printers with different barcode defaults.
 
 ## [v0.3.7] - 2026-12-28
 

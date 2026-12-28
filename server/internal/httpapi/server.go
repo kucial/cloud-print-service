@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/kucial/cloud-print-service/pkg/printer"
+	"github.com/kucial/cloud-print-service/pkg/render"
 	"github.com/kucial/cloud-print-service/server/internal/discovery"
 	"github.com/kucial/cloud-print-service/server/internal/domain"
 	"github.com/kucial/cloud-print-service/server/internal/fleet"
@@ -40,6 +41,7 @@ type Server struct {
 	tokens         *token.Service
 	agents         *fleet.AgentRegistry
 	web            WebConfig
+	fonts          *render.FontLibrary
 	previews       atomic.Pointer[previewCache]
 	previewSlots   chan struct{}
 	disco          *discovery.Service
@@ -113,6 +115,9 @@ func (s *Server) Handler() http.Handler {
 	apiMux.HandleFunc("DELETE /api/v1/admin/tokens/{token_id}", RequireAdmin(s.revokeToken))
 	apiMux.HandleFunc("POST /api/v1/admin/tokens/{token_id}/rotate", RequireAdmin(s.rotateToken))
 	apiMux.HandleFunc("DELETE /api/v1/admin/tokens/{token_id}/purge", RequireAdmin(s.deleteToken))
+	apiMux.HandleFunc("GET /api/v1/admin/fonts", RequireAdmin(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{"items": s.fonts.RasterFonts()})
+	}))
 	apiMux.HandleFunc("POST /api/v1/admin/preview", RequireAdmin(s.previewZPL))
 	apiMux.HandleFunc("POST /api/v1/admin/printers/{printer_id}/preview", RequireAdmin(s.previewDocument))
 	apiMux.HandleFunc("GET /api/v1/admin/debug/summary", RequireAdmin(s.debugSummary))
@@ -317,6 +322,16 @@ func (s *Server) testPrint(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "printer_not_found", "unknown printer "+r.PathValue("printer_id"))
 		return
 	}
+	mode, ids := r.URL.Query().Get("font_mode"), r.URL.Query()["font_id"]
+	raster := mode == "rasterize"
+	spec := p.Spec()
+	zpl := spec.Kind == printer.KindLabel && slices.Contains(spec.Formats, printer.FormatZPL)
+	validNative := (mode == "" || mode == "native") && len(ids) == 0
+	validRaster := raster && zpl && len(ids) >= 1 && len(ids) <= 2
+	if !validNative && !validRaster {
+		writeErr(w, http.StatusUnprocessableEntity, "invalid_request", "use native or rasterize with one or two font_id values on a ZPL printer")
+		return
+	}
 	external := r.URL.Query().Get("external_id")
 	if external == "" {
 		external = fmt.Sprintf("test-%s-%d", p.ID(), time.Now().Unix())
@@ -339,10 +354,23 @@ func (s *Server) testPrint(w http.ResponseWriter, r *http.Request) {
 		}
 		geo := testLabelSize(r.Context(), p)
 		cjk := testLabelFont(r.Context(), p)
-		req.ZPL = testLabelZPL(p.Spec().Name, p.ID(), geo, cjk, time.Now())
+		samples, err := s.testFontSamples(ids, geo)
+		if err != nil {
+			writeErr(w, http.StatusUnprocessableEntity, "invalid_request", err.Error())
+			return
+		}
+		req.ZPL = testLabelZPL(p.Spec().Name, p.ID(), geo, cjk, time.Now(), samples...)
+		if req.ZPL == "" {
+			writeErr(w, http.StatusUnprocessableEntity, "invalid_request", "insufficient space for raster samples below barcode")
+			return
+		}
 		page = map[string]any{"kind": "label", "language": "zpl", "width_mm": geo.WidthMM, "height_mm": geo.HeightMM,
 			"dpi": printer.DPIFromDPMM(geo.DPMM), "size_source": geo.Source,
 			"cjk_font": cjk.Font, "cjk_note": cjk.Note}
+		if raster {
+			page["font_mode"] = mode
+			page["font_ids"] = ids
+		}
 	case printer.KindDocument:
 		// An inkjet that takes only ESC/P-R gets the PDF page, rendered for it by the
 		// converter (which needs poppler on the server).
@@ -443,6 +471,7 @@ func (s *Server) probeAll(w http.ResponseWriter, r *http.Request) {
 // ------------------------------------------------------------------- jobs
 
 type submitBody struct {
+	FontMode      string            `json:"font_mode"`
 	PrinterID     string            `json:"printer_id"`
 	ExternalID    string            `json:"external_id"`
 	ZPL           string            `json:"zpl"`
@@ -468,6 +497,7 @@ func (s *Server) submitJob(w http.ResponseWriter, r *http.Request) {
 		IdempotencyKey: r.Header.Get("Idempotency-Key"),
 		ZPL:            b.ZPL,
 		PayloadBase64:  b.PayloadBase64,
+		FontMode:       b.FontMode,
 		Format:         b.Format,
 		Copies:         b.Copies,
 		PageCopies:     b.PageCopies,
@@ -518,6 +548,7 @@ func (s *Server) submitRawJob(w http.ResponseWriter, r *http.Request) {
 		ExternalID:     q.Get("external_id"),
 		IdempotencyKey: r.Header.Get("Idempotency-Key"),
 		ZPL:            string(body),
+		FontMode:       q.Get("font_mode"),
 		Format:         format,
 		Copies:         intParam(r, "copies", 1),
 		Priority:       q.Get("priority"),
@@ -555,6 +586,7 @@ func (s *Server) submitBatch(w http.ResponseWriter, r *http.Request) {
 			IdempotencyKey: r.Header.Get("Idempotency-Key"),
 			ZPL:            it.ZPL,
 			PayloadBase64:  it.PayloadBase64,
+			FontMode:       it.FontMode,
 			Format:         it.Format,
 			Copies:         it.Copies,
 			PageCopies:     it.PageCopies,
@@ -1009,6 +1041,10 @@ func jobInvalidReason(err error) string {
 		return "invalid_page_copies"
 	case errors.Is(err, job.ErrInvalidPriority):
 		return "invalid_priority"
+	case errors.Is(err, job.ErrFontMode):
+		return "invalid_font_mode"
+	case errors.Is(err, job.ErrRasterize):
+		return "rasterization_failed"
 	case errors.Is(err, job.ErrInvalidFormat):
 		return "invalid_format"
 	case errors.Is(err, job.ErrFormatUnsupported):

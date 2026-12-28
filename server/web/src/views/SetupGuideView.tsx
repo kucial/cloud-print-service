@@ -63,14 +63,9 @@ export const SetupGuideView: React.FC<SetupGuideViewProps> = ({ setTab }) => {
   const previewFontsSnippet = `{
   "render": {
     "backend": "auto",
-    "default_font": "simhei",
     "fonts": [
-      {
-        "id": "simhei",
-        "label": "SimHei",
-        "path": "/etc/cps/fonts/SimHei.ttf",
-        "printer_names": ["E:SIMHEI.TTF", "E:NOTOSANS.TTF"]
-      }
+      { "id": "arial", "label": "Arial", "path": "/etc/cps/fonts/Arial.ttf", "printer_names": ["E:ARIAL.TTF"] },
+      { "id": "tahoma", "label": "Tahoma", "path": "/etc/cps/fonts/Tahoma.ttf", "printer_names": ["E:TAHOMA.TTF"] }
     ]
   }
 }`;

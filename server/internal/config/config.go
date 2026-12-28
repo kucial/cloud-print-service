@@ -72,7 +72,7 @@ type DiscoveryConfig struct {
 	BrowseTimeout   Duration `json:"browse_timeout"`   // one browse pass
 }
 
-// RenderFontConfig configures a TrueType (.ttf) font available to the ZPL preview renderer.
+// RenderFontConfig configures a TrueType (.ttf) font available to ZPL preview and opt-in rasterization.
 type RenderFontConfig struct {
 	ID           string   `json:"id"`
 	Label        string   `json:"label"`
@@ -80,12 +80,12 @@ type RenderFontConfig struct {
 	PrinterNames []string `json:"printer_names"`
 }
 
-// RenderConfig selects the ZPL render engine and optional preview fonts used for label previews.
+// RenderConfig selects the ZPL render engine and optional fonts for preview and printing.
 type RenderConfig struct {
 	Backend     string             `json:"backend"`      // auto|zebrash|labelize
 	LabelizeURL string             `json:"labelize_url"` // only for backend=labelize
 	DefaultFont string             `json:"default_font"` // optional fallback font id when ^CW/^A@ does not match
-	Fonts       []RenderFontConfig `json:"fonts"`        // optional preview TrueType fonts
+	Fonts       []RenderFontConfig `json:"fonts"`        // optional server TrueType fonts
 }
 
 // ClientKey is a bootstrap API key: token -> identity. In production keys live in the DB

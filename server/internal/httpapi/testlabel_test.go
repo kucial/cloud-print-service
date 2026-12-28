@@ -7,7 +7,6 @@ import (
 	"image/png"
 	"net/http/httptest"
 	"os"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -91,6 +90,11 @@ func TestAlignmentLabelIgnoresPriorBarcodeHeight(t *testing.T) {
 	g := testLabelGeometry{WidthMM: 64, HeightMM: 47, DPMM: 300 / 25.4, Source: "declared"}
 	zpl := testLabelZPL("ZDesigner 105SL 300DPI", "win-usb-19J152400112", g,
 		testLabelCJK{Note: "font list unavailable"}, time.Date(2026, 12, 28, 3, 51, 20, 0, time.UTC))
+	// A 29-module QR at five dots per module shares the barcode's centre
+	// at x=576.5. Reducing it must leave the bars at their original height.
+	if !strings.Contains(zpl, "^FO504,50^BQN,2,5") || !strings.Contains(zpl, "^FO458,255^BCN,") {
+		t.Fatal("expected a 145-dot QR centred over the stationary barcode")
+	}
 	renderLabel := func(label string) []byte {
 		t.Helper()
 		img, err := render.NewZebrash().Render(t.Context(), label, render.Options{
@@ -117,7 +121,8 @@ func TestAlignmentLabelCode128QuietZones(t *testing.T) {
 		{32, 30, 8, 0},
 	} {
 		g := testLabelGeometry{WidthMM: float64(tc.width), HeightMM: float64(tc.height), DPMM: float64(tc.dpmm)}
-		zpl := testLabelZPL("ZDesigner 105SL", "win-usb-19J152400112", g, testLabelCJK{}, time.Now())
+		now := time.Date(2026, 12, 28, 5, 39, 57, 0, time.UTC)
+		zpl := testLabelZPL("ZDesigner 105SL", "win-usb-19J152400112", g, testLabelCJK{}, now)
 		before, _, ok := strings.Cut(zpl, "^BCN,")
 		if tc.module == 0 {
 			if ok || !strings.Contains(zpl, "^BQN,") {
@@ -126,11 +131,17 @@ func TestAlignmentLabelCode128QuietZones(t *testing.T) {
 			continue
 		}
 		var x, y, height int
-		if !ok || !strings.Contains(before, fmt.Sprintf("^BY%d,", tc.module)) {
+		if !ok {
 			t.Fatalf("%d mm: missing Code 128 with %d-dot modules", tc.width, tc.module)
 		}
 		if _, err := fmt.Sscanf(zpl[strings.LastIndex(before, "^FO"):], "^FO%d,%d^BCN,%d", &x, &y, &height); err != nil {
 			t.Fatal(err)
+		}
+		// The preview automatically packs digit pairs even when a printer
+		// doesn't. Require an explicit start C and a separate caption.
+		field := fmt.Sprintf("^BY%d,3,10^FO%d,%d^BCN,%d,N,N,N,N^FD>;12280539^FS", tc.module, x, y, height)
+		if !strings.Contains(zpl, field) || !strings.Contains(zpl, "^FD12280539^FS") {
+			t.Fatalf("%d mm: expected explicit Code 128 C and matching digits", tc.width)
 		}
 		img, err := render.NewZebrash().Render(t.Context(), zpl, render.Options{
 			WidthMM: g.WidthMM, HeightMM: g.HeightMM, DPMM: tc.dpmm, Upright: true,
@@ -153,29 +164,24 @@ func TestAlignmentLabelCode128QuietZones(t *testing.T) {
 				}
 			}
 		}
-	}
-}
-
-func TestAlignmentLabelBuiltInFonts(t *testing.T) {
-	sample := regexp.MustCompile(`\^A([0-9A-Z])N,\d+,\d+\^FDABC123\^FS`)
-	for _, tc := range []struct {
-		g    testLabelGeometry
-		cjk  testLabelCJK
-		want string
-	}{
-		{testLabelGeometry{WidthMM: 64, HeightMM: 47, DPMM: 300 / 25.4}, testLabelCJK{Note: "font list unavailable"}, "0ABCDEFGH"},
-		{testLabelGeometry{WidthMM: 64, HeightMM: 47, DPMM: 300 / 25.4}, testLabelCJK{Font: "E:SIMSUN.FNT"}, "0ABCDEF"},
-		{testLabelGeometry{WidthMM: 60, HeightMM: 40, DPMM: 8}, testLabelCJK{}, "0ABCDEFH"},
-		{testLabelGeometry{WidthMM: 60, HeightMM: 40, DPMM: 8}, testLabelCJK{Font: "E:SIMSUN.FNT"}, "0ABCD"},
-		{testLabelGeometry{WidthMM: 50, HeightMM: 30, DPMM: 8}, testLabelCJK{}, ""},
-	} {
-		zpl := testLabelZPL("printer", "win-usb-19J152400112", tc.g, tc.cjk, time.Now())
-		var got string
-		for _, match := range sample.FindAllStringSubmatch(zpl, -1) {
-			got += match[1]
-		}
-		if got != tc.want || strings.Contains(zpl, "^FDBuilt-in fonts^FS") != (tc.want != "") {
-			t.Errorf("%gx%g: got fonts %q, want %q with matching heading", tc.g.WidthMM, tc.g.HeightMM, got, tc.want)
+		if tc.width == 64 {
+			// Leave clear space below the human-readable caption.
+			sampleY := y + height + 5*tc.dpmm
+			first, last := label.Bounds().Max.X, -1
+			for row := y + height; row < sampleY; row++ {
+				for col := x; col < x+79*tc.module; col++ {
+					if r, _, _, _ := label.At(col, row).RGBA(); r == 0 {
+						if row >= sampleY-tc.dpmm {
+							t.Fatalf("caption too close to font samples at (%d,%d)", col, row)
+						}
+						first, last = min(first, col), max(last, col)
+					}
+				}
+			}
+			center := x + 79*tc.module/2
+			if mid := (first + last) / 2; first >= last || mid < center-2 || mid > center+2 {
+				t.Errorf("missing or off-center caption: ink spans %d..%d", first, last)
+			}
 		}
 	}
 }
@@ -186,17 +192,15 @@ func TestZPLTextCannotBreakOutOfAField(t *testing.T) {
 	}
 }
 
-func TestAlignmentLabelUsesSpaceForSymbolsWithoutCJK(t *testing.T) {
+func TestAlignmentLabelOmitsUnavailableAndBuiltInSamples(t *testing.T) {
 	g := testLabelGeometry{WidthMM: 64, HeightMM: 47, DPMM: 300 / 25.4}
 	cjk := testLabelCJK{Note: "font list unavailable"}
 	zpl := testLabelZPL("p", "win-usb-19J152400112", g, cjk, time.Now())
 	if strings.Contains(zpl, "^A1") || strings.Contains(zpl, "CJK") || strings.Contains(zpl, cjk.Note) {
 		t.Fatal("label printed a CJK field without a font")
 	}
-	for _, symbol := range []string{"A", "B", "C"} {
-		if !strings.Contains(zpl, "^GSN,24,24^FD"+symbol+"^FS") {
-			t.Errorf("missing GS symbol %s", symbol)
-		}
+	if strings.Contains(zpl, "Built-in fonts") || strings.Contains(zpl, "^GSN") || strings.Contains(zpl, fontSampleText) || strings.Contains(zpl, "^GFA") {
+		t.Fatal("unexpected font samples on native alignment label")
 	}
 }
 

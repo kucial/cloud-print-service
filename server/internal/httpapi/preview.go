@@ -8,6 +8,9 @@ import (
 	"github.com/kucial/cloud-print-service/server/internal/domain"
 )
 
+// SetFontLibrary configures alignment samples and rasterized previews at startup.
+func (s *Server) SetFontLibrary(l *render.FontLibrary) { s.fonts = l }
+
 // SetRenderer wires the ZPL preview engine used by POST /api/v1/preview and
 // POST /api/v1/admin/preview.
 //
@@ -44,6 +47,7 @@ func (s *Server) previewZPL(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
+		FontMode       string  `json:"font_mode"`
 		ZPL            string  `json:"zpl"`
 		PrinterID      string  `json:"printer_id"`
 		WidthMM        float64 `json:"width_mm"`
@@ -112,6 +116,23 @@ func (s *Server) previewZPL(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := opts.ValidateSize(); err != nil {
 		writeErr(w, http.StatusUnprocessableEntity, "invalid_request", err.Error())
+		return
+	}
+	switch body.FontMode {
+	case "", "native":
+	case "rasterize":
+		zpl, err := s.fonts.Rasterize(r.Context(), body.ZPL)
+		if err != nil {
+			writeErr(w, http.StatusUnprocessableEntity, "rasterization_failed", err.Error())
+			return
+		}
+		if s.maxPayload > 0 && int64(len(zpl)) > s.maxPayload {
+			writeErr(w, http.StatusUnprocessableEntity, "payload_too_large", "rasterized ZPL too large")
+			return
+		}
+		body.ZPL = zpl
+	default:
+		writeErr(w, http.StatusUnprocessableEntity, "invalid_request", "font_mode must be native or rasterize")
 		return
 	}
 	img, err := previews.render(r.Context(), body.ZPL, opts)
