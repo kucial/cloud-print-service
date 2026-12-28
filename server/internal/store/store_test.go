@@ -287,3 +287,30 @@ func TestJobHistoryPaging(t *testing.T) {
 		}
 	})
 }
+
+func TestSpoolerMetadataOnly(t *testing.T) {
+	eachStore(t, func(t *testing.T, s Store) {
+		ctx := t.Context()
+		now := time.Now().UTC()
+		j := newJob("erp", "status", "p", now)
+		j.State, j.WindowsSpooler, j.SpoolerJobID = domain.JobSpooled, true, 42
+		if err := s.CreateJob(ctx, j); err != nil {
+			t.Fatal(err)
+		}
+		observation := &domain.Job{ID: j.ID, SpoolerJobID: 42, SpoolerStatus: "printing", SpoolerUpdatedAt: &now}
+		if err := s.UpdateSpoolerStatus(ctx, observation); err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.GetJob(ctx, j.ID)
+		if err != nil || got.State != domain.JobSpooled || got.SpoolerStatus != "printing" || got.SpoolerUpdatedAt == nil || !got.SpoolerUpdatedAt.Equal(now) || got.Payload != j.Payload || got.IdempotencyKey != j.IdempotencyKey || got.Meta["order"] != "status" {
+			t.Fatal(got, err)
+		}
+		got.State = domain.JobPrinted
+		if err := s.TransitionJob(ctx, got, domain.JobSpooled); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.UpdateSpoolerStatus(ctx, observation); !errors.Is(err, ErrStateMismatch) {
+			t.Fatal(err)
+		}
+	})
+}

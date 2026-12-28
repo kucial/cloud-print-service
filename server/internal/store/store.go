@@ -62,6 +62,8 @@ type Store interface {
 	GetJob(ctx context.Context, id string) (*domain.Job, error)
 	GetByExternal(ctx context.Context, clientID, externalID string) (*domain.Job, error)
 	UpdateJob(ctx context.Context, j *domain.Job) error
+	// UpdateSpoolerStatus writes only the two observation fields while the job is spooled.
+	UpdateSpoolerStatus(ctx context.Context, j *domain.Job) error
 	// TransitionJob updates j only if its persisted state still equals expectedState.
 	TransitionJob(ctx context.Context, j *domain.Job, expectedState domain.JobState) error
 	// DeleteJob removes an uncommitted job (e.g. when enqueueing fails with ErrQueueFull).
@@ -185,6 +187,20 @@ func (s *MemoryStore) UpdateJob(ctx context.Context, j *domain.Job) error {
 		return ErrNotFound
 	}
 	s.jobs[j.ID] = cloneJob(j)
+	return nil
+}
+
+func (s *MemoryStore) UpdateSpoolerStatus(ctx context.Context, j *domain.Job) error {
+	if j.SpoolerUpdatedAt == nil || !j.SpoolerStatus.Valid() || j.SpoolerJobID == 0 {
+		return ErrStateMismatch
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cur := s.jobs[j.ID]
+	if cur == nil || cur.State != domain.JobSpooled || cur.SpoolerJobID != j.SpoolerJobID {
+		return ErrStateMismatch
+	}
+	cur.SpoolerStatus, cur.SpoolerUpdatedAt = j.SpoolerStatus, j.SpoolerUpdatedAt
 	return nil
 }
 

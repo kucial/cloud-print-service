@@ -249,7 +249,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       sseAbortRef.current = controller;
 
       try {
-        const res = await fetch('/api/v1/events?topics=printer.status,job.state', {
+        const res = await fetch('/api/v1/events?topics=printer.status,job.state,job.spooler', {
           headers: {
             Authorization: `Bearer ${token}`,
             Accept: 'text/event-stream',
@@ -297,6 +297,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
             if (evType === 'printer.status') {
               scheduleFlush(true, false);
+            } else if (evType === 'job.spooler') {
+              scheduleFlush(false, true);
             } else if (evType === 'job.state') {
               scheduleFlush(true, true);
             }

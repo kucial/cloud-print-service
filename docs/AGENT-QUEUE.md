@@ -79,7 +79,48 @@ If the agent restarts with a USB device disconnected, it registers its local que
 
 The agent asks for a fresh grant before each dispatch. Loss of connectivity stops new dispatches. Pauses and cancellations survive server restarts with SQLite. A granted job is `dispatching`. A lost grant reply or interrupted dispatch becomes `sent_unknown` on reconciliation and must be checked manually. Never replay automatically.
 
-- **Spooler backend:** a Windows job ID and a complete write mean `spooled`, with physical output unconfirmed; the job never reports `printed`. A definite pre-submission rejection is `failed`. Pending Windows queue jobs defer new grants, though Windows can still accept other applications' jobs between the idle check and submission.
+- **Spooler backend:** a Windows job ID and a complete write mean `spooled`. Only manual verification can confirm physical output. A definite pre-submission rejection is `failed`. Pending Windows queue jobs defer new grants, though Windows can still accept other applications' jobs between the idle check and submission.
 - **Direct USB backend:** a complete write followed by a fresh printing → idle status transition reports `printed`. A partial write, a missing status reply, idle-only status, or protocols without completion status (ESC/POS, ESC/P-R, write-only devices) report `sent_unknown`. Failure to open the USB device before any byte is written reports `failed`. The agent never retries after bytes have been written.
 
 The agent checks backend availability before requesting a grant. Changing `windows_backend`, physical-printer selections, or agent identity changes which printers are registered; drain the queue and reconcile outstanding receipts first. Keep the queue database with its original agent configuration. Do not run two instances for the same identity.
+
+### Track a Windows job
+
+Upgrade the server and the Windows agent. For new jobs on the `spooler` backend,
+open **Jobs → Job details** or poll `GET /api/v1/jobs/{job_id}`. A response can include
+the following fields.
+
+```json
+{
+  "state": "spooled",
+  "spooler_job_id": 128,
+  "spooler_status": "printing",
+  "spooler_updated_at": "2026-12-28T10:30:15Z"
+}
+```
+
+`spooler_updated_at` is when CPS last recorded a change. Both observation fields
+are absent until the first report. To receive changes live, include `job.spooler` in
+`GET /api/v1/events?topics=job.state,job.spooler`. Use `job.state` for manual resolutions.
+
+| Last observation | Meaning |
+|---|---|
+| `queued`, `spooling`, `printing` | Windows is processing the job. |
+| `paused`, `offline`, `paper_out`, `error` | Check the queue and printer. Windows may resume the job. |
+| `deleting`, `deleted` | Windows is deleting the entry or has reported it deleted. |
+| `completed` | Windows reported completion. Paper may still be in transit. |
+| `removed` | The matching entry was absent. A fast job can disappear before the first check. |
+| `unavailable` | The agent could not verify the queue or read the job. It will check again. |
+
+The agent checks the original local queue, Windows ID and CPS document title after
+CPS acknowledges submission. It checks active jobs roughly every two seconds and
+retries unavailable queues after 15 seconds. Tracking survives agent restarts and
+ends on `completed`, `deleted` or `removed`, or after 24 hours. The last value can
+be stale while disconnected. Queue changes never trigger another print.
+
+**Verify the physical output** before confirming the result. The owner or an admin
+can use **Job details** or send `POST /api/v1/jobs/{job_id}/resolve` with
+`{"resolution":"printed","note":"Checked the label at packing station 3"}`.
+Use `{"resolution":"failed"}` only after verifying that nothing printed and the job
+can no longer print. Resolving a job does not cancel it in Windows. CPS retains the
+Windows ID and last queue observation with the operator's decision.

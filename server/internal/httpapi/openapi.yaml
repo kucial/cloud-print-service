@@ -814,11 +814,11 @@ paths:
     post:
       tags:
         - Print Jobs
-      summary: Manually Resolve Sent-Unknown Job
+      summary: Record a verified print outcome
       description: |
-        Allows an operator to resolve a job in `sent_unknown` state after visual verification in the warehouse.
+        An owner or administrator can resolve a `spooled` or `sent_unknown` job after checking the physical output. This never cancels or resends a job.
         - `resolution: printed`: Confirms the physical label was observed on the printer tray.
-        - `resolution: failed`: Confirms the physical label did not print, enabling the client to safely retry.
+        - `resolution: failed`: Confirms nothing printed and the job can no longer print. Check the Windows queue first.
       security:
         - BearerAuth: []
       parameters:
@@ -851,7 +851,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '422':
-          description: Job is not in sent_unknown state or invalid resolution value
+          description: Expected spooled or sent_unknown and a valid resolution
           content:
             application/json:
               schema:
@@ -886,7 +886,7 @@ paths:
       tags:
         - Real-Time Events
       summary: Real-Time SSE Event Stream
-      description: Subscribes to Server-Sent Events for `printer.status` and `job.state` transitions.
+      description: Defaults to `printer.status` and `job.state`. Include `job.spooler` in topics to receive Windows queue changes with job_id, client_id, printer_id, external_id, state, spooler_job_id, spooler_status and spooler_updated_at.
       security:
         - BearerAuth: []
       parameters:
@@ -894,7 +894,7 @@ paths:
           in: query
           schema:
             type: string
-          description: Comma-separated list of topics (e.g. printer.status,job.state)
+          description: Comma-separated list of topics (e.g. printer.status,job.state,job.spooler)
         - name: printer_ids
           in: query
           schema:
@@ -2055,6 +2055,46 @@ paths:
                 - agent_id
                 - printer_id
 
+  /agents/queue/spooler-status:
+    post:
+      tags: [Agent queue]
+      summary: Report a Windows queue observation
+      description: Requires the durable agent credential and the original agent, printer, job and Windows ID. Send only changed observations after acknowledgement of the spooled receipt. No dispatch or physical confirmation occurs.
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [agent_id, printer_id, job_id, spooler_job_id, spooler_status]
+              properties:
+                agent_id:
+                  type: string
+                printer_id:
+                  type: string
+                job_id:
+                  type: string
+                spooler_job_id:
+                  type: integer
+                  minimum: 1
+                  maximum: 4294967295
+                spooler_status:
+                  $ref: '#/components/schemas/SpoolerStatus'
+      responses:
+        '204':
+          description: Recorded or already received
+        '403':
+          description: Agent credential required
+        '409':
+          description: Job no longer tracked or ownership mismatch
+        '422':
+          description: Invalid observation
+        '500':
+          description: Could not save the observation
+
 components:
   securitySchemes:
     BearerAuth:
@@ -2063,6 +2103,10 @@ components:
       bearerFormat: Token
 
   schemas:
+    SpoolerStatus:
+      type: string
+      enum: [queued, spooling, printing, paused, paper_out, offline, error, deleting, deleted, completed, removed, unavailable]
+      description: Latest Windows queue observation. A missing field means no observation yet. Completed, deleted and removed end tracking without confirming physical output. Removed means the entry was absent. Unavailable means the queue could not be checked.
     Printer:
       type: object
       properties:
@@ -2292,6 +2336,12 @@ components:
         spooler_job_id:
           type: integer
           description: Windows Print Spooler queue job ID for spooled jobs. It alone does not confirm physical output.
+        spooler_status:
+          $ref: '#/components/schemas/SpoolerStatus'
+        spooler_updated_at:
+          type: string
+          format: date-time
+          description: Server time of the last recorded queue status change.
         submission_uncertain:
           type: boolean
           description: The job may have reached Windows or the printer despite a failure. Never retry automatically.
@@ -2358,9 +2408,9 @@ components:
             - `queued`: Accepted by CPS, placed in per-printer FIFO queue.
             - `sending`: Worker dialed printer TCP socket and is actively transmitting bytes.
             - `printed`: The printer reported job completion, CPS observed printing followed by idle (including from a Windows direct USB agent), or an operator verified the output. Idle alone never confirms a job.
-            - `spooled`: Windows Print Spooler accepted the complete RAW job. Physical output remains unknown. Spooler jobs never reach `printed`; a Windows direct USB local-queue job can reach `printed` with printing-to-idle evidence.
+            - `spooled`: Windows Print Spooler accepted the complete RAW job. Physical output remains unknown. Only manual verification can resolve this state to `printed` or `failed`. Queue updates alone never change the job state.
             - `sent_unknown`: Physical outcome unknown after dispatch or interruption. Includes missing status, idle-only replies, and uncertain agent or spooler submissions. Never retry automatically. An operator must check the output before resolving.
-            - `failed`: Submission failed before bytes reached the printer. If submission_uncertain or partial_write is true, check the queue and output before resubmitting.
+            - `failed`: Submission failed or an operator verified that the job did not print. If submission_uncertain or partial_write is true, check the queue and output before resubmitting.
             Agent queue states are agent_queued (durably stored), cancel_pending (waiting for the agent), and dispatching (granted).
             - `cancelled`: Cancelled by operator while waiting in queue before transmission started.
         windows_spooler:
@@ -2369,6 +2419,12 @@ components:
         spooler_job_id:
           type: integer
           description: Windows Print Spooler queue job ID for spooled jobs. It alone does not confirm physical output.
+        spooler_status:
+          $ref: '#/components/schemas/SpoolerStatus'
+        spooler_updated_at:
+          type: string
+          format: date-time
+          description: Server time of the last recorded queue status change.
         submission_uncertain:
           type: boolean
           description: The job may have reached Windows or the printer despite a failure. Never retry automatically.

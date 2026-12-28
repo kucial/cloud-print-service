@@ -1084,17 +1084,17 @@ func (s *Service) Cancel(ctx context.Context, clientID, id string) (*domain.Job,
 	}
 }
 
-// Resolve manually transitions an ambiguous sent_unknown job after physical human verification.
-// Resolving to `printed` records that the physical label was verified on the printer tray.
-// Resolving to `failed` records that the physical label did not print, enabling the client
-// to safely re-issue the document.
+// Resolve records a physical check. It never cancels or retries a Windows job.
 func (s *Service) Resolve(ctx context.Context, clientID, id string, resolvedState domain.JobState, note string) (*domain.Job, error) {
+	s.queueMu.Lock()
+	defer s.queueMu.Unlock()
 	j, err := s.Get(ctx, clientID, id)
 	if err != nil {
 		return nil, err
 	}
-	if j.State != domain.JobSentUnknown {
-		return nil, fmt.Errorf("%w: job %s is in state %s; only sent_unknown jobs can be manually resolved", ErrInvalidRequest, id, j.State)
+	previous := j.State
+	if previous != domain.JobSentUnknown && previous != domain.JobSpooled {
+		return nil, fmt.Errorf("%w: job %s is in state %s; only sent_unknown or spooled jobs can be manually resolved", ErrInvalidRequest, id, j.State)
 	}
 	if resolvedState != domain.JobPrinted && resolvedState != domain.JobFailed {
 		return nil, fmt.Errorf("%w: resolution must be 'printed' or 'failed'", ErrInvalidRequest)
@@ -1120,11 +1120,11 @@ func (s *Service) Resolve(ctx context.Context, clientID, id string, resolvedStat
 			j.StateDetail += ": " + note
 		}
 	}
-	if err := s.st.UpdateJob(ctx, j); err != nil {
+	if err := s.st.TransitionJob(ctx, j, previous); err != nil {
 		return nil, err
 	}
 	s.transition(j, resolvedState, note)
-	s.log.Info("job manually resolved from sent_unknown", "job_id", j.ID, "resolved_state", resolvedState, "note", note)
+	s.log.Info("job manually resolved", "previous_state", previous, "job_id", j.ID, "resolved_state", resolvedState, "note", note)
 	return j, nil
 }
 

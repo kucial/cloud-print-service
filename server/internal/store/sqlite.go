@@ -184,6 +184,22 @@ func (s *SQLiteStore) UpdateJob(ctx context.Context, j *domain.Job) error {
 	return nil
 }
 
+func (s *SQLiteStore) UpdateSpoolerStatus(ctx context.Context, j *domain.Job) error {
+	if j.SpoolerUpdatedAt == nil || !j.SpoolerStatus.Valid() || j.SpoolerJobID == 0 {
+		return ErrStateMismatch
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE jobs SET doc=json_set(doc,'$.spooler_status',?,'$.spooler_updated_at',?)
+ WHERE id=? AND state='spooled' AND json_extract(doc,'$.spooler_job_id')=?`,
+		string(j.SpoolerStatus), j.SpoolerUpdatedAt.UTC().Format(time.RFC3339Nano), j.ID, j.SpoolerJobID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrStateMismatch
+	}
+	return nil
+}
+
 func (s *SQLiteStore) TransitionJob(ctx context.Context, j *domain.Job, expectedState domain.JobState) error {
 	doc, err := json.Marshal(j)
 	if err != nil {

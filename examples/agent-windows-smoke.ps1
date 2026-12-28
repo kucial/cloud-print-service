@@ -82,6 +82,11 @@ try {
   $result = Invoke-RestMethod "$api/jobs/$($job.job_id)" -Headers $wms
   if ($result.state -ne 'spooled' -or !$result.spooler_job_id) { throw "missing spooler receipt for $($job.job_id)" }
   Wait-Until { (Invoke-RestMethod $labels).count -gt 0 } 'virtual label'
+  Wait-Until {
+    $observed = Invoke-RestMethod "$api/jobs/$($job.job_id)" -Headers $wms
+    $observed.state -eq 'spooled' -and $observed.spooler_updated_at -and
+      $observed.spooler_status -in 'completed','deleted','removed'
+  } 'Windows queue observation with physical outcome still unconfirmed'
   if ((Invoke-RestMethod $labels).count -ne 1) { throw 'duplicate virtual label' }
   Write-Host "job $($job.job_id) spooled as $($result.spooler_job_id)"
 }

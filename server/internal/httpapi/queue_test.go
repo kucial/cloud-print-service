@@ -337,3 +337,76 @@ func TestQueueGrantAndOfflineRecovery(t *testing.T) {
 		}
 	}
 }
+
+func TestSpoolerObservations(t *testing.T) {
+	s, svc, key := queueHarness(t)
+	ts := httptest.NewServer(s.Handler())
+	defer ts.Close()
+	j := &domain.Job{PrinterID: "p", ClientID: "erp", QueueAgent: "pc", WindowsSpooler: true, State: domain.JobDispatching, Attempts: 1}
+	if err := svc.Store().CreateJob(t.Context(), j); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.LocalReceipt(t.Context(), "pc", "p", j.ID, domain.JobSpooled, 42); err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/v1/jobs/" + j.ID
+	update := agentapi.SpoolerUpdate{ID: j.ID, AgentID: "pc", PrinterID: "p", JobID: 42, Status: "printing"}
+	post := func(u agentapi.SpoolerUpdate, secret string, want int) {
+		t.Helper()
+		b, _ := json.Marshal(u)
+		if resp, out := do(t, ts, "POST", agentapi.SpoolerStatusPath, secret, string(b)); resp.StatusCode != want {
+			t.Fatal(resp.StatusCode, out)
+		}
+	}
+	post(update, opsKey, 403)
+	post(update, erpKey, 403)
+	bad := update
+	bad.AgentID = "other"
+	post(bad, key, 403)
+	bad = update
+	bad.PrinterID = "other"
+	post(bad, key, 409)
+	bad = update
+	bad.JobID = 43
+	post(bad, key, 409)
+	bad = update
+	bad.Status = "printed"
+	post(bad, key, 422)
+	events, stop := s.bus.Subscribe(4)
+	defer stop()
+	post(update, key, 204)
+	post(update, key, 204)
+	select {
+	case ev := <-events:
+		fields := ev.Data.(map[string]any)
+		if ev.Topic != "job.spooler" || fields["client_id"] != "erp" || fields["job_id"] != j.ID || len(events) > 0 {
+			t.Fatal(ev)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("no status event")
+	}
+	_, got := do(t, ts, "GET", path, erpKey, "")
+	if got["spooler_status"] != "printing" || got["spooler_updated_at"] == nil || got["state"] != "spooled" {
+		t.Fatal(got)
+	}
+	update.Status = "completed"
+	post(update, key, 204)
+	_, page := do(t, ts, "GET", "/api/v1/jobs?scope=visible", opsKey, "")
+	listed := page["items"].([]any)[0].(map[string]any)
+	if listed["state"] != "spooled" || listed["spooler_status"] != "completed" || listed["finished_at"] != got["finished_at"] {
+		t.Fatal(listed)
+	}
+	bad = update
+	bad.Status = "printing"
+	post(bad, key, 409)
+	if resp, out := do(t, ts, "POST", path+"/resolve", opsKey, `{"resolution":"printed","note":"checked output"}`); resp.StatusCode != 200 || out["state"] != "printed" || out["spooler_status"] != "completed" {
+		t.Fatal(resp.StatusCode, out)
+	}
+	post(update, key, 409)
+	if err := svc.LocalReceipt(t.Context(), "pc", "p", j.ID, domain.JobSpooled, 42); err != nil {
+		t.Fatal(err)
+	}
+	if resp, _ := do(t, ts, "POST", path+"/resolve", erpKey, `{"resolution":"failed"}`); resp.StatusCode != 422 {
+		t.Fatal("double resolution")
+	}
+}

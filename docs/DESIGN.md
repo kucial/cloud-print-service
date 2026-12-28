@@ -277,7 +277,7 @@ one function so it can be tuned per model without touching the service.
 
 Windows local queue:
   queued ──► agent_queued ──► dispatching ──► printed | spooled | sent_unknown | failed
-     │             │                              ▲ spooler: never printed
+     │             │                              ▲ spooler: no automatic printed
      ├─► cancelled │
      └─► failed    └─► cancel_pending ──► cancelled
 ```
@@ -292,7 +292,7 @@ Windows local queue:
   - **How it is resolved**: A warehouse operator performs visual verification at the printer tray. Once verified, the operator resolves the job via `POST /api/v1/jobs/{job_id}/resolve` (or directly in the Web UI):
     - `resolution: "printed"`: Operator confirms the physical label is on the tray.
     - `resolution: "failed"`: Operator confirms the label never emerged, safely releasing the ERP/WMS or operator to dispatch a reprint.
-- **`spooled`** records full Windows Print Spooler acceptance and a queue-local `spooler_job_id`. This is terminal. A `winspool` job has no physical confirmation channel and never reaches `printed`.
+- **`spooled`** records full Windows Print Spooler acceptance and a queue-local `spooler_job_id`. Dispatch ends here. The agent records [Windows queue observations](AGENT-QUEUE.md#track-a-windows-job) separately via `POST /agents/queue/spooler-status`. A matching observation updates only `spooler_status` and `spooler_updated_at` and emits `job.spooler`. Only a manual resolution can change the job to `printed` or `failed`.
 - **`agent_queued`**, **`dispatching`** and **`cancel_pending`** are local-queue states (used on Windows for both backends): stored on the agent, grant sent but not yet confirmed, and waiting for the agent to confirm a cancellation before any dispatch grant. Only `dispatching` may submit to a backend, and it is never granted twice for one job.
 - **`failed`** includes rejection before submission and uncertain Windows spooler submissions. A direct USB partial write or uncertain outcome ends `sent_unknown`, not `failed`. A missing acknowledgement or a restart during a Windows spooler submission sets `submission_uncertain`. Verify output before any new request when this flag or `partial_write` is true.
 - **`cancelled`**: The job was cancelled by an admin while still waiting in the FIFO queue or the agent queue before dispatch.
@@ -368,7 +368,7 @@ Base path `/api/v1`. JSON in/out (UTF-8). One exception: `POST /jobs/raw` takes
 | GET | `/jobs/{job_id}` | client | Read job state, status message, and attempts |
 | GET | `/jobs` | client | Query jobs (`?printer_id=&state=&from=&to=&external_id=&limit=&cursor=`) |
 | POST | `/jobs/{job_id}/cancel` | client | Cancel a queued job before transmission |
-| POST | `/jobs/{job_id}/resolve` | client/admin | Manually resolve a `sent_unknown` job (`printed` or `failed`) |
+| POST | `/jobs/{job_id}/resolve` | client/admin | Manually resolve a `sent_unknown` or `spooled` job (`printed` or `failed`) |
 
 #### Maximum payload size & HTTP 422 Unprocessable Entity
 

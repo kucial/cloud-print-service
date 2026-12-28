@@ -11,12 +11,14 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 	"unsafe"
 
 	"github.com/kucial/cloud-print-service/pkg/agentapi"
+	"github.com/kucial/cloud-print-service/pkg/printer"
 	"golang.org/x/sys/windows"
 )
 
@@ -38,6 +40,15 @@ var (
 func init() {
 	submitWindows = runSpoolChild
 	spoolReady = windowsQueueReady
+	observeWindows = windowsSpoolStatus
+	if len(os.Args) == 5 && os.Args[1] == "--internal-cps-status" {
+		winID, err := strconv.ParseUint(os.Args[4], 10, 32)
+		if err != nil || winID == 0 {
+			os.Exit(1)
+		}
+		fmt.Print(readSpoolStatus(os.Args[2], os.Args[3], uint32(winID)))
+		os.Exit(0)
+	}
 	if len(os.Args) == 2 && os.Args[1] == "--internal-cps-discover" {
 		bindings, err := installedBindings()
 		if err != nil {
@@ -69,24 +80,32 @@ func init() {
 }
 
 // Query the Windows queue only. No USB probe, reset or cancellation.
-func idleQueue(token string) bool {
+func openLocalQueue(token string) windows.Handle {
 	queue, err := installedQueue(token)
 	if err != nil {
-		return false
+		return 0
 	}
 	ptr, err := windows.UTF16PtrFromString(queue)
 	if err != nil {
-		return false
+		return 0
 	}
 	var h windows.Handle
 	ok, _, _ := openPrinter.Call(uintptr(unsafe.Pointer(ptr)), uintptr(unsafe.Pointer(&h)), 0)
 	if ok == 0 {
+		return 0
+	}
+	return h
+}
+
+func idleQueue(token string) bool {
+	h := openLocalQueue(token)
+	if h == 0 {
 		return false
 	}
 	defer closePrinter.Call(uintptr(h))
 	var needed, count uint32
 	// With no buffer EnumJobs succeeds only if there is no job to return.
-	ok, _, _ = spoolDLL.NewProc("EnumJobsW").Call(uintptr(h), 0, 1, 1, 0, 0, uintptr(unsafe.Pointer(&needed)), uintptr(unsafe.Pointer(&count)))
+	ok, _, _ := spoolDLL.NewProc("EnumJobsW").Call(uintptr(h), 0, 1, 1, 0, 0, uintptr(unsafe.Pointer(&needed)), uintptr(unsafe.Pointer(&count)))
 	return ok != 0 && needed == 0 && count == 0
 }
 func windowsQueueReady(ctx context.Context, token string) bool {
@@ -190,7 +209,7 @@ func queueFailure(err error) agentapi.SpoolResult {
 	return agentapi.SpoolResult{Rejected: true, Retryable: !permanent, Error: err.Error()}
 }
 
-// Both the idle check and the RAW submission child take a fresh snapshot.
+// Every child takes a fresh snapshot before opening a queue.
 // Never call OpenPrinter with a name received from the parent.
 func installedQueue(token string) (string, error) {
 	bindings, err := installedBindings()
@@ -299,4 +318,68 @@ func printWindowsRAW(token, id string, data []byte) (result agentapi.SpoolResult
 		result.Error = fmt.Sprintf("EndDocPrinter: %v", err)
 	}
 	return
+}
+
+// Isolate blocking spooler calls in the same way as submission and discovery.
+// Only the normalized status crosses the process boundary.
+func windowsSpoolStatus(ctx context.Context, token, id string, winID uint32) printer.SpoolerStatus {
+	exe, err := os.Executable()
+	if err != nil {
+		return printer.SpoolUnavailable
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, exe, "--internal-cps-status", token, id, strconv.FormatUint(uint64(winID), 10))
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	cmd.WaitDelay = time.Second
+	out, err := cmd.Output()
+	status := printer.SpoolerStatus(out)
+	if err != nil || !status.Valid() {
+		return printer.SpoolUnavailable
+	}
+	return status
+}
+
+// Native JOB_INFO_1W layout, including pointer alignment on Win32 and Win64.
+type jobInfo1 struct {
+	id                                                   uint32
+	queue, machine, user, document, datatype, statusText *uint16
+	status, priority, position, totalPages, pagesPrinted uint32
+	submitted                                            windows.Systemtime
+}
+
+func readSpoolStatus(token, id string, winID uint32) printer.SpoolerStatus {
+	h := openLocalQueue(token)
+	if h == 0 {
+		return printer.SpoolUnavailable
+	}
+	defer closePrinter.Call(uintptr(h))
+	// A successful, complete snapshot distinguishes absence from a failed
+	// query. Never infer completion or deletion from a missing queue entry.
+	const limit = 1024
+	var needed, count uint32
+	buf := make([]byte, 64<<10)
+	enum := spoolDLL.NewProc("EnumJobsW")
+	for {
+		ok, _, err := enum.Call(uintptr(h), 0, limit, 1, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)), uintptr(unsafe.Pointer(&needed)), uintptr(unsafe.Pointer(&count)))
+		if ok != 0 {
+			break
+		}
+		if !errors.Is(err, windows.ERROR_INSUFFICIENT_BUFFER) || needed <= uint32(len(buf)) || needed > 4<<20 {
+			return printer.SpoolUnavailable
+		}
+		buf = make([]byte, needed)
+	}
+	if uintptr(count) > uintptr(len(buf))/unsafe.Sizeof(jobInfo1{}) {
+		return printer.SpoolUnavailable
+	}
+	for _, j := range unsafe.Slice((*jobInfo1)(unsafe.Pointer(&buf[0])), count) {
+		if j.id == winID {
+			return matchingSpoolStatus(id, windows.UTF16PtrToString(j.document), j.status)
+		}
+	}
+	if count >= limit {
+		return printer.SpoolUnavailable
+	}
+	return printer.SpoolRemoved
 }

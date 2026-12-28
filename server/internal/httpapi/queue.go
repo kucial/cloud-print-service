@@ -13,6 +13,7 @@ import (
 
 func (s *Server) queueRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST "+agentapi.QueuePath, RequireAgent(s.queueSync))
+	m.HandleFunc("POST "+agentapi.SpoolerStatusPath, RequireAgent(s.spoolerStatus))
 	const base = "/api/v1/admin/agents/{agent_id}/queue"
 	for _, suffix := range []string{"", "/stats", "/{job_id}"} {
 		m.HandleFunc("GET "+base+suffix, RequireAdmin(s.adminQueue))
@@ -165,4 +166,28 @@ func (s *Server) queueSync(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, 200, out)
+}
+
+func (s *Server) spoolerStatus(w http.ResponseWriter, r *http.Request) {
+	var in agentapi.SpoolerUpdate
+	if decodeJSON(r, &in) != nil || in.ID == "" || in.PrinterID == "" || in.AgentID == "" {
+		writeErr(w, 422, "invalid_request", "Invalid spooler update")
+		return
+	}
+	cl := ClientFrom(r.Context())
+	if cl.Kind != token.KindAgent || !agentAuthorized(cl, in.AgentID) {
+		writeErr(w, 403, "forbidden", "Agent credential required")
+		return
+	}
+	err := s.jobs.LocalSpoolerStatus(r.Context(), in.AgentID, in.PrinterID, in.ID, in.JobID, in.Status)
+	switch {
+	case err == nil:
+		w.WriteHeader(http.StatusNoContent)
+	case errors.Is(err, job.ErrInvalidRequest):
+		writeErr(w, 422, "invalid_request", "Invalid spooler ID or status")
+	case errors.Is(err, store.ErrNotFound), errors.Is(err, store.ErrStateMismatch):
+		writeErr(w, 409, "queue_conflict", "Job no longer tracked or ownership mismatch")
+	default:
+		writeErr(w, 500, "internal_error", "Cannot record spooler status")
+	}
 }

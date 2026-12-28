@@ -514,7 +514,9 @@ Choose the printers to connect to CPS. Set paper size and DPI on the server.
   must have a unique USB association for the printer. If prompted, choose the RAW language
   the **printer** supports. Choose `skip` in the CLI or deselect the printer in the desktop
   app if unsure. A Windows driver alone cannot make the printer understand a RAW language.
-  Successful submission reports `spooled`. Physical output remains unconfirmed.
+  Successful submission reports `spooled`. To see [Windows queue updates](AGENT-QUEUE.md#track-a-windows-job),
+  upgrade the server and Windows agent. Open **Jobs → Job details** to check the last
+  observation and record the outcome after verifying the queue and physical output.
 - **`direct_usb`** reads IEEE-1284 IDs from eligible USB printers and requires a recognized
   profile. It bypasses Windows print queues. A complete write followed by a fresh
   `printing → idle` transition can report `printed`.

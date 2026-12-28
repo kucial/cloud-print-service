@@ -983,6 +983,10 @@ func jobAccepted(j *domain.Job, replayed bool) map[string]any {
 		out["windows_spooler"] = true
 		if j.SpoolerJobID != 0 {
 			out["spooler_job_id"] = j.SpoolerJobID
+			if j.SpoolerStatus != "" {
+				out["spooler_status"] = j.SpoolerStatus
+				out["spooler_updated_at"] = j.SpoolerUpdatedAt
+			}
 		}
 		if j.SubmissionUncertain {
 			out["submission_uncertain"] = true

@@ -67,6 +67,10 @@ func openLocal(path string, c Config) (*localQueue, error) {
 	_, err = db.Exec(`CREATE TABLE IF NOT EXISTS queue (
  seq INTEGER PRIMARY KEY,id TEXT NOT NULL UNIQUE,printer TEXT NOT NULL,format TEXT NOT NULL,
  digest TEXT NOT NULL,data BLOB,state TEXT NOT NULL,win INTEGER DEFAULT 0,done INTEGER DEFAULT 0);
+ CREATE TABLE IF NOT EXISTS spool_watch (
+ id TEXT PRIMARY KEY,token TEXT NOT NULL,due INTEGER DEFAULT 0,
+ reported TEXT DEFAULT '',pending TEXT DEFAULT '',expires INTEGER NOT NULL);
+ DELETE FROM spool_watch WHERE expires<=unixepoch();
  CREATE INDEX IF NOT EXISTS fifo ON queue(printer,state,seq);
  UPDATE queue SET state='sent_unknown',data=NULL WHERE state='dispatching';
  DELETE FROM queue WHERE done>0 AND done<unixepoch()-604800;`)
@@ -135,6 +139,11 @@ func (q *localQueue) dispatch(ctx context.Context, p, id string, b queuedBackend
 		outcome.State = "sent_unknown"
 	}
 	_, err = q.db.Exec("UPDATE queue SET state=?,data=NULL,win=? WHERE id=? AND state='dispatching'", outcome.State, outcome.WinID, id)
+	// Persist the outcome first. Tracking failures must never turn an accepted
+	// job into an interrupted submission or make the document eligible to send.
+	if sb, ok := b.(*spoolBackend); err == nil && ok && outcome.State == "spooled" && sb.printer.spoolToken != "" {
+		_, err = q.db.Exec("INSERT INTO spool_watch(id,token,expires) VALUES(?,?,unixepoch()+86400)", id, sb.printer.spoolToken)
+	}
 	return err
 }
 

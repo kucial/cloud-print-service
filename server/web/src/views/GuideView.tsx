@@ -122,7 +122,7 @@ curl -sS "$CPS/api/v1/auth/me" -H "Authorization: Bearer $TOKEN"`;
 curl -sS "$CPS/api/v1/jobs/<job_id>" \\
   -H "Authorization: Bearer $TOKEN"
 
-# Resolve a sent_unknown job after physical check
+# Resolve a spooled or sent_unknown job after checking the queue and output
 curl -sS -X POST "$CPS/api/v1/jobs/<job_id>/resolve" \\
   -H "Authorization: Bearer $TOKEN" \\
   -H "Content-Type: application/json" \\

@@ -102,6 +102,8 @@ export interface Job {
   state: 'queued' | 'agent_queued' | 'dispatching' | 'cancel_pending' | 'sending' | 'printed' | 'spooled' | 'sent_unknown' | 'failed' | 'cancelled';
   windows_spooler?: boolean;
   spooler_job_id?: number;
+  spooler_status?: 'queued' | 'spooling' | 'printing' | 'paused' | 'paper_out' | 'offline' | 'error' | 'deleting' | 'deleted' | 'completed' | 'removed' | 'unavailable';
+  spooler_updated_at?: string;
   submission_uncertain?: boolean;
   state_detail?: string;
   status_message?: string;

@@ -6,6 +6,7 @@ import (
 
 	"github.com/kucial/cloud-print-service/pkg/printer"
 	"github.com/kucial/cloud-print-service/server/internal/domain"
+	"github.com/kucial/cloud-print-service/server/internal/observ"
 	"github.com/kucial/cloud-print-service/server/internal/store"
 )
 
@@ -181,7 +182,9 @@ func (s *Service) LocalReceipt(ctx context.Context, agent, printerID, id string,
 	}
 	// A lost ACK can race manual resolution. Acknowledge the original receipt
 	// without undoing the operator's decision or blocking later jobs.
-	if state == domain.JobSentUnknown && j.SubmissionUncertain && j.SpoolerJobID == winID &&
+	if ((state == domain.JobSentUnknown && j.SubmissionUncertain) ||
+		(state == domain.JobSpooled && j.WindowsSpooler && !j.SubmissionUncertain && j.Meta["resolved_by"] == "operator")) &&
+		j.SpoolerJobID == winID &&
 		(j.State == domain.JobPrinted || j.State == domain.JobFailed) {
 		return nil
 	}
@@ -230,4 +233,42 @@ func (s *Service) LocalReceipt(ctx context.Context, agent, printerID, id string,
 		return s.localTransition(ctx, j, state, j.LastError)
 	}
 	return store.ErrStateMismatch
+}
+
+// LocalSpoolerStatus updates only the queue observation. Serialize with receipts
+// and resolution so delayed updates cannot overwrite an operator's decision.
+func (s *Service) LocalSpoolerStatus(ctx context.Context, agent, printerID, id string, winID uint32, status printer.SpoolerStatus) error {
+	if agent == "" || printerID == "" || id == "" || winID == 0 || !status.Valid() {
+		return ErrInvalidRequest
+	}
+	s.queueMu.Lock()
+	defer s.queueMu.Unlock()
+	// Avoid transferring multi-megabyte documents on every status change.
+	matches, err := s.st.ListJobs(ctx, store.Filter{IDs: []string{id}, MetadataOnly: true, QueueAgent: agent, PrinterID: printerID, State: string(domain.JobSpooled)})
+	if err != nil {
+		return err
+	}
+	if len(matches) != 1 || matches[0].ID != id {
+		return store.ErrStateMismatch
+	}
+	j := &matches[0]
+	if !j.WindowsSpooler || j.SpoolerJobID != winID {
+		return store.ErrStateMismatch
+	}
+	if j.SpoolerStatus == status {
+		return nil
+	}
+	if j.SpoolerStatus.Final() {
+		return store.ErrStateMismatch
+	}
+	now := time.Now().UTC()
+	j.SpoolerStatus, j.SpoolerUpdatedAt = status, &now
+	if err := s.st.UpdateSpoolerStatus(ctx, j); err != nil {
+		return err
+	}
+	s.bus.Publish(observ.Event{Topic: "job.spooler", Data: map[string]any{
+		"client_id": j.ClientID, "printer_id": j.PrinterID, "job_id": j.ID, "external_id": j.ExternalID,
+		"state": string(j.State), "spooler_job_id": winID, "spooler_status": status, "spooler_updated_at": now,
+	}})
+	return nil
 }

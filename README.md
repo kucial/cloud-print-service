@@ -28,6 +28,7 @@ that the printer draws itself.
 |---|---|
 | **Fleet visibility** | `GET /api/v1/printers/status` — every printer's state, consumables, queue depth and `usable` flag in one round trip |
 | **Dispatch** | `POST /api/v1/jobs` — hand a printer its own language (ZPL, ESC/POS, PCL…) or a PDF/PNG/JPEG that CPS converts for it, tracked by your business document id |
+| **Windows queues** | [Track a spooled job](docs/AGENT-QUEUE.md#track-a-windows-job) in Jobs or via the API. Verify physical output before resolving it. |
 | **No duplicate labels** | Idempotency on `(client, external_id)`; once bytes reach a printer CPS never retries blindly — it reports `sent_unknown` for a human |
 | **Token issuance** | `cpsctl token issue` / `POST /api/v1/admin/tokens` — secrets shown once, stored hashed, rotatable and revocable |
 | **Operator panel** | Embedded SPA at `/ui/`: fleet, jobs, tokens, ZPL preview — same origin as the API |

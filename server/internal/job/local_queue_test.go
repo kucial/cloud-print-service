@@ -190,3 +190,34 @@ func TestLocalReceiptBackendAndLostAck(t *testing.T) {
 		})
 	}
 }
+
+func TestSpoolerResolutionRace(t *testing.T) {
+	h := newHarness(t, mockPrinter("p", nil))
+	ctx := t.Context()
+	for range 20 {
+		j := &domain.Job{ClientID: "erp", PrinterID: "p", QueueAgent: "pc", WindowsSpooler: true, SpoolerJobID: 7, State: domain.JobSpooled}
+		if err := h.st.CreateJob(ctx, j); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := h.svc.Resolve(ctx, "other", j.ID, domain.JobPrinted, ""); !errors.Is(err, store.ErrNotFound) {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		var observeErr, resolveErr error
+		wg.Go(func() { observeErr = h.svc.LocalSpoolerStatus(ctx, "pc", "p", j.ID, 7, "paused") })
+		wg.Go(func() {
+			_, resolveErr = h.svc.Resolve(ctx, "erp", j.ID, domain.JobFailed, "queue cleared and output checked")
+		})
+		wg.Wait()
+		if resolveErr != nil || (observeErr != nil && !errors.Is(observeErr, store.ErrStateMismatch)) {
+			t.Fatal(observeErr, resolveErr)
+		}
+		if err := h.svc.LocalReceipt(ctx, "pc", "p", j.ID, domain.JobSpooled, 7); err != nil {
+			t.Fatal(err)
+		}
+		got, err := h.st.GetJob(ctx, j.ID)
+		if err != nil || got.State != domain.JobFailed || got.SpoolerJobID != 7 || got.Meta["resolved_by"] != "operator" || (observeErr == nil && got.SpoolerStatus != "paused") {
+			t.Fatal(got, err)
+		}
+	}
+}

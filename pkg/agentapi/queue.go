@@ -1,5 +1,19 @@
 package agentapi
 
+import "github.com/kucial/cloud-print-service/pkg/printer"
+
+// Spooler updates are independent of sync so an older server or a stale
+// observation can never prevent delivery, receipt acknowledgement or dispatch.
+const SpoolerStatusPath = "/api/v1/agents/queue/spooler-status"
+
+type SpoolerUpdate struct {
+	AgentID   string                `json:"agent_id"`
+	PrinterID string                `json:"printer_id"`
+	ID        string                `json:"job_id"`
+	JobID     uint32                `json:"spooler_job_id"`
+	Status    printer.SpoolerStatus `json:"spooler_status"`
+}
+
 const QueuePath = "/api/v1/agents/queue/sync"
 
 // A delivery must be stored locally and acknowledged before a dispatch grant.

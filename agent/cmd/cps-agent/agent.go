@@ -187,6 +187,13 @@ func (a *agent) Run(ctx context.Context) {
 		return
 	}
 	a.queueStarted = map[string]bool{}
+	if a.cfg.WindowsBackend == "spooler" && observeWindows != nil {
+		a.queueWG.Add(1)
+		go func() {
+			defer a.queueWG.Done()
+			a.monitorSpooler(ctx)
+		}()
+	}
 	for _, id := range ids {
 		a.startQueueWorker(ctx, id)
 	}

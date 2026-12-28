@@ -36,11 +36,12 @@ export const JobsView: React.FC = () => {
   const [resolvingId, setResolvingId] = useState<string | null>(null);
 
   const handleResolve = async (jobId: string, resolution: 'printed' | 'failed') => {
+    if (resolution === 'failed' && selectedJob?.windows_spooler && !confirm(t('spooler_confirm_failed'))) return;
     setResolvingId(jobId);
     try {
       const updated = await api.resolveJob(jobId, resolution, 'Resolved via operator panel');
       toast(t('job_resolved_success'), 'success');
-      setSelectedJob(updated);
+      if (activeAttemptsJobRef.current === jobId) setSelectedJob(updated);
       refreshJobs();
     } catch (e: any) {
       toast(e.message || 'Failed to resolve job', 'error');
@@ -81,6 +82,13 @@ export const JobsView: React.FC = () => {
   useEffect(() => { reloadFiltered.current(); }, [jobPage]);
 
   const page = customPage ? result : jobPage;
+  // Follow live observations in an open dialog, even when the job list is filtered.
+  useEffect(() => {
+    setSelectedJob(previous => {
+      if (!previous || ['printed', 'failed', 'cancelled'].includes(previous.state)) return previous;
+      return page?.items.find(item => item.job_id === previous.job_id) ?? previous;
+    });
+  }, [page]);
   const filteredJobs = page?.items || [];
   const next = page?.next_before;
   const clients = jobPage?.client_ids;
@@ -212,6 +220,11 @@ export const JobsView: React.FC = () => {
                     <td className="font-mono text-sm">{j.printer_id}</td>
                     <td>
                       <span className={`state-badge state-${j.state}`}>{tJobState(j.state)}</span>
+                      {j.state === 'spooled' && j.spooler_status && (
+                        <div className="text-xs text-muted mt-1">
+                          {t(`spooler_${j.spooler_status}`)} · <RelativeTime iso={j.spooler_updated_at} />
+                        </div>
+                      )}
                       {j.attempts > 1 && (
                         <span className="badge-pill ml-1">{j.attempts} tries</span>
                       )}
@@ -339,6 +352,15 @@ const JobAttemptsModal: React.FC<JobAttemptsModalProps> = ({
               <span className="detail-label">{t('attempts_made')}</span>
               <span className="detail-val font-mono">{j.attempts}</span>
             </div>
+            {j.spooler_job_id && (
+              <div className="detail-item col-span-2">
+                <span className="detail-label">{t('spooler_label')} #{j.spooler_job_id}</span>
+                <span className="detail-val">
+                  {j.spooler_status ? t(`spooler_${j.spooler_status}`) : t('spooler_no_update')}
+                  {j.spooler_updated_at && <> · <RelativeTime iso={j.spooler_updated_at} /></>}
+                </span>
+              </div>
+            )}
             {j.last_error && (
               <div className="detail-item col-span-2">
                 <span className="detail-label text-bad">{t('attempts_last_error')}</span>
@@ -355,13 +377,13 @@ const JobAttemptsModal: React.FC<JobAttemptsModalProps> = ({
                 </span>
               </div>
             )}
-            {j.state === 'sent_unknown' && (
+            {(j.state === 'sent_unknown' || j.state === 'spooled') && (
               <div className="col-span-2 p-3 bg-panel-2 rounded-md border border-amber-500/40 mb-2">
                 <div className="font-semibold text-sm text-warn mb-1 flex items-center gap-1.5">
                   <AlertTriangle size={15} /> {t('sent_unknown_resolve_title')}
                 </div>
                 <p className="text-xs text-muted mb-2">
-                  {t('sent_unknown_resolve_desc')}
+                  {t(j.windows_spooler ? 'spooler_resolve_desc' : 'sent_unknown_resolve_desc')}
                 </p>
                 <div className="flex items-center gap-2">
                   <button

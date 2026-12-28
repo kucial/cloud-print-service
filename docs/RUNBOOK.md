@@ -86,8 +86,10 @@ That is the failure this service is built to prevent, so investigate before cont
 ### Windows spooler jobs show `spooled` or `failed`
 
 - `spooled` means Windows returned a job ID and accepted the full document. Physical
-  output is still unknown, and the spooler backend never reports `printed`. Check the
-  physical printer and paper tray.
+  output is still unknown. In **Jobs → Job details**, check the last Windows
+  [queue observation](AGENT-QUEUE.md#track-a-windows-job) and its timestamp.
+  Check the paper tray and confirm the document cannot still print before marking
+  it failed. Resolving a job in CPS does not remove it from Windows.
 - `failed` before submission is safe to investigate; `sent_unknown` or
   `submission_uncertain: true` may still produce output. Check the physical printer and
   output before resubmitting.
