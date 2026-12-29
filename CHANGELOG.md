@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v0.3.9] - 2026-12-29
+
+### Added
+- The Windows agent tracks [spooled jobs](docs/AGENT-QUEUE.md#track-a-windows-job) for up to 24 hours. Upgrade the server and agent to see queue updates in Job details, the API (`spooler_status` and `spooler_updated_at`) and the `job.spooler` event stream.
+- Operators can resolve a `spooled` job as `printed` or `failed` after checking the Windows queue and physical output. A queue update alone never confirms printing or triggers a retry.
+- The setup guide and [ZPL examples](examples/arial-tahoma.zpl) show how to register and select regular and bold Arial and Tahoma fonts.
+
 ## [v0.3.8] - 2026-12-28
 
 ### Added
@@ -216,7 +223,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Edge agent (`cps-agent`) for USB printers across Linux, macOS, Windows (service + GUI), and ASUS routers, plus mDNS LAN discovery and adoption.
 - Embedded operator panel (`/ui/`), OpenAPI 3.0 docs (`/docs/`, `/openapi.yaml`, `/openapi.json`), bilingual project site (`site/`), and GitHub Release / GHCR publishing workflow.
 
-[Unreleased]: https://github.com/kucial/cloud-print-service/compare/v0.3.8...HEAD
+[Unreleased]: https://github.com/kucial/cloud-print-service/compare/v0.3.9...HEAD
+[v0.3.9]: https://github.com/kucial/cloud-print-service/compare/v0.3.8...v0.3.9
 [v0.3.8]: https://github.com/kucial/cloud-print-service/compare/v0.3.7...v0.3.8
 [v0.3.7]: https://github.com/kucial/cloud-print-service/compare/v0.3.6...v0.3.7
 [v0.3.6]: https://github.com/kucial/cloud-print-service/compare/v0.3.5...v0.3.6
