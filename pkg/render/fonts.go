@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 
+	"github.com/golang/freetype/truetype"
 	"golang.org/x/image/font/opentype"
 )
 
@@ -29,12 +31,13 @@ type InMemoryFont struct {
 }
 
 type loadedFont struct {
-	id        string
-	label     string
-	face      *opentype.Font
-	rawSize   int
-	z64Data   string // ":Z64:<base64(zlib(ttf))>:<crc16>"
-	matchKeys map[string]bool
+	id              string
+	label           string
+	face            *opentype.Font
+	instructionFont func() (*truetype.Font, error)
+	rawSize         int
+	z64Data         string // ":Z64:<base64(zlib(ttf))>:<crc16>"
+	matchKeys       map[string]bool
 }
 
 // FontLibrary holds loaded preview fonts pre-encoded as ZPL :Z64: payloads so that
@@ -167,10 +170,13 @@ func newLoadedFont(id, label string, printerNames []string, data []byte) (*loade
 	}
 	return &loadedFont{
 		face: face, label: label,
-		id:        id,
-		rawSize:   len(data),
-		z64Data:   z64,
-		matchKeys: keys,
+		// Only operator-registered files can supply hint programs. Keep the
+		// interpreter optional for fonts supported by the preview engine alone.
+		instructionFont: sync.OnceValues(func() (*truetype.Font, error) { return truetype.Parse(data) }),
+		id:              id,
+		rawSize:         len(data),
+		z64Data:         z64,
+		matchKeys:       keys,
 	}, nil
 }
 

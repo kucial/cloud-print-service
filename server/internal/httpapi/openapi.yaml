@@ -2128,7 +2128,7 @@ components:
     RasterHinting:
       name: hinting
       in: query
-      description: Requires font_mode=rasterize. Inherits the server setting when omitted. Vertical rounds baseline and line metrics. Full also rounds horizontal advances. Built-in default is none.
+      description: Requires font_mode=rasterize. Inherits the server setting when omitted. Vertical rounds baseline and line metrics. Full also rounds horizontal advances. The truetype mode runs the registered font’s instructions at the target dot size before supersampling. Unsupported programs fail the request. Built-in default is none.
       schema:
         $ref: '#/components/schemas/RasterOptions/properties/hinting'
   schemas:
@@ -2308,8 +2308,8 @@ components:
           description: Minimum coverage for a black dot. Lower values darken strokes. Built-in default is 128.
         hinting:
           type: string
-          enum: ["none", "vertical", "full"]
-          description: Vertical rounds baseline and line metrics. Full also rounds horizontal advances. Built-in default is none.
+          enum: ["none", "vertical", "full", "truetype"]
+          description: Vertical rounds baseline and line metrics. Full also rounds horizontal advances. The truetype mode runs the registered font’s instructions at the target dot size before supersampling. Unsupported programs fail the request. Built-in default is none.
     FontMode:
       type: string
       enum: [native, rasterize]

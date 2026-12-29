@@ -43,9 +43,9 @@ func (s Settings) With(o *Options) (Settings, error) {
 		return Settings{}, fmt.Errorf("rasterize.threshold must be between 1 and 255")
 	}
 	switch s.Hinting {
-	case "none", "vertical", "full":
+	case "none", "vertical", "full", "truetype":
 	default:
-		return Settings{}, fmt.Errorf("rasterize.hinting must be none, vertical or full")
+		return Settings{}, fmt.Errorf("rasterize.hinting must be none, vertical, full or truetype")
 	}
 	return s, nil
 }

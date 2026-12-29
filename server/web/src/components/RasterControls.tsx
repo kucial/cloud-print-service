@@ -32,6 +32,7 @@ export function RasterControls({ value, onChange }: {
           <option value="none">{t('raster_none')}</option>
           <option value="vertical">{t('raster_vertical')}</option>
           <option value="full">{t('raster_full')}</option>
+          <option value="truetype">{t('raster_truetype')}</option>
         </select>
       </div>
     </div>

@@ -574,7 +574,13 @@ Decisions:
   fails before queuing. Each weight has its own `render.fonts` entry. The ZPL
   name in `^A@` or `^CW` selects the file whose glyphs CPS rasterizes.
   The server merges `render.rasterize` with each request's optional `rasterize`
-  fields. Layout uses printhead dots. Supersampling uses a larger temporary mask,
+  fields. Layout uses printhead dots. The opt-in `truetype` mode uses the pure Go
+  FreeType interpreter on trusted, registered font files. It loads each distinct
+  glyph once per field at the target dot size and shares those outlines between
+  measurement and drawing. Inline fonts never enter this interpreter.
+  Unsupported instructions fail before queuing. The `none`, `vertical` and `full`
+  modes keep the existing OpenType rendering path.
+  Supersampling uses a larger temporary mask,
   charged to the pixel budget. CPS averages coverage and applies the threshold
   before measuring visible ink for alignment. The input digest includes the mode
   and explicit overrides. Inherited defaults stay out of the digest so a change

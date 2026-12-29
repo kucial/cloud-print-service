@@ -15,7 +15,7 @@ import {
 export type RasterOptions = {
   supersampling?: number;
   threshold?: number;
-  hinting?: 'none' | 'vertical' | 'full';
+  hinting?: 'none' | 'vertical' | 'full' | 'truetype';
 };
 
 const API_BASE = '/api/v1';

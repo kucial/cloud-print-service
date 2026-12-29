@@ -279,7 +279,7 @@ The server still sends native ZPL by default.
 |---|---|---|
 | `supersampling` | `1` | Choose `1`, `2` or `4` samples per axis. CPS averages the coverage of each square before applying the cutoff. At 2× and 4× the source mask consumes 4× and 16× the pixel budget respectively. |
 | `threshold` | `128` | A dot prints black when coverage reaches this value (1–255). Lower values darken thin strokes. Higher values lighten them and can erase fine details. |
-| `hinting` | `"none"` | `vertical` rounds the baseline and line height to whole dots. `full` also rounds horizontal advances and can change wrapping. CPS uses metric rounding only, without executing TrueType hint programs. |
+| `hinting` | `"none"` | `vertical` rounds the baseline and line height to whole dots. `full` also rounds horizontal advances and can change wrapping. Choose `truetype` to run the registered font’s hint instructions on the printer dot grid. |
 
 The printer receives a one-bit graphic at its original dot resolution. This preview
 compares 31-dot text at three thresholds with hinting set to `none`.
@@ -311,6 +311,40 @@ the server's sampling rate and hinting. Overrides apply only to this request.
   that value. Clear the threshold field to reset it.
 - Supplying options in native mode or using an invalid value fails validation.
   For batches, CPS reports failures per item.
+
+#### Try TrueType hinting at small sizes
+
+Select **TrueType instructions** in Preview or Printer Settings, or set
+`"hinting":"truetype"` in the server's `render.rasterize` or a request's
+`rasterize` object. Use trusted TrueType files registered on the server.
+The default remains `none`.
+
+For 6.75 pt Arial at 300 dpi and 100% scale, the nearest whole size is
+28 dots (6.75 × 300 ÷ 72 = 28.125). Register Arial under `E:ARIAL.TTF`, then
+[preview this request](../examples/arial-truetype-preview.json) without printing.
+Set `CPS_URL` to the server base URL and `CPS_TOKEN` to your bearer token.
+
+```sh
+curl -fsS "$CPS_URL/api/v1/preview" \
+  -H "Authorization: Bearer $CPS_TOKEN" -H 'Content-Type: application/json' \
+  --data-binary @examples/arial-truetype-preview.json -o arial.png
+```
+
+![Full metric rounding and TrueType instructions at 28 dots, with thresholds 96, 110 and 128](../examples/arial-tahoma-truetype.png)
+
+The [64 × 47 mm comparison label](../examples/arial-tahoma-truetype.zpl) embeds
+the 300 dpi samples as graphics. Use native ZPL mode for this file, including
+on v0.3.10. The samples use the macOS Arial and Tahoma files and 2× sampling.
+
+Compare `full` and `truetype` with the same font
+file, size and threshold. If strokes look thin, try 110 or 96. TrueType instructions
+can move outline points and change text widths. Check wrapping before printing.
+CPS runs the instructions at 28 dots before supersampling. The effect depends on
+the instructions in the file. Windows drivers and Excel may produce different dots.
+
+An unsupported font program or missing glyph fails the request before queuing.
+Choose `full` to use metric rounding without the interpreter. When changing
+settings on an accepted job, use a new external ID.
 
 #### Align rasterized text
 

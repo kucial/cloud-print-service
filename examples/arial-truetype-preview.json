@@ -1,0 +1,12 @@
+{
+  "width_mm": 64,
+  "height_mm": 47,
+  "dpi": 300,
+  "font_mode": "rasterize",
+  "rasterize": {
+    "hinting": "truetype",
+    "supersampling": 2,
+    "threshold": 110
+  },
+  "zpl": "^XA^FO60,60^A@N,28,28,E:ARIAL.TTF^FDChina,USA.123^FS^XZ"
+}

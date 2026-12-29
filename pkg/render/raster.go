@@ -94,6 +94,14 @@ func (f *loadedFont) rasterFace(text string, h, w int, opts rasteropts.Settings)
 		!utf8.ValidString(text) || strings.ContainsAny(text, "\r\n\t") {
 		return nil, fmt.Errorf("invalid raster text or dimensions for %q", f.id)
 	}
+	// Read the unrounded metrics so all hinted modes have the same baseline.
+	metrics, err := f.face.Metrics(nil, fixed.I(h), font.HintingNone)
+	if err != nil {
+		return nil, err
+	}
+	if opts.Hinting == "truetype" {
+		return f.instructionFace(text, h, opts.Supersampling, metrics)
+	}
 	hint := font.HintingNone
 	if opts.Hinting == "full" {
 		hint = font.HintingFull
@@ -107,13 +115,6 @@ func (f *loadedFont) rasterFace(text string, h, w int, opts rasteropts.Settings)
 			face.Close()
 			return nil, fmt.Errorf("font %q has no glyph for %U", f.id, r)
 		}
-	}
-	// Full hinting in x/image rounds metrics upward. Read the unrounded
-	// metrics so both hinted modes use the same nearest-dot baseline.
-	metrics, err := f.face.Metrics(nil, fixed.I(h), font.HintingNone)
-	if err != nil {
-		face.Close()
-		return nil, err
 	}
 	result := &textFace{Face: face, ascent: metrics.Ascent.Ceil(), lineHeight: metrics.Height.Ceil()}
 	if opts.Hinting == "vertical" || opts.Hinting == "full" {

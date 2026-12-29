@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v0.3.11] - 2026-12-29
+
+### Added
+- [TrueType instruction hinting](docs/INSTALL.md#try-truetype-hinting-at-small-sizes) for registered ZPL fonts. Select `hinting: "truetype"` in rasterization settings to fit glyph outlines to printer dots before supersampling.
+
 ## [v0.3.10] - 2026-12-29
 
 ### Added
@@ -229,7 +234,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Edge agent (`cps-agent`) for USB printers across Linux, macOS, Windows (service + GUI), and ASUS routers, plus mDNS LAN discovery and adoption.
 - Embedded operator panel (`/ui/`), OpenAPI 3.0 docs (`/docs/`, `/openapi.yaml`, `/openapi.json`), bilingual project site (`site/`), and GitHub Release / GHCR publishing workflow.
 
-[Unreleased]: https://github.com/kucial/cloud-print-service/compare/v0.3.10...HEAD
+[Unreleased]: https://github.com/kucial/cloud-print-service/compare/v0.3.11...HEAD
+[v0.3.11]: https://github.com/kucial/cloud-print-service/compare/v0.3.10...v0.3.11
 [v0.3.10]: https://github.com/kucial/cloud-print-service/compare/v0.3.9...v0.3.10
 [v0.3.9]: https://github.com/kucial/cloud-print-service/compare/v0.3.8...v0.3.9
 [v0.3.8]: https://github.com/kucial/cloud-print-service/compare/v0.3.7...v0.3.8

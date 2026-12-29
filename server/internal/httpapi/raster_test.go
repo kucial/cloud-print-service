@@ -66,8 +66,14 @@ func TestRasterAlignment(t *testing.T) {
 }
 
 func TestRasterRequests(t *testing.T) {
+	for _, hinting := range []string{"full", "truetype"} {
+		t.Run(hinting, func(t *testing.T) { testRasterRequests(t, hinting) })
+	}
+}
+
+func testRasterRequests(t *testing.T, hinting string) {
 	fonts := sampleFonts(t)
-	defaults := &rasteropts.Options{Supersampling: new(2), Threshold: new(170), Hinting: new("full")}
+	defaults := &rasteropts.Options{Supersampling: new(2), Threshold: new(170), Hinting: new(hinting)}
 	s, svc, _ := queueHarnessConfig(t, job.Config{RasterDefaults: defaults, Rasterize: fonts.RasterizeWithSettings, MaxPayloadSize: 16384, QueueTTL: time.Minute})
 	s.SetFontLibrary(fonts)
 	s.SetRenderer(render.WithFonts(render.NewZebrash(), fonts))
@@ -100,13 +106,29 @@ func TestRasterRequests(t *testing.T) {
 		t.Fatal(err, "alignment samples or offset missing")
 	}
 
-	want := rasteropts.Settings{Supersampling: 2, Threshold: 110, Hinting: "full"}
+	want := rasteropts.Settings{Supersampling: 2, Threshold: 110, Hinting: hinting}
 	sample, _, _, err := fonts.FontSampleWithSettings("arial", fontSampleText, 27, want)
 	if err != nil || !strings.Contains(testJob.Payload, sample) {
 		t.Fatal("alignment label settings", err)
 	}
 
 	const zpl = "^XA^FO60,50^A@N,24,24,E:ARIAL.TTF^FDChina,USA.123^FS^FO60,95^A@N,24,24,E:TAHOMA.TTF^FB503,1,0,C^FDCentered^FS^XZ"
+	if hinting == "full" {
+		// A per-job override must reach the queue even on a metric-only server.
+		const override = `{"printer_id":"z","external_id":"tt","font_mode":"rasterize","rasterize":{"hinting":"truetype"},"zpl":"` + zpl + `"}`
+		resp, accepted := do(t, ts, "POST", "/api/v1/jobs", erpKey, override)
+		if resp.StatusCode != 202 {
+			t.Fatal(accepted)
+		}
+		j, err := svc.Get(t.Context(), "erp", accepted["job_id"].(string))
+		if err != nil {
+			t.Fatal(err)
+		}
+		expected, err := fonts.RasterizeWithSettings(t.Context(), zpl, rasteropts.Settings{Supersampling: 2, Threshold: 170, Hinting: "truetype"})
+		if err != nil || j.Payload != expected {
+			t.Fatal("hinting override mismatch", err)
+		}
+	}
 	const body = `{"printer_id":"z","copies":2,"external_id":"test-raster","rasterize":{"threshold":110},"font_mode":"rasterize","zpl":"` + zpl + `"}`
 	resp, out = do(t, ts, "POST", "/api/v1/jobs", erpKey, body)
 	if resp.StatusCode != 202 {
@@ -171,7 +193,7 @@ func TestRasterRequests(t *testing.T) {
 		t.Fatal("raw job not rasterized", err)
 	}
 	defaultBody := strings.Replace(noOverride, "test-raster", "defaults", 1)
-	defaultZPL, err := fonts.RasterizeWithSettings(t.Context(), zpl, rasteropts.Settings{Supersampling: 2, Threshold: 170, Hinting: "full"})
+	defaultZPL, err := fonts.RasterizeWithSettings(t.Context(), zpl, rasteropts.Settings{Supersampling: 2, Threshold: 170, Hinting: hinting})
 	if err != nil || defaultZPL == expectedZPL {
 		t.Fatal("expected distinct settings", err)
 	}

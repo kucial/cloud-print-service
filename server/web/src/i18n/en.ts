@@ -371,6 +371,7 @@ export const en = {
   raster_none: 'None',
   raster_vertical: 'Vertical',
   raster_full: 'Full',
+  raster_truetype: 'TrueType instructions',
   raster_tip: 'Lower thresholds darken thin strokes. Higher thresholds lighten them. Clear the threshold to restore the server default.',
   chk_rasterize: 'Rasterize custom fonts',
   sample_font: 'Alignment label font samples',

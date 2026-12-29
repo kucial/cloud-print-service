@@ -373,6 +373,7 @@ export const zh: Record<TranslationKey, string> = {
   raster_none: '无',
   raster_vertical: '垂直',
   raster_full: '完整',
+  raster_truetype: 'TrueType 指令',
   raster_tip: '降低阈值可加深细笔画，提高阈值可使笔画变浅。清空阈值可恢复服务器默认值。',
   chk_rasterize: '栅格化自定义字体',
   sample_font: '对齐测试标签字体样例',
