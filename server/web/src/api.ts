@@ -12,6 +12,12 @@ import {
   RenderPreviewMeta,
 } from './types';
 
+export type RasterOptions = {
+  supersampling?: number;
+  threshold?: number;
+  hinting?: 'none' | 'vertical' | 'full';
+};
+
 const API_BASE = '/api/v1';
 export const TOKEN_KEY = 'cps.token';
 export const THEME_KEY = 'cps.theme';
@@ -151,9 +157,14 @@ export const api = {
     }
   ) => request<Printer>(`/printers/${id}`, { method: 'PATCH', body }),
   rasterFonts: () => request<{ items: { id: string; label: string }[] }>('/admin/fonts'),
-  testPrint: (id: string, fonts: string[] = []) => {
+  testPrint: (id: string, fonts: string[] = [], options?: RasterOptions) => {
     const query = new URLSearchParams();
-    if (fonts.length) query.set('font_mode', 'rasterize');
+    if (fonts.length) {
+      query.set('font_mode', 'rasterize');
+      for (const [name, value] of Object.entries(options ?? {})) {
+        if (value !== undefined) query.set(name, String(value));
+      }
+    }
     fonts.forEach(font => query.append('font_id', font));
     return request(`/printers/${id}/test${fonts.length ? '?' + query : ''}`, { method: 'POST' });
   },
@@ -236,6 +247,7 @@ export const api = {
     height_mm?: number;
     dpmm?: number;
     font_mode?: 'native' | 'rasterize';
+    rasterize?: RasterOptions;
     grayscale?: boolean;
     upright?: boolean;
     format?: string;

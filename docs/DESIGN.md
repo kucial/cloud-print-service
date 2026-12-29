@@ -568,10 +568,17 @@ Decisions:
   limit; `.otf`/`.ttc`/`.fnt` are unsupported), or labels can use `^GF` graphics / an
   external `labelize` backend.
 - **Opt-in rasterization** shares the configured font library between jobs and previews.
-  A request with `font_mode=rasterize` replaces matching single-line custom text with
-  monochrome `^GFA` graphics. Each weight has its own `render.fonts` entry. The ZPL
+  A request with `font_mode=rasterize` replaces matching custom text with monochrome
+  `^GFA` graphics. For `^FB` blocks the server wraps text using the font metrics and
+  positions each row using the visible dots before adding byte padding. An overflow
+  fails before queuing. Each weight has its own `render.fonts` entry. The ZPL
   name in `^A@` or `^CW` selects the file whose glyphs CPS rasterizes.
-  The input digest includes this mode. CPS performs the
+  The server merges `render.rasterize` with each request's optional `rasterize`
+  fields. Layout uses printhead dots. Supersampling uses a larger temporary mask,
+  charged to the pixel budget. CPS averages coverage and applies the threshold
+  before measuring visible ink for alignment. The input digest includes the mode
+  and explicit overrides. Inherited defaults stay out of the digest so a change
+  to server settings preserves idempotent replay. CPS performs the
   transformation after deduplication and before software offsets, then queues the
   resulting ZPL. Printer drivers and agents receive no server font files. Native
   requests retain their existing payload hashes. See [setup](INSTALL.md#rasterize-custom-zpl-fonts).

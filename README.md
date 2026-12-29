@@ -69,6 +69,8 @@ to print [regular and bold text](examples/arial-tahoma.zpl) on a Zebra without i
 fonts on the printer.
 Select **Rasterize custom fonts** in Preview or set `"font_mode":"rasterize"` in a ZPL job.
 CPS converts matching text to monochrome graphics and leaves QR codes and barcodes native.
+Set [sampling, threshold and hinting](docs/INSTALL.md#tune-rasterized-text) in `render.rasterize` and override individual settings per job.
+Use [`^FB` alignment](docs/INSTALL.md#align-rasterized-text) to align or wrap custom text within a fixed width.
 
 > **Fonts in ZPL preview:** The built-in `zebrash` renderer ships only Latin/symbol fonts
 > (`0`, `B`, `GS`, DejaVu Sans Mono) and does not preload printer-resident or CJK fonts.

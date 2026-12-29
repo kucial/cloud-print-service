@@ -246,13 +246,13 @@ printing, since a bold line can take more space at the same size.
 - Both preview endpoints and individual batch items accept the same field.
   Use `?font_mode=rasterize` for raw ZPL. Omit it or set `native` for the default.
   Changing mode requires a new external ID. Preview excludes CPS offsets.
-- CPS converts registered, normally oriented `^FO` fields with explicit dot sizes and a
-  single literal `^FD` line into monochrome `^GFA` graphics. Use `^CI28` for UTF-8.
+- CPS converts registered, normally oriented `^FO` fields with explicit dot sizes and
+  literal `^FD` text into monochrome `^GFA` graphics. Use `^CI28` for UTF-8.
   Built-in fonts, unregistered printer fonts, inline fonts and barcodes stay native.
   The preview fallback never substitutes a font in a print job.
-- Unsupported matched fields (including `^FT`, `^FB`, `^FH` and rotation), missing
+- Unsupported matched fields (including `^FT`, `^TB`, `^FH` and rotation), missing
   glyphs or unavailable configuration fail before queuing. Use standard ZPL delimiters
-  and ASCII graphics. Rasterization allows up to 4,096 fields, 4,096 bytes per line,
+  and ASCII graphics. Rasterization allows up to 4,096 rasterized rows, 4,096 bytes per field,
   1,024 dots per font dimension and 16 megapixels of work per request. Expanded
   jobs must also fit `max_payload_bytes`.
 - Admins can list IDs and display labels with `GET /api/v1/admin/fonts`. The test
@@ -260,6 +260,87 @@ printing, since a bold line can take more space at the same size.
   `POST /api/v1/printers/{printer_id}/test?font_mode=rasterize&font_id=arial&font_id=arial-bold`.
   The panel's **Both (Arial + Tahoma)** option compares `arial` and `tahoma`.
   CPS rejects samples that would overlap the codes.
+
+#### Tune rasterized text
+
+Set `render.rasterize` alongside `render.fonts` in the CPS server configuration and
+restart CPS. This example enables 2× sampling for jobs that select rasterization.
+The server still sends native ZPL by default.
+
+```json
+{
+  "render": {
+    "rasterize": { "supersampling": 2, "threshold": 128, "hinting": "none" }
+  }
+}
+```
+
+| Setting | Built-in default | Effect |
+|---|---|---|
+| `supersampling` | `1` | Choose `1`, `2` or `4` samples per axis. CPS averages the coverage of each square before applying the cutoff. At 2× and 4× the source mask consumes 4× and 16× the pixel budget respectively. |
+| `threshold` | `128` | A dot prints black when coverage reaches this value (1–255). Lower values darken thin strokes. Higher values lighten them and can erase fine details. |
+| `hinting` | `"none"` | `vertical` rounds the baseline and line height to whole dots. `full` also rounds horizontal advances and can change wrapping. CPS uses metric rounding only, without executing TrueType hint programs. |
+
+The printer receives a one-bit graphic at its original dot resolution. This preview
+compares 31-dot text at three thresholds with hinting set to `none`.
+
+![Arial and Tahoma at three sampling rates and coverage thresholds](../examples/arial-tahoma-rasterize.png)
+
+To override just the threshold, send this job to `POST /api/v1/jobs`. It inherits
+the server's sampling rate and hinting. Overrides apply only to this request.
+
+```json
+{
+  "printer_id": "wh1-pack-01",
+  "external_id": "sample-002",
+  "font_mode": "rasterize",
+  "rasterize": { "threshold": 110 },
+  "zpl": "^XA^FO60,60^A@N,31,31,E:ARIAL.TTF^FDChina,USA.123^FS^XZ"
+}
+```
+
+- Both preview routes and individual batch items use the same `rasterize` object.
+  Use a fresh external ID when changing overrides. Replaying the original request
+  after a server configuration change returns the stored job.
+- Raw jobs and test labels accept the settings as individual query parameters.
+  For example, use `POST /api/v1/jobs/raw?printer_id=wh1-pack-01&external_id=sample-003&font_mode=rasterize&threshold=110`
+  or `POST /api/v1/printers/wh1-pack-01/test?font_mode=rasterize&font_id=arial&supersampling=2&hinting=full`.
+  The test response reports the effective settings in `label.rasterize`.
+- In the panel, enable **Rasterize custom fonts** in Preview or select a custom
+  sample in Printer Settings. Leave each control at **Server default** to inherit
+  that value. Clear the threshold field to reset it.
+- Supplying options in native mode or using an invalid value fails validation.
+  For batches, CPS reports failures per item.
+
+#### Align rasterized text
+
+With `font_mode=rasterize`, use [Zebra's `^FB` field block](https://docs.zebra.com/us/en/printers/software/zpl-pg/c-zpl-zpl-commands/r-zpl-fb.html)
+after `^FOx,y` and before `^FD`. Each block starts at the specified top-left position.
+For example, these fields center and right-align text within the same 600-dot width.
+
+```zpl
+^XA^CI28
+^FO40,40^A@N,36,36,E:ARIAL.TTF^FB600,1,0,C,0^FDChina,USA.123^FS
+^FO40,100^A@N,36,36,E:ARIALBD.TTF^FB600,1,0,R,0^FDChina,USA.123^FS
+^XZ
+```
+
+The parameters are `^FBwidth,maxLines,spacing,alignment,indent`. Width is required
+(1–16,384 dots). The defaults are one line, zero extra spacing, left alignment and
+zero indent. Use `L` for left, `C` for center, `R` for right or `J` to distribute
+space between words. The last justified line stays left-aligned.
+
+For multiple lines, set a higher line limit. CPS wraps at spaces and splits long
+identifiers at character boundaries without inserting hyphens. Use `\&` in ZPL
+(`\\&` in a JSON string) for a forced break. Spacing adjusts the font's line height
+in dots. Indent moves the left edge of the second and later lines inward.
+CPS returns HTTP 422 if the text needs more lines than allowed or a glyph cannot fit.
+The same rules apply to registered `^CW` aliases. Omit `^FB` for the original
+single-line placement.
+
+[Download the ZPL for all four alignments](../examples/arial-tahoma-alignment.zpl)
+
+![Arial and Tahoma showing left, center, right and justified text](../examples/arial-tahoma-alignment.png)
 
 ### Run it as a service (Linux, systemd)
 

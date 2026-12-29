@@ -1,5 +1,6 @@
+import { RasterControls } from '../components/RasterControls';
 import React, { useEffect, useRef, useState } from 'react';
-import { api } from '../api';
+import { api, type RasterOptions } from '../api';
 import { useI18n } from '../i18n/context';
 import { RenderPreviewMeta } from '../types';
 import { useToast } from '../components/Toast';
@@ -48,6 +49,7 @@ export const PreviewView: React.FC = () => {
   const [heightMm, setHeightMm] = useState<number>(152.4);
   const [dpmm, setDpmm] = useState<number>(8);
   const [format, setFormat] = useState<string>('png');
+  const [options, setOptions] = useState<RasterOptions>({});
   const [rasterize, setRasterize] = useState(false);
   const [grayscale, setGrayscale] = useState<boolean>(false);
   const [upright, setUpright] = useState<boolean>(true);
@@ -85,6 +87,7 @@ export const PreviewView: React.FC = () => {
         dpmm,
         format,
         font_mode: rasterize ? 'rasterize' : 'native',
+        rasterize: rasterize ? options : undefined,
         grayscale,
         upright,
       }, controller.signal);
@@ -193,6 +196,8 @@ export const PreviewView: React.FC = () => {
                 </select>
               </div>
             </div>
+
+            {rasterize && <RasterControls value={options} onChange={setOptions} />}
 
             <div className="flex items-center justify-between flex-wrap gap-2 mt-4 pt-3 border-t border-line">
               <div className="flex flex-wrap items-center gap-4 text-xs text-muted">

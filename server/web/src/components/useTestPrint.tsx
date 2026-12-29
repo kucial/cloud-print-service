@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, request } from '../api';
+import { api, request, type RasterOptions } from '../api';
 import { useI18n } from '../i18n/context';
 import { Job } from '../types';
 import { useToast } from './Toast';
@@ -18,7 +18,7 @@ export function useTestPrint() {
   const [job, setJob] = useState<Job>();
   const [error, setError] = useState('');
 
-  async function send(id: string, fonts?: string[]) {
+  async function send(id: string, fonts?: string[], options?: RasterOptions) {
     if (pending.current) return;
     pending.current = true;
     setBusy(true);
@@ -26,7 +26,7 @@ export function useTestPrint() {
     setJob(undefined);
     setError('');
     try {
-      const result: Test = await api.testPrint(id, fonts);
+      const result: Test = await api.testPrint(id, fonts, options);
       setTest(result);
       toast(t('test_label_queued', { id: result.job_id }), 'success');
     } catch (e) {

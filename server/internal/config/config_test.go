@@ -87,3 +87,28 @@ func TestRenderFontsValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestRasterDefaults(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	load := func(opts string) (Config, error) {
+		t.Helper()
+		body := `{"api_keys":{"aaaaaaaaaaaaaaaaaaaaaaaa":{"client_id":"ops","role":"admin"}},"render":{"rasterize":` + opts + `}}`
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return Load(path)
+	}
+	cfg, err := load(`{"supersampling":2,"threshold":115,"hinting":"full"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := cfg.Render.Rasterize
+	if o == nil || o.Threshold == nil || *o.Threshold != 115 {
+		t.Fatalf("missing defaults: %+v", o)
+	}
+	for _, opts := range []string{`{"supersampling":3}`, `{"threshold":0}`, `{"threshold":256}`, `{"hinting":"auto"}`, `{"hinting":""}`} {
+		if _, err := load(opts); err == nil || !strings.Contains(err.Error(), "render.rasterize.") {
+			t.Fatal(opts, err)
+		}
+	}
+}

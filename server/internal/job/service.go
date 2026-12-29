@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -19,6 +20,7 @@ import (
 	"time"
 
 	"github.com/kucial/cloud-print-service/pkg/printer"
+	"github.com/kucial/cloud-print-service/pkg/render/rasteropts"
 	"github.com/kucial/cloud-print-service/server/internal/convert"
 	"github.com/kucial/cloud-print-service/server/internal/domain"
 	"github.com/kucial/cloud-print-service/server/internal/driver"
@@ -55,6 +57,25 @@ var (
 	ErrPDFToolsMissing   = errors.New("this server cannot convert PDF (poppler-utils is not installed)")
 )
 
+// RasterSettings resolves the same defaults for printing, previews and test labels.
+func (s *Service) RasterSettings(mode string, override *rasteropts.Options) (rasteropts.Settings, error) {
+	if mode != "rasterize" {
+		if override != nil {
+			return rasteropts.Settings{}, fmt.Errorf("rasterize options require font_mode=rasterize")
+		}
+		return rasteropts.Settings{}, nil
+	}
+	var defaults *rasteropts.Options
+	if s != nil {
+		defaults = s.cfg.RasterDefaults
+	}
+	base, err := (rasteropts.Settings{}).With(defaults)
+	if err != nil {
+		return rasteropts.Settings{}, err
+	}
+	return base.With(override)
+}
+
 // SubmitRequest is the API-level request to dispatch one label.
 type SubmitRequest struct {
 	ClientID       string
@@ -68,6 +89,7 @@ type SubmitRequest struct {
 	// Format names what the payload is (zpl, escpos, pdf, png, …); empty means zpl, the
 	// only format there was before receipt and office printers.
 	Format     string
+	Rasterize  *rasteropts.Options
 	FontMode   string // native (default) or rasterize registered ZPL fonts
 	Copies     int
 	PageCopies []int // targeted copies per format page, e.g. [4, 1] for 4 full cartons + 1 tail carton
@@ -78,7 +100,8 @@ type SubmitRequest struct {
 }
 
 type Config struct {
-	Rasterize      func(context.Context, string) (string, error)
+	RasterDefaults *rasteropts.Options
+	Rasterize      func(context.Context, string, rasteropts.Settings) (string, error)
 	QueueSize      int
 	MaxAttempts    int
 	ConfirmTimeout time.Duration
@@ -230,6 +253,10 @@ func (s *Service) Submit(ctx context.Context, req SubmitRequest) (*domain.Job, b
 	if err != nil {
 		return nil, false, err
 	}
+	settings, err := s.RasterSettings(req.FontMode, req.Rasterize)
+	if err != nil {
+		return nil, false, fmt.Errorf("%w: %w: %v", ErrInvalidRequest, ErrFontMode, err)
+	}
 	raster := req.FontMode == "rasterize"
 	if (req.FontMode != "" && req.FontMode != "native" && !raster) || (raster && (src != printer.FormatZPL || format != printer.FormatZPL)) {
 		return nil, false, fmt.Errorf("%w: %w: use native or rasterize (ZPL only)", ErrInvalidRequest, ErrFontMode)
@@ -282,8 +309,14 @@ func (s *Service) Submit(ctx context.Context, req SubmitRequest) (*domain.Job, b
 	}
 	sum := h.Sum(nil)
 	if raster {
-		// Tag the input digest, keeping native job hashes backward compatible.
-		digest := sha256.Sum256(append([]byte("font_mode=rasterize:"), sum...))
+		// Keep old hashes for requests without overrides. Server defaults
+		// can change between the original submission and a replay.
+		tag := []byte("font_mode=rasterize:")
+		if req.Rasterize != nil && *req.Rasterize != (rasteropts.Options{}) {
+			options, _ := json.Marshal(req.Rasterize)
+			tag = append(tag, options...)
+		}
+		digest := sha256.Sum256(append(tag, sum...))
 		sum = digest[:]
 	}
 
@@ -350,7 +383,7 @@ func (s *Service) Submit(ctx context.Context, req SubmitRequest) (*domain.Job, b
 		if s.cfg.Rasterize == nil {
 			return nil, false, fmt.Errorf("%w: %w: no fonts configured", ErrInvalidRequest, ErrRasterize)
 		}
-		result, err := s.cfg.Rasterize(ctx, string(payload))
+		result, err := s.cfg.Rasterize(ctx, string(payload), settings)
 		if err != nil {
 			return nil, false, fmt.Errorf("%w: %w: %v", ErrInvalidRequest, ErrRasterize, err)
 		}

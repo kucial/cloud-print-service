@@ -1,6 +1,7 @@
+import { RasterControls } from './RasterControls';
 import React, { useEffect, useState } from 'react';
 import { Crosshair, Info, Play, RotateCcw, Save } from 'lucide-react';
-import { api } from '../api';
+import { api, type RasterOptions } from '../api';
 import { Printer } from '../types';
 import { useI18n } from '../i18n/context';
 import { useToast } from './Toast';
@@ -15,16 +16,18 @@ export const PrinterSettings: React.FC<{
   printer: Printer;
   diag: ReturnType<typeof useDiagnostics>;
   onUpdated: () => void;
-  onTestPrint: (fonts?: string[]) => void;
+  onTestPrint: (fonts?: string[], options?: RasterOptions) => void;
 }> = ({ printer, diag, onUpdated, onTestPrint }) => {
   const labelTools = hasCapability(printer, 'maintenance');
   const kind = printerKind(printer);
   const zpl = kind === 'label' && (!printer.formats?.length || printer.formats.includes('zpl'));
   const [fonts, setFonts] = useState<{ id: string; label: string }[]>([]);
+  const [options, setOptions] = useState<RasterOptions>({});
   const [selection, setSelection] = useState(0);
   useEffect(() => {
     let active = true;
     setSelection(0);
+    setOptions({});
     if (zpl) api.rasterFonts().then(({ items }) => {
       if (active) setFonts(items);
     }).catch(() => { if (active) setFonts([]); });
@@ -37,7 +40,7 @@ export const PrinterSettings: React.FC<{
     ...fonts.map(f => ({ label: f.label, ids: [f.id] })),
   ];
   if (both.length === 2) samples.push({ label: t('sample_both'), ids: both.map(f => f.id) });
-  const sendTest = () => onTestPrint(zpl ? samples[selection]?.ids : undefined);
+  const sendTest = () => onTestPrint(zpl ? samples[selection]?.ids : undefined, options);
   // The printer's saved offsets come from its configuration dump; read it once.
   useEffect(() => {
     if (labelTools && !diag.result && !diag.running) void diag.run();
@@ -56,6 +59,7 @@ export const PrinterSettings: React.FC<{
             onChange={e => setSelection(Number(e.target.value))}>
             {samples.map((option, i) => <option key={i} value={i}>{option.label}</option>)}
           </select>
+          {selection > 0 && <RasterControls value={options} onChange={setOptions} />}
           {!fonts.length && <span className="text-xs text-muted">{t('sample_configure')}</span>}
         </div>
       )}

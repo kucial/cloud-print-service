@@ -154,7 +154,8 @@ func main() {
 	}
 
 	js := job.NewService(job.Config{
-		Rasterize:           fonts.Rasterize,
+		Rasterize:           fonts.RasterizeWithSettings,
+		RasterDefaults:      cfg.Render.Rasterize,
 		QueueSize:           cfg.QueueSizePerPrinter,
 		MaxAttempts:         cfg.MaxAttempts,
 		ConfirmTimeout:      cfg.ConfirmTimeout.D(),

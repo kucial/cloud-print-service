@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/kucial/cloud-print-service/pkg/printer"
+	"github.com/kucial/cloud-print-service/pkg/render/rasteropts"
 	"github.com/kucial/cloud-print-service/server/internal/fleet"
 )
 
@@ -107,7 +108,7 @@ type rasterSample struct {
 	size, row, indent int
 }
 
-func (s *Server) testFontSamples(ids []string, g testLabelGeometry) ([]rasterSample, error) {
+func (s *Server) testFontSamples(ids []string, g testLabelGeometry, settings rasteropts.Settings) ([]rasterSample, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -121,7 +122,7 @@ func (s *Server) testFontSamples(ids []string, g testLabelGeometry) ([]rasterSam
 		names[f.ID] = f.Label
 	}
 	for _, id := range ids {
-		graphic, width, height, err := s.fonts.FontSample(id, fontSampleText, size)
+		graphic, width, height, err := s.fonts.FontSampleWithSettings(id, fontSampleText, size, settings)
 		if err != nil {
 			return nil, err
 		}

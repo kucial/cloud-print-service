@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v0.3.10] - 2026-12-29
+
+### Added
+- [Custom font rasterization](docs/INSTALL.md#tune-rasterized-text) supports server defaults and per-request overrides for supersampling, threshold and metric hinting. Preview and printer test panels expose the same controls.
+- Rasterized ZPL text supports left, center, right and justified alignment with `^FB`, including wrapped lines, line spacing and hanging indents. See the [alignment example](examples/arial-tahoma-alignment.zpl).
+
 ## [v0.3.9] - 2026-12-29
 
 ### Added
@@ -223,7 +229,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Edge agent (`cps-agent`) for USB printers across Linux, macOS, Windows (service + GUI), and ASUS routers, plus mDNS LAN discovery and adoption.
 - Embedded operator panel (`/ui/`), OpenAPI 3.0 docs (`/docs/`, `/openapi.yaml`, `/openapi.json`), bilingual project site (`site/`), and GitHub Release / GHCR publishing workflow.
 
-[Unreleased]: https://github.com/kucial/cloud-print-service/compare/v0.3.9...HEAD
+[Unreleased]: https://github.com/kucial/cloud-print-service/compare/v0.3.10...HEAD
+[v0.3.10]: https://github.com/kucial/cloud-print-service/compare/v0.3.9...v0.3.10
 [v0.3.9]: https://github.com/kucial/cloud-print-service/compare/v0.3.8...v0.3.9
 [v0.3.8]: https://github.com/kucial/cloud-print-service/compare/v0.3.7...v0.3.8
 [v0.3.7]: https://github.com/kucial/cloud-print-service/compare/v0.3.6...v0.3.7

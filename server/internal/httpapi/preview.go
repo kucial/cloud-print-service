@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/kucial/cloud-print-service/pkg/render"
+	"github.com/kucial/cloud-print-service/pkg/render/rasteropts"
 	"github.com/kucial/cloud-print-service/server/internal/domain"
 )
 
@@ -47,19 +48,20 @@ func (s *Server) previewZPL(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		FontMode       string  `json:"font_mode"`
-		ZPL            string  `json:"zpl"`
-		PrinterID      string  `json:"printer_id"`
-		WidthMM        float64 `json:"width_mm"`
-		HeightMM       float64 `json:"height_mm"`
-		PaperSize      string  `json:"paper_size"`
-		DPI            int     `json:"dpi"`
-		DPMM           int     `json:"dpmm"`
-		Orientation    string  `json:"orientation"`
-		PrintDirection string  `json:"print_direction"`
-		Grayscale      bool    `json:"grayscale"`
-		Upright        bool    `json:"upright"`
-		Format         string  `json:"format"` // png (default) | svg | pdf
+		Rasterize      *rasteropts.Options `json:"rasterize"`
+		FontMode       string              `json:"font_mode"`
+		ZPL            string              `json:"zpl"`
+		PrinterID      string              `json:"printer_id"`
+		WidthMM        float64             `json:"width_mm"`
+		HeightMM       float64             `json:"height_mm"`
+		PaperSize      string              `json:"paper_size"`
+		DPI            int                 `json:"dpi"`
+		DPMM           int                 `json:"dpmm"`
+		Orientation    string              `json:"orientation"`
+		PrintDirection string              `json:"print_direction"`
+		Grayscale      bool                `json:"grayscale"`
+		Upright        bool                `json:"upright"`
+		Format         string              `json:"format"` // png (default) | svg | pdf
 	}
 	if err := decodeJSON(r, &body); err != nil {
 		writeErr(w, http.StatusUnprocessableEntity, "invalid_request", err.Error())
@@ -118,10 +120,15 @@ func (s *Server) previewZPL(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnprocessableEntity, "invalid_request", err.Error())
 		return
 	}
+	settings, err := s.jobs.RasterSettings(body.FontMode, body.Rasterize)
+	if err != nil {
+		writeErr(w, http.StatusUnprocessableEntity, "invalid_request", err.Error())
+		return
+	}
 	switch body.FontMode {
 	case "", "native":
 	case "rasterize":
-		zpl, err := s.fonts.Rasterize(r.Context(), body.ZPL)
+		zpl, err := s.fonts.RasterizeWithSettings(r.Context(), body.ZPL, settings)
 		if err != nil {
 			writeErr(w, http.StatusUnprocessableEntity, "rasterization_failed", err.Error())
 			return

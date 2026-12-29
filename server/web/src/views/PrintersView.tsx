@@ -3,7 +3,7 @@ import { useTestPrint } from '../components/useTestPrint';
 import { useApp } from '../context/AppContext';
 import { useI18n } from '../i18n/context';
 import { Printer } from '../types';
-import { api } from '../api';
+import { api, type RasterOptions } from '../api';
 import { useToast } from '../components/Toast';
 import { RelativeTime } from '../components/RelativeTime';
 import { DiagnosticsPanel, useDiagnostics } from '../components/DiagnosticsPanel';
@@ -398,7 +398,7 @@ export const PrintersView: React.FC<PrintersViewProps> = ({
             setInitialTab('info');
             onSelectPrinter(null);
           }}
-          onTestPrint={fonts => handleTestPrint(selectedPrinter.printer_id, fonts)}
+          onTestPrint={(fonts, options) => handleTestPrint(selectedPrinter.printer_id, fonts, options)}
           onToggleEnabled={() => handleToggleEnabled(selectedPrinter)}
           togglingEnabled={togglingId === selectedPrinter.printer_id}
           onProbe={async () => {
@@ -423,7 +423,7 @@ interface PrinterDetailModalProps {
   printer: Printer;
   initialTab: 'info' | 'edit' | 'diag';
   onClose: () => void;
-  onTestPrint: (fonts?: string[]) => void;
+  onTestPrint: (fonts?: string[], options?: RasterOptions) => void;
   onToggleEnabled: () => void;
   togglingEnabled: boolean;
   onProbe: () => void;

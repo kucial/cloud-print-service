@@ -26,7 +26,8 @@
   },
   "render": {
     "backend": "auto",
-    "labelize_url": ""
+    "labelize_url": "",
+    "rasterize": { "supersampling": 1, "threshold": 128, "hinting": "none" }
   },
   "_note": "Break-glass bootstrap keys only. Business systems get tokens issued at runtime: cpsctl token issue --client-id wms --ttl 90d",
   "api_keys": {

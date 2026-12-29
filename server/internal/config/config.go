@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kucial/cloud-print-service/pkg/render/rasteropts"
 	"github.com/kucial/cloud-print-service/server/internal/domain"
 )
 
@@ -82,10 +83,11 @@ type RenderFontConfig struct {
 
 // RenderConfig selects the ZPL render engine and optional fonts for preview and printing.
 type RenderConfig struct {
-	Backend     string             `json:"backend"`      // auto|zebrash|labelize
-	LabelizeURL string             `json:"labelize_url"` // only for backend=labelize
-	DefaultFont string             `json:"default_font"` // optional fallback font id when ^CW/^A@ does not match
-	Fonts       []RenderFontConfig `json:"fonts"`        // optional server TrueType fonts
+	Rasterize   *rasteropts.Options `json:"rasterize,omitempty"`
+	Backend     string              `json:"backend"`      // auto|zebrash|labelize
+	LabelizeURL string              `json:"labelize_url"` // only for backend=labelize
+	DefaultFont string              `json:"default_font"` // optional fallback font id when ^CW/^A@ does not match
+	Fonts       []RenderFontConfig  `json:"fonts"`        // optional server TrueType fonts
 }
 
 // ClientKey is a bootstrap API key: token -> identity. In production keys live in the DB
@@ -239,6 +241,9 @@ func (c *Config) Validate() error {
 	}
 	if c.Discovery.Interval.D() > 0 && c.Discovery.Interval.D() < 10*time.Second {
 		return fmt.Errorf("discovery.interval must be >= 10s, got %s", c.Discovery.Interval.D())
+	}
+	if _, err := (rasteropts.Settings{}).With(c.Render.Rasterize); err != nil {
+		return fmt.Errorf("render.%w", err)
 	}
 	switch c.Render.Backend {
 	case "", "auto", "zebrash", "labelize":

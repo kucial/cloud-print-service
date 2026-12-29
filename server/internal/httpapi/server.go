@@ -18,6 +18,7 @@ import (
 
 	"github.com/kucial/cloud-print-service/pkg/printer"
 	"github.com/kucial/cloud-print-service/pkg/render"
+	"github.com/kucial/cloud-print-service/pkg/render/rasteropts"
 	"github.com/kucial/cloud-print-service/server/internal/discovery"
 	"github.com/kucial/cloud-print-service/server/internal/domain"
 	"github.com/kucial/cloud-print-service/server/internal/fleet"
@@ -316,6 +317,38 @@ func (s *Server) listPrinterJobs(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"items": jobs, "count": len(jobs)})
 }
 
+// Raw submissions and test labels carry the same options in the query.
+func rasterQuery(r *http.Request) (*rasteropts.Options, error) {
+	q := r.URL.Query()
+	var opts rasteropts.Options
+	for _, key := range []string{"supersampling", "threshold", "hinting"} {
+		values, ok := q[key]
+		if !ok {
+			continue
+		}
+		if len(values) != 1 {
+			return nil, fmt.Errorf("supply %s once", key)
+		}
+		if key == "hinting" {
+			opts.Hinting = &values[0]
+			continue
+		}
+		v, err := strconv.Atoi(values[0])
+		if err != nil {
+			return nil, fmt.Errorf("%s must be an integer", key)
+		}
+		if key == "supersampling" {
+			opts.Supersampling = &v
+		} else {
+			opts.Threshold = &v
+		}
+	}
+	if opts == (rasteropts.Options{}) {
+		return nil, nil
+	}
+	return &opts, nil
+}
+
 func (s *Server) testPrint(w http.ResponseWriter, r *http.Request) {
 	p, ok := s.mgr.Get(r.PathValue("printer_id"))
 	if !ok {
@@ -330,6 +363,16 @@ func (s *Server) testPrint(w http.ResponseWriter, r *http.Request) {
 	validRaster := raster && zpl && len(ids) >= 1 && len(ids) <= 2
 	if !validNative && !validRaster {
 		writeErr(w, http.StatusUnprocessableEntity, "invalid_request", "use native or rasterize with one or two font_id values on a ZPL printer")
+		return
+	}
+	override, err := rasterQuery(r)
+	if err != nil {
+		writeErr(w, http.StatusUnprocessableEntity, "invalid_request", err.Error())
+		return
+	}
+	settings, err := s.jobs.RasterSettings(mode, override)
+	if err != nil {
+		writeErr(w, http.StatusUnprocessableEntity, "invalid_request", err.Error())
 		return
 	}
 	external := r.URL.Query().Get("external_id")
@@ -354,7 +397,7 @@ func (s *Server) testPrint(w http.ResponseWriter, r *http.Request) {
 		}
 		geo := testLabelSize(r.Context(), p)
 		cjk := testLabelFont(r.Context(), p)
-		samples, err := s.testFontSamples(ids, geo)
+		samples, err := s.testFontSamples(ids, geo, settings)
 		if err != nil {
 			writeErr(w, http.StatusUnprocessableEntity, "invalid_request", err.Error())
 			return
@@ -370,6 +413,7 @@ func (s *Server) testPrint(w http.ResponseWriter, r *http.Request) {
 		if raster {
 			page["font_mode"] = mode
 			page["font_ids"] = ids
+			page["rasterize"] = settings
 		}
 	case printer.KindDocument:
 		// An inkjet that takes only ESC/P-R gets the PDF page, rendered for it by the
@@ -471,17 +515,18 @@ func (s *Server) probeAll(w http.ResponseWriter, r *http.Request) {
 // ------------------------------------------------------------------- jobs
 
 type submitBody struct {
-	FontMode      string            `json:"font_mode"`
-	PrinterID     string            `json:"printer_id"`
-	ExternalID    string            `json:"external_id"`
-	ZPL           string            `json:"zpl"`
-	PayloadBase64 string            `json:"payload_base64"`
-	Format        string            `json:"format"` // zpl (default), escpos, pdf, png, …
-	Copies        int               `json:"copies"`
-	PageCopies    []int             `json:"page_copies"`
-	Priority      string            `json:"priority"`
-	BizRef        string            `json:"biz_ref"`
-	Meta          map[string]string `json:"meta"`
+	FontMode      string              `json:"font_mode"`
+	Rasterize     *rasteropts.Options `json:"rasterize"`
+	PrinterID     string              `json:"printer_id"`
+	ExternalID    string              `json:"external_id"`
+	ZPL           string              `json:"zpl"`
+	PayloadBase64 string              `json:"payload_base64"`
+	Format        string              `json:"format"` // zpl (default), escpos, pdf, png, …
+	Copies        int                 `json:"copies"`
+	PageCopies    []int               `json:"page_copies"`
+	Priority      string              `json:"priority"`
+	BizRef        string              `json:"biz_ref"`
+	Meta          map[string]string   `json:"meta"`
 }
 
 func (s *Server) submitJob(w http.ResponseWriter, r *http.Request) {
@@ -498,6 +543,7 @@ func (s *Server) submitJob(w http.ResponseWriter, r *http.Request) {
 		ZPL:            b.ZPL,
 		PayloadBase64:  b.PayloadBase64,
 		FontMode:       b.FontMode,
+		Rasterize:      b.Rasterize,
 		Format:         b.Format,
 		Copies:         b.Copies,
 		PageCopies:     b.PageCopies,
@@ -541,6 +587,11 @@ func (s *Server) submitRawJob(w http.ResponseWriter, r *http.Request) {
 			fmt.Sprintf("payload exceeds %d bytes", s.maxPayload))
 		return
 	}
+	override, err := rasterQuery(r)
+	if err != nil {
+		writeErr(w, http.StatusUnprocessableEntity, "invalid_request", err.Error())
+		return
+	}
 	q := r.URL.Query()
 	s.dispatch(w, r, job.SubmitRequest{
 		ClientID:       ClientFrom(r.Context()).ID,
@@ -549,6 +600,7 @@ func (s *Server) submitRawJob(w http.ResponseWriter, r *http.Request) {
 		IdempotencyKey: r.Header.Get("Idempotency-Key"),
 		ZPL:            string(body),
 		FontMode:       q.Get("font_mode"),
+		Rasterize:      override,
 		Format:         format,
 		Copies:         intParam(r, "copies", 1),
 		Priority:       q.Get("priority"),
@@ -587,6 +639,7 @@ func (s *Server) submitBatch(w http.ResponseWriter, r *http.Request) {
 			ZPL:            it.ZPL,
 			PayloadBase64:  it.PayloadBase64,
 			FontMode:       it.FontMode,
+			Rasterize:      it.Rasterize,
 			Format:         it.Format,
 			Copies:         it.Copies,
 			PageCopies:     it.PageCopies,

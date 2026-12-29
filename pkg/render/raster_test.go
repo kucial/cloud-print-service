@@ -52,7 +52,7 @@ func TestRasterizeInvalid(t *testing.T) {
 	for _, field := range []string{
 		"^FO0,0^BCN,40" + f + "^FD1234^FS",
 		"^FT10,10" + f + "^FDtest^FS",
-		"^FO0,0" + f + "^FB300,1^FDtest^FS",
+		"^FO0,0" + f + "^FB300,1,0,X^FDtest^FS",
 		"^FO0,0" + f + "^FD漢^FS",
 		"^FO0,0^A@R,20,30,E:ARIAL.TTF^FDtest^FS",
 		"^FO0,0" + f + "^FDincomplete",

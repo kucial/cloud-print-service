@@ -271,9 +271,12 @@ paths:
           in: query
           schema:
             $ref: '#/components/schemas/FontMode'
+        - $ref: '#/components/parameters/RasterSupersampling'
+        - $ref: '#/components/parameters/RasterThreshold'
+        - $ref: '#/components/parameters/RasterHinting'
         - name: font_id
           in: query
-          description: In rasterize mode, supply one or two distinct IDs from render.fonts. For example, use font_id=arial&font_id=arial-bold to compare two registered weights. The response label includes font_mode and font_ids.
+          description: In rasterize mode, supply one or two distinct IDs from render.fonts. For example, use font_id=arial&font_id=arial-bold to compare two registered weights. The response label includes font_mode, font_ids and the effective rasterize settings.
           style: form
           explode: true
           schema:
@@ -536,7 +539,7 @@ paths:
             - `invalid_priority`: priority must be `normal` or `high`
             - `copies_conflict`: `copies` > 1 for a ZPL label that already sets `^PQ` above 1 (send copies=1, or drop `^PQ`)
             - `copies_not_applicable`: `copies` > 1 for ZPL with no printable label, or one that changes the command prefix (`^CC`)
-            - `invalid_font_mode`: unknown mode or rasterization requested for non-ZPL input
+            - `invalid_font_mode`: unknown mode, invalid rasterize settings, overrides in native mode or rasterization requested for non-ZPL input
             - `rasterization_failed`: no server fonts, unsupported matched field or missing glyph
             - `invalid_format`: `format` is not a format CPS knows
             - `format_not_supported`: the printer does not take this format and it cannot be converted for it (e.g. ZPL to a receipt printer)
@@ -690,6 +693,9 @@ paths:
           in: query
           schema:
             $ref: '#/components/schemas/FontMode'
+        - $ref: '#/components/parameters/RasterSupersampling'
+        - $ref: '#/components/parameters/RasterThreshold'
+        - $ref: '#/components/parameters/RasterHinting'
         - name: printer_id
           in: query
           required: true
@@ -1487,6 +1493,8 @@ paths:
               properties:
                 font_mode:
                   $ref: '#/components/schemas/FontMode'
+                rasterize:
+                  $ref: '#/components/schemas/RasterOptions'
                 zpl:
                   type: string
                 printer_id:
@@ -1600,6 +1608,8 @@ paths:
               properties:
                 font_mode:
                   $ref: '#/components/schemas/FontMode'
+                rasterize:
+                  $ref: '#/components/schemas/RasterOptions'
                 zpl:
                   type: string
                 printer_id:
@@ -2102,6 +2112,25 @@ components:
       scheme: bearer
       bearerFormat: Token
 
+  parameters:
+    RasterSupersampling:
+      name: supersampling
+      in: query
+      description: Requires font_mode=rasterize. Inherits the server setting when omitted. Samples per axis. Higher values use more of the raster pixel budget. Built-in default is 1.
+      schema:
+        $ref: '#/components/schemas/RasterOptions/properties/supersampling'
+    RasterThreshold:
+      name: threshold
+      in: query
+      description: Requires font_mode=rasterize. Inherits the server setting when omitted. Minimum coverage for a black dot. Lower values darken strokes. Built-in default is 128.
+      schema:
+        $ref: '#/components/schemas/RasterOptions/properties/threshold'
+    RasterHinting:
+      name: hinting
+      in: query
+      description: Requires font_mode=rasterize. Inherits the server setting when omitted. Vertical rounds baseline and line metrics. Full also rounds horizontal advances. Built-in default is none.
+      schema:
+        $ref: '#/components/schemas/RasterOptions/properties/hinting'
   schemas:
     SpoolerStatus:
       type: string
@@ -2263,11 +2292,29 @@ components:
           items:
             $ref: '#/components/schemas/Printer'
 
+    RasterOptions:
+      type: object
+      additionalProperties: false
+      description: Only valid with font_mode=rasterize. Each omitted field inherits render.rasterize from the server. Use a new external_id when changing job overrides.
+      properties:
+        supersampling:
+          type: integer
+          enum: [1, 2, 4]
+          description: Samples per axis. Higher values use more of the raster pixel budget. Built-in default is 1.
+        threshold:
+          type: integer
+          minimum: 1
+          maximum: 255
+          description: Minimum coverage for a black dot. Lower values darken strokes. Built-in default is 128.
+        hinting:
+          type: string
+          enum: ["none", "vertical", "full"]
+          description: Vertical rounds baseline and line metrics. Full also rounds horizontal advances. Built-in default is none.
     FontMode:
       type: string
       enum: [native, rasterize]
       default: native
-      description: ZPL only. Rasterize converts registered single-line ^FO custom text to ^GFA graphics. Register each weight separately under render.fonts and select its printer_names entry with ^A@ or ^CW. Other fonts remain native.
+      description: ZPL only. Rasterize converts registered ^FO custom text to ^GFA graphics. Optional ^FB blocks support L (left), C (center), R (right) and J (justified), word wrap, line spacing and hanging indent. Exceeding the line limit returns HTTP 422. Register each weight separately under render.fonts and select its printer_names entry with ^A@ or ^CW. Other fonts remain native.
     SubmitJobRequest:
       type: object
       required: [printer_id, external_id]
@@ -2278,6 +2325,8 @@ components:
           type: string
         font_mode:
           $ref: '#/components/schemas/FontMode'
+        rasterize:
+          $ref: '#/components/schemas/RasterOptions'
         zpl:
           type: string
           description: A ZPL label as text. For any other format use `payload_base64`.
@@ -2479,6 +2528,12 @@ components:
               description: Optional diagnostic metadata (e.g. max_payload_bytes, queue_depth)
 
   responses:
+    Unauthorized:
+      description: A valid bearer API key is required
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
     NotFound:
       description: Entity not found
       content:

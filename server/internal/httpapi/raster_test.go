@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kucial/cloud-print-service/pkg/render"
+	"github.com/kucial/cloud-print-service/pkg/render/rasteropts"
 	"github.com/kucial/cloud-print-service/server/internal/fleet"
 	"github.com/kucial/cloud-print-service/server/internal/job"
 	"golang.org/x/image/font/gofont/gobold"
@@ -44,7 +45,7 @@ func TestRasterAlignment(t *testing.T) {
 	s := &Server{fonts: sampleFonts(t)}
 
 	g := testLabelGeometry{WidthMM: 64, HeightMM: 47, DPMM: 300 / 25.4, Source: "declared"}
-	samples, err := s.testFontSamples([]string{"arial", "tahoma"}, g)
+	samples, err := s.testFontSamples([]string{"arial", "tahoma"}, g, rasteropts.Settings{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +67,8 @@ func TestRasterAlignment(t *testing.T) {
 
 func TestRasterRequests(t *testing.T) {
 	fonts := sampleFonts(t)
-	s, svc, _ := queueHarnessConfig(t, job.Config{Rasterize: fonts.Rasterize, MaxPayloadSize: 16384, QueueTTL: time.Minute})
+	defaults := &rasteropts.Options{Supersampling: new(2), Threshold: new(170), Hinting: new("full")}
+	s, svc, _ := queueHarnessConfig(t, job.Config{RasterDefaults: defaults, Rasterize: fonts.RasterizeWithSettings, MaxPayloadSize: 16384, QueueTTL: time.Minute})
 	s.SetFontLibrary(fonts)
 	s.SetRenderer(render.WithFonts(render.NewZebrash(), fonts))
 	p := mockSpec("z", nil)
@@ -89,7 +91,7 @@ func TestRasterRequests(t *testing.T) {
 	if resp, _ := do(t, ts, "POST", testURL+"unknown", opsKey, ""); resp.StatusCode != 422 {
 		t.Fatal(resp.StatusCode)
 	}
-	resp, out := do(t, ts, "POST", testURL+"arial&font_id=tahoma", opsKey, "")
+	resp, out := do(t, ts, "POST", testURL+"arial&font_id=tahoma&threshold=110", opsKey, "")
 	if resp.StatusCode != 202 {
 		t.Fatal(out)
 	}
@@ -98,20 +100,43 @@ func TestRasterRequests(t *testing.T) {
 		t.Fatal(err, "alignment samples or offset missing")
 	}
 
-	const zpl = "^XA^FO60,50^A@N,24,24,E:ARIAL.TTF^FDChina,USA.123^FS^XZ"
-	const body = `{"printer_id":"z","copies":2,"external_id":"test-raster","font_mode":"rasterize","zpl":"` + zpl + `"}`
+	want := rasteropts.Settings{Supersampling: 2, Threshold: 110, Hinting: "full"}
+	sample, _, _, err := fonts.FontSampleWithSettings("arial", fontSampleText, 27, want)
+	if err != nil || !strings.Contains(testJob.Payload, sample) {
+		t.Fatal("alignment label settings", err)
+	}
+
+	const zpl = "^XA^FO60,50^A@N,24,24,E:ARIAL.TTF^FDChina,USA.123^FS^FO60,95^A@N,24,24,E:TAHOMA.TTF^FB503,1,0,C^FDCentered^FS^XZ"
+	const body = `{"printer_id":"z","copies":2,"external_id":"test-raster","rasterize":{"threshold":110},"font_mode":"rasterize","zpl":"` + zpl + `"}`
 	resp, out = do(t, ts, "POST", "/api/v1/jobs", erpKey, body)
 	if resp.StatusCode != 202 {
 		t.Fatal(out)
 	}
 	j, err := svc.Get(t.Context(), "erp", out["job_id"].(string))
-	if err != nil || !strings.Contains(j.Payload, "^FO60,50^GFA,") || !strings.Contains(j.Payload, "^PQ2") || strings.Contains(j.Payload, "ARIAL") {
+	if err != nil || !strings.Contains(j.Payload, "^FO60,50^GFA,") || !strings.Contains(j.Payload, "^PQ2") ||
+		strings.Contains(j.Payload, "ARIAL") || strings.Contains(j.Payload, "^FB") ||
+		strings.Count(j.Payload, "^GFA,") != 2 || strings.Contains(j.Payload, "^FO60,95") {
 		t.Fatal(err, "wrong job payload")
 	}
 	if _, replay := do(t, ts, "POST", "/api/v1/jobs", erpKey, body); replay["job_id"] != out["job_id"] {
 		t.Fatal(replay)
 	}
-	if resp, _ := do(t, ts, "POST", "/api/v1/jobs", erpKey, strings.Replace(body, "rasterize", "native", 1)); resp.StatusCode != 409 {
+	for _, invalid := range []string{
+		strings.Replace(body, `"font_mode":"rasterize"`, `"font_mode":"native"`, 1),
+		strings.Replace(body, "110", "0", 1),
+		strings.Replace(body, "110", "256", 1),
+		strings.Replace(body, `"threshold":110`, `"supersampling":3`, 1),
+		strings.Replace(body, `"threshold":110`, `"hinting":"invalid"`, 1),
+	} {
+		if resp, _ := do(t, ts, "POST", "/api/v1/jobs", erpKey, invalid); resp.StatusCode != 422 {
+			t.Fatal(invalid, resp.StatusCode)
+		}
+	}
+	if resp, _ := do(t, ts, "POST", "/api/v1/jobs", erpKey, strings.Replace(body, "110", "111", 1)); resp.StatusCode != 409 {
+		t.Fatal("changed raster options", resp.StatusCode)
+	}
+	noOverride := strings.Replace(body, `"rasterize":{"threshold":110},`, "", 1)
+	if resp, _ := do(t, ts, "POST", "/api/v1/jobs", erpKey, strings.Replace(noOverride, "rasterize", "native", 1)); resp.StatusCode != 409 {
 		t.Fatal(resp.StatusCode)
 	}
 	if resp, _ := do(t, ts, "POST", "/api/v1/jobs", erpKey, strings.Replace(body, "24,24", "240,240", 1)); resp.StatusCode != 409 {
@@ -121,8 +146,16 @@ func TestRasterRequests(t *testing.T) {
 		t.Fatal(resp.StatusCode)
 	}
 
+	overflow := strings.NewReplacer("test-raster", "overflow", "^FB503", "^FB40").Replace(body)
+	if resp, _ := do(t, ts, "POST", "/api/v1/jobs", erpKey, overflow); resp.StatusCode != 422 {
+		t.Fatal(resp.StatusCode)
+	}
+	if _, err := svc.Store().GetByExternal(t.Context(), "erp", "overflow"); err == nil {
+		t.Fatal("overflow was queued")
+	}
+
 	// Raw requests and individual batch items share the job transformation.
-	rawReq := httptest.NewRequest("POST", "/api/v1/jobs/raw?printer_id=z&external_id=raw&font_mode=rasterize", strings.NewReader(zpl))
+	rawReq := httptest.NewRequest("POST", "/api/v1/jobs/raw?printer_id=z&external_id=raw&font_mode=rasterize&threshold=110", strings.NewReader(zpl))
 	rawReq.Header.Set("Authorization", "Bearer "+erpKey)
 	rawResp := httptest.NewRecorder()
 	s.Handler().ServeHTTP(rawResp, rawReq)
@@ -133,32 +166,44 @@ func TestRasterRequests(t *testing.T) {
 		t.Fatal(rawResp.Body.String())
 	}
 	rawJob, err := svc.Get(t.Context(), "erp", accepted.ID)
-	if err != nil || !strings.Contains(rawJob.Payload, "^GFA,") {
+	expectedZPL, renderErr := fonts.RasterizeWithSettings(t.Context(), zpl, want)
+	if err != nil || renderErr != nil || rawJob.Payload != expectedZPL || !strings.Contains(j.Payload, strings.TrimSuffix(expectedZPL, "^XZ")) {
 		t.Fatal("raw job not rasterized", err)
 	}
-	batch := `{"items":[` + strings.Replace(body, "test-raster", "batch-a", 1) + `,{"printer_id":"z","external_id":"batch-b","zpl":"` + zpl + `"}]}`
+	defaultBody := strings.Replace(noOverride, "test-raster", "defaults", 1)
+	defaultZPL, err := fonts.RasterizeWithSettings(t.Context(), zpl, rasteropts.Settings{Supersampling: 2, Threshold: 170, Hinting: "full"})
+	if err != nil || defaultZPL == expectedZPL {
+		t.Fatal("expected distinct settings", err)
+	}
+	batch := `{"items":[` + strings.Replace(body, "test-raster", "batch-a", 1) + `,{"printer_id":"z","external_id":"batch-b","zpl":"` + zpl + `"},` + defaultBody + `]}`
 	resp, out = do(t, ts, "POST", "/api/v1/jobs/batch", erpKey, batch)
-	if resp.StatusCode != 202 || out["accepted"] != float64(2) {
+	if resp.StatusCode != 202 || out["accepted"] != float64(3) {
 		t.Fatal(out)
 	}
 	for i, item := range out["items"].([]any) {
 		job, err := svc.Get(t.Context(), "erp", item.(map[string]any)["job_id"].(string))
-		if err != nil || (i == 0 && job.Payload != j.Payload) || (i == 1 && job.Payload != zpl) {
+		if err != nil || (i == 0 && job.Payload != j.Payload) || (i == 1 && job.Payload != zpl) || (i == 2 && !strings.Contains(job.Payload, strings.TrimSuffix(defaultZPL, "^XZ"))) {
 			t.Fatal("batch item mode mismatch", i, err)
 		}
 	}
 
 	// Preview uses the same dots, before printer offsets and quantities.
-	preview := httptest.NewRecorder()
-	r := httptest.NewRequest("POST", "/api/v1/preview", strings.NewReader(`{"zpl":"`+zpl+`","font_mode":"rasterize"}`))
-	r.Header.Set("Authorization", "Bearer "+erpKey)
-	s.Handler().ServeHTTP(preview, r)
-	raw, err := fonts.Rasterize(t.Context(), zpl)
-	if err != nil {
-		t.Fatal(err)
+	for _, query := range []string{"threshold=foo", "supersampling=3", "hinting=bad", "threshold=20&threshold=60"} {
+		if resp, _ := do(t, ts, "POST", testURL+"arial&"+query, opsKey, ""); resp.StatusCode != 422 {
+			t.Fatal(query, resp.StatusCode)
+		}
 	}
-	expected, err := render.NewZebrash().Render(t.Context(), raw, render.Options{})
-	if err != nil || preview.Code != 200 || !bytes.Equal(preview.Body.Bytes(), expected.Data) {
-		t.Fatalf("preview mismatch: %d %v", preview.Code, err)
+	for _, tc := range []struct{ path, key, extra, want string }{
+		{"/api/v1/preview", erpKey, `,"rasterize":{"threshold":110}`, expectedZPL},
+		{"/api/v1/admin/preview", opsKey, "", defaultZPL},
+	} {
+		preview := httptest.NewRecorder()
+		r := httptest.NewRequest("POST", tc.path, strings.NewReader(`{"zpl":"`+zpl+`","font_mode":"rasterize"`+tc.extra+`}`))
+		r.Header.Set("Authorization", "Bearer "+tc.key)
+		s.Handler().ServeHTTP(preview, r)
+		expected, err := render.NewZebrash().Render(t.Context(), tc.want, render.Options{})
+		if err != nil || preview.Code != 200 || !bytes.Equal(preview.Body.Bytes(), expected.Data) {
+			t.Fatalf("preview mismatch: %d %v", preview.Code, err)
+		}
 	}
 }

@@ -63,6 +63,7 @@ export const SetupGuideView: React.FC<SetupGuideViewProps> = ({ setTab }) => {
   const previewFontsSnippet = `{
   "render": {
     "backend": "auto",
+    "rasterize": { "supersampling": 1, "threshold": 128, "hinting": "none" },
     "fonts": [
       { "id": "arial", "label": "Arial", "path": "/etc/cps/fonts/Arial.ttf", "printer_names": ["E:ARIAL.TTF"] },
       { "id": "arial-bold", "label": "Arial Bold", "path": "/etc/cps/fonts/Arial Bold.ttf", "printer_names": ["E:ARIALBD.TTF"] },
